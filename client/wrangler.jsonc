@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "makbots",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "makbots" }],
+  "observability": { "enabled": true },
+  // The API (../api-worker), set once it's deployed.
+  "vars": { "API_URL": "https://makbots-api.jovanmwesigwa79.workers.dev" }
+}

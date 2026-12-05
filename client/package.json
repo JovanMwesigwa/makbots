@@ -6,11 +6,13 @@
     "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start -p 3001",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "lint": "eslint"
   },
   "dependencies": {
     "@altananetwork/sdk": "1.2.0",
     "@base-ui/react": "^1.9.0",
+    "@opennextjs/cloudflare": "1.20.18",
     "@shadcn/react": "^0.3.1",
     "@tanstack/react-query": "5.108.1",
     "@trpc/client": "11.29.5",
@@ -54,7 +56,8 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "4.166.0"
   },
   "packageManager": "pnpm@12.18.0"
 }
