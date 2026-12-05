@@ -14,6 +14,16 @@ Built for [Agents Open for Business](https://www.loops.house/agents-open-for-bus
 - **Safe by design.** Each agent acts through a key the wallet limits on-chain: which contracts it may call, a daily cap per token, and an expiry. You can revoke it at any time, and nothing is sent until you approve it.
 - **Works as a team.** Agents share a group chat, hand tasks to whoever suits them best, and run jobs on a schedule. You can reach them in the app or on Telegram.
 
+## Screenshots
+
+An agent converting USD₮ to cNGN on Textile FX from the Altana wallet, with the rest of the team in the sidebar:
+
+![Boki preparing a USDT to cNGN swap on Celo](docs/screenshots/agent-swap.png)
+
+An agent without access hands a task to a teammate who has it, with what you've said already passed along:
+
+<img src="docs/screenshots/handoff.png" alt="Koko handing a calendar task to Mak" width="520">
+
 ## Onchain
 
 | | |
