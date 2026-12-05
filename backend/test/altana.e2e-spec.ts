@@ -1309,13 +1309,21 @@ describe('Altana (e2e)', () => {
     expect(kept.networks[1].agentId).toBe('7');
   });
 
-  it('caps what the key may spend in a day, on-chain, at the cap the user sets', async () => {
+  it('caps what the key may spend in a day, on-chain, token by token', async () => {
     const me = await account('cap');
     await connect(me, ['celo_sepolia']);
-    const cap = (dailyCap: unknown) =>
-      as(me.token).put('/integrations/altana/cap').send({ dailyCap });
+    const cap = (body: object) =>
+      as(me.token).put('/integrations/altana/cap').send(body);
     for (const bad of ['0', '0.00', 'abc', '-5', '1.1234567', 100])
-      await cap(bad).expect(400);
+      await cap({ dailyCap: bad, caps: [] }).expect(400);
+    await cap({ dailyCap: '10' }).expect(400);
+    await cap({
+      dailyCap: '10',
+      caps: [{ symbol: 'USDT', dailyCap: '0' }],
+    }).expect(400);
+    await cap({ dailyCap: '10', caps: [{ symbol: '', dailyCap: '5' }] }).expect(
+      400,
+    );
     const grant = async () => {
       const { body } = await as(me.token)
         .post('/integrations/altana/key')
@@ -1333,19 +1341,31 @@ describe('Altana (e2e)', () => {
       { token: USDT, limit: '100000000', period: 'day' },
       { limit: DAILY_NATIVE, period: 'day' },
     ]);
-    const { body: settings } = await cap('25.5').expect(200);
+    // 1 USDT isn't 1 CELO: each its own, USDC the one for any other token.
+    const { body: settings } = await cap({
+      dailyCap: '25.5',
+      caps: [
+        { symbol: 'usdt', dailyCap: '20' },
+        { symbol: 'CELO', dailyCap: '5' },
+      ],
+    }).expect(200);
     expect(settings.dailyCap).toBe('25.5');
-    // The key granted before carries the old cap: it needs the passkey again.
+    expect(settings.caps).toEqual([
+      { symbol: 'CELO', dailyCap: '5' },
+      { symbol: 'USDC', dailyCap: '25.5' },
+      { symbol: 'USDT', dailyCap: '20' },
+    ]);
+    // The key granted before carries the old caps: it needs the passkey again.
     expect(
       (await as(me.token).get('/integrations/altana/key').expect(200)).body,
     ).toMatchObject({
       needs: 'renew',
-      why: "Its daily cap isn't 25.5 any more.",
+      why: "Its daily caps aren't the ones set now.",
     });
     expect(await grant()).toEqual([
       { token: USDC, limit: '25500000', period: 'day' },
-      { token: USDT, limit: '25500000', period: 'day' },
-      { limit: '25500000000000000000', period: 'day' },
+      { token: USDT, limit: '20000000', period: 'day' },
+      { limit: '5000000000000000000', period: 'day' },
     ]);
     expect(
       (await as(me.token).get('/integrations/altana/key').expect(200)).body

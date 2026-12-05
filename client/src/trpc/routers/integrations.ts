@@ -128,9 +128,16 @@ export const integrationsRouter = createTRPCRouter({
       backend<AltanaSettings>("/integrations/altana/settings", { method: "PUT", body: input, token: ctx.accessToken }),
     ),
 
-  /** PUT /integrations/altana/cap: the most the wallet's key may spend in a day, of each token. */
+  /** PUT /integrations/altana/cap: the most the wallet's key may spend in a day, token by token, and of any other token. */
   setAltanaCap: protectedProcedure
-    .input(z.object({ dailyCap: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/) }))
+    .input(
+      z.object({
+        dailyCap: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/),
+        caps: z
+          .array(z.object({ symbol: z.string().min(1).max(20), dailyCap: z.string().regex(/^\d{1,12}(\.\d{1,6})?$/) }))
+          .max(50),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       backend<AltanaSettings>("/integrations/altana/cap", { method: "PUT", body: input, token: ctx.accessToken }),
     ),

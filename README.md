@@ -23,10 +23,10 @@ Built for [Agents Open for Business](https://www.loops.house/agents-open-for-bus
     - Transfers of the tokens you turned on, and of the network's coin.
     - Approving those tokens for the apps below.
     - Uniswap's swap, Aave's supply, withdraw, borrow and repay, and Textile's settlement.
-  - **Daily spend cap:** you set it in the app (100 by default). It applies to each token and to the network's coin, fees included, per UTC day, and the wallet refuses anything over it.
+  - **Daily spend caps, token by token:** you set them in the app, for example 20 USDT, 5 CELO and 50,000 cNGN a day, since 1 USDT isn't 1 cNGN. Fees count towards the network's coin, days run on UTC, and the wallet refuses anything over a cap.
   - **Expiry:** 180 days.
   - **Revocable:** you can revoke the key at any time.
-- **Per-agent limits.** You choose which agents may see the wallet, send, swap or lend, and set each agent's spending limit per payment. makbots checks the limit before the key signs anything; the daily cap holds even if it didn't.
+- **Per-agent limits.** You choose which agents may see the wallet, send, swap or lend, and set each agent's spending limit per payment. makbots checks the limit before the key signs anything; the daily caps hold even if it didn't.
 - **Every payment is approved by you.** It shows up as a card in the chat with the amount, recipient and fee. Approving it is what sends it.
 - **The wallet is registered as an agent** in the ERC-8004 Identity Registry, from the wallet itself, using Altana's SDK (tagged `createdWith = altana`).
 

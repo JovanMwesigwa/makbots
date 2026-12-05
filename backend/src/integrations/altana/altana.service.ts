@@ -45,6 +45,8 @@ import {
   settingsOf,
   tokenToAdd,
   tokensOn,
+  capOf,
+  cappedSymbols,
   type AltanaSettings,
   type TokenToAdd,
 } from './altana-settings.js';
@@ -257,14 +259,26 @@ export class AltanaWallets {
     });
   }
 
-  /** The most the wallet's key may spend in a day: the key needs the passkey again to carry it. */
-  async setDailyCap(userId: string, dailyCap: string) {
-    if (!(Number(dailyCap) > 0))
-      throw new BadRequestException('The daily cap must be above 0.');
+  /**
+   * The most the wallet's key may spend in a day: of each token (by
+   * symbol), and of any other. The key needs the passkey again to carry them.
+   */
+  async setCaps(
+    userId: string,
+    dailyCap: string,
+    caps: { symbol: string; dailyCap: string }[],
+  ) {
+    if (
+      [dailyCap, ...caps.map((c) => c.dailyCap)].some((c) => !(Number(c) > 0))
+    )
+      throw new BadRequestException('A daily cap must be above 0.');
     const connection = await this.connection(userId);
     return this.save(connection.id, {
       ...settingsOf(connection.settings),
       dailyCap,
+      caps: Object.fromEntries(
+        caps.map((c) => [c.symbol.trim().toUpperCase(), c.dailyCap]),
+      ),
     });
   }
 
@@ -528,7 +542,11 @@ export class AltanaWallets {
       yourSpendingLimit: limitText(
         await this.spending.limitOf(userId, agentId, 'altana'),
       ),
-      walletDailyCap: `${settings.dailyCap} of each token, and of the network's coin with fees, a day (UTC); the wallet refuses more`,
+      walletDailyCaps: `${cappedSymbols(settings)
+        .map((symbol) => `${capOf(settings, symbol)} ${symbol}`)
+        .join(
+          ', ',
+        )} a day (UTC), the network's coin with fees; ${settings.dailyCap} of any other token. The wallet refuses more.`,
     };
   }
 
@@ -882,6 +900,11 @@ export class AltanaWallets {
 function view(settings: AltanaSettings) {
   return {
     dailyCap: settings.dailyCap,
+    /** Each token agents may use, with its daily cap. */
+    caps: cappedSymbols(settings).map((symbol) => ({
+      symbol,
+      dailyCap: capOf(settings, symbol),
+    })),
     chains: ALTANA_CHAINS.map((chain) => ({
       key: chain.key,
       family: chain.family,
@@ -1037,12 +1060,15 @@ function planKey(
           spend: [
             ...tokens.map((t) => ({
               token: t.address,
-              limit: unitsDown(settings.dailyCap, t.decimals).toString(),
+              limit: unitsDown(
+                capOf(settings, t.symbol),
+                t.decimals,
+              ).toString(),
               period: 'day' as const,
             })),
             {
               limit: unitsDown(
-                settings.dailyCap,
+                capOf(settings, chain.native.symbol),
                 chain.native.decimals,
               ).toString(),
               period: 'day' as const,
@@ -1103,9 +1129,7 @@ function outdated(
       (chain) =>
         wants[chain.key] && capsOf(wants[chain.key]) !== capsOf(has[chain.key]),
     );
-    return capChanged
-      ? `Its daily cap isn't ${settings.dailyCap} any more.`
-      : undefined;
+    return capChanged ? "Its daily caps aren't the ones set now." : undefined;
   }
   return `It doesn't cover everything agents may now use on ${missing.map((c) => c.name).join(', ')}.`;
 }

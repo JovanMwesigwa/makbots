@@ -13,11 +13,15 @@ import { ToolInputError } from '../integration-tools.js';
 type ChainKey = AltanaChainInfo['key'];
 
 /**
- * The most the wallet's key may spend in a UTC day, of each token and of the
+ * The most the wallet's key may spend in a UTC day, of a token or of the
  * network's own coin (its fees included): enforced by the wallet on-chain.
+ * Each token has its own (by symbol: 1 USDT isn't 1 cNGN); this one is for
+ * any token without.
  */
 export const DEFAULT_DAILY_CAP = '100';
-const CAP = /^\d{1,12}(\.\d{1,6})?$/;
+export const CAP_AMOUNT = /^\d{1,12}(\.\d{1,6})?$/;
+const isCap = (v: unknown): v is string =>
+  typeof v === 'string' && CAP_AMOUNT.test(v) && Number(v) > 0;
 
 /** The wallet's listing in a network's ERC-8004 registry, as an agent. */
 export type AgentIdentity = { agentId: string; transactionHash?: string };
@@ -38,8 +42,10 @@ export type AltanaSettings = {
   /** The built-in tokens agents may send, wherever the chain has them. */
   assets: BuiltinAsset[];
   customTokens: CustomToken[];
-  /** The key's daily cap, as an amount of each token ("100"). */
+  /** The key's daily cap for a token without its own ("100"). */
   dailyCap: string;
+  /** Each token's own daily cap, by its symbol in capitals ("USDT": "20", "CELO": "5"). */
+  caps: Record<string, string>;
   /** Where the wallet is registered as an agent (ERC-8004), by network. */
   identities: Partial<Record<ChainKey, AgentIdentity>>;
 };
@@ -73,12 +79,12 @@ export function settingsOf(raw: unknown): AltanaSettings {
         typeof (t as CustomToken).symbol === 'string' &&
         typeof (t as CustomToken).decimals === 'number',
     ),
-    dailyCap:
-      typeof s.dailyCap === 'string' &&
-      CAP.test(s.dailyCap) &&
-      Number(s.dailyCap) > 0
-        ? s.dailyCap
-        : DEFAULT_DAILY_CAP,
+    dailyCap: isCap(s.dailyCap) ? s.dailyCap : DEFAULT_DAILY_CAP,
+    caps: Object.fromEntries(
+      Object.entries(s.caps && typeof s.caps === 'object' ? s.caps : {}).filter(
+        ([, cap]) => isCap(cap),
+      ),
+    ),
     identities: Object.fromEntries(
       Object.entries(
         s.identities && typeof s.identities === 'object' ? s.identities : {},
@@ -121,6 +127,7 @@ export function newSettings(
     assets: [...BUILTIN_ASSETS],
     customTokens: [],
     dailyCap: DEFAULT_DAILY_CAP,
+    caps: {},
     identities: {},
   };
 }
@@ -176,4 +183,22 @@ export function tokenToAdd(
       `${builtin.symbol} is turned off for this wallet on ${chain.name}: the user can turn it on in the Altana app.`,
     );
   return { chain: chain.key, address: token.address, symbol: token.symbol };
+}
+
+/** A token's daily cap: its own, or the one for tokens without. */
+export const capOf = (settings: AltanaSettings, symbol: string) =>
+  settings.caps[symbol.toUpperCase()] ?? settings.dailyCap;
+
+/**
+ * The tokens agents may use, each once by symbol (USDC on two networks is
+ * one), the networks' coins first: what each daily cap is set for.
+ */
+export function cappedSymbols(settings: AltanaSettings): string[] {
+  const chains = enabledChains(settings);
+  return [
+    ...new Set([
+      ...chains.map((c) => c.native.symbol),
+      ...chains.flatMap((c) => tokensOn(settings, c).map((t) => t.symbol)),
+    ]),
+  ];
 }

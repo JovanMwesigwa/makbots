@@ -84,7 +84,7 @@ export class AltanaController {
   /** The most the wallet's key may spend in a day, on-chain. */
   @Put('cap')
   setDailyCap(@CurrentUser() user: PublicUser, @Body() body: DailyCapDto) {
-    return this.wallets.setDailyCap(user.id, body.dailyCap);
+    return this.wallets.setCaps(user.id, body.dailyCap, body.caps);
   }
 
   /** A token of the user's own, by its contract address. */
