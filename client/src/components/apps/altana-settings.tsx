@@ -25,7 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
-import { registerAltanaIdentity } from "@/lib/altana"
+import { registerAltanaIdentity, revokeAltanaSession } from "@/lib/altana"
 import { errorInfo } from "@/lib/api/errors"
 import type { AltanaChainFamily, AltanaChainKey, AltanaSettings } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
@@ -332,9 +332,32 @@ function DailyCaps({
 function WalletKey() {
   const trpc = useTRPC()
   const state = useQuery(trpc.integrations.altanaKey.queryOptions())
+  const queryClient = useQueryClient()
   const walletKey = useWalletKey()
+  const identity = useQuery(trpc.integrations.altanaIdentity.queryOptions())
+  const revokedKey = useMutation(trpc.integrations.altanaKeyRevoked.mutationOptions())
   const [busy, setBusy] = React.useState(false)
+  const [revoked, setRevoked] = React.useState<{ transactionHash: string; url?: string } | null>(null)
   const needs = state.data?.needs
+  const key = state.data?.key
+  const wallet = identity.data?.wallet
+
+  const revoke = async () => {
+    if (!key || !wallet) return
+    setBusy(true)
+    try {
+      const done = await revokeAltanaSession(wallet, key.publicKey)
+      await revokedKey.mutateAsync({ id: key.id })
+      setRevoked(done)
+      await queryClient.invalidateQueries(trpc.integrations.altanaKey.queryFilter())
+      toast.add({ title: "Key revoked", type: "success" })
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "NotAllowedError"))
+        toast.add({ title: "Couldn't revoke it", description: errorInfo(error).message, type: "error" })
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const setUp = async () => {
     setBusy(true)
@@ -371,7 +394,45 @@ function WalletKey() {
             {needs === "new" ? "Set up" : "Update"}
           </Button>
         )}
+        {key?.status === "active" && wallet && (
+          <AlertDialog>
+            <AlertDialogTrigger render={<Button size="sm" variant="ghost" disabled={busy} />}>Revoke</AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Revoke the wallet key?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Agents can&apos;t spend from the wallet until you set up a new key.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Keep it</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => void revoke()}>
+                  Revoke
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
       </div>
+      {revoked && (
+        <div className={cn(ROW_BODY, "-mx-2")}>
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="t-side text-g-1">Revoked</span>
+            <span className="t-meta break-all text-g-3 select-all">{revoked.transactionHash}</span>
+          </span>
+          {revoked.url && (
+            <Button
+              size="sm"
+              variant="ghost"
+              nativeButton={false}
+              render={<a href={revoked.url} target="_blank" rel="noreferrer" />}
+            >
+              <ExternalLinkIcon data-icon="inline-start" />
+              View
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

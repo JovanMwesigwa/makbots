@@ -307,12 +307,37 @@ export async function registerAltanaIdentity(
   }
 }
 
-/** Revokes an agent's session on-chain with the passkey, on every chain: it can't sign again. */
-export async function revokeAltanaSession(walletAddress: string, publicKey: `0x${string}`): Promise<void> {
+const EXPLORERS: Record<number, string> = {
+  42220: "https://celoscan.io",
+  11142220: "https://celo-sepolia.blockscout.com",
+  56: "https://bscscan.com",
+  97: "https://testnet.bscscan.com",
+  84532: "https://sepolia.basescan.org",
+  1: "https://etherscan.io",
+}
+
+/**
+ * Revokes the wallet's key on-chain with the passkey, on every network that
+ * holds it: it can't sign again. The revoke transaction (Celo's first), and
+ * its page on the network's explorer.
+ */
+export async function revokeAltanaSession(
+  walletAddress: string,
+  publicKey: `0x${string}`,
+): Promise<{ transactionHash: `0x${string}`; url?: string }> {
   const owner = await adminOf(walletAddress)
-  await (await altana()).revokeSession({
+  const result = await (await altana()).revokeSession({
     wallet: { address: walletAddress as `0x${string}` },
     signer: owner.signer,
     session: publicKey,
+    chainId: 42220,
   })
+  const legs = result.legs.filter((l) => l.kind === "account" && l.status === "CONFIRMED" && l.transactionHash)
+  const leg = legs.find((l) => l.chainId === 42220) ?? legs[0]
+  if (!leg?.transactionHash) {
+    const failed = result.legs.find((l) => l.status === "FAILED")
+    throw new ShownError(failed ? `Couldn't revoke it: ${plainReason(failed.reason ?? "it didn't go through.")}` : "No network holds this key.")
+  }
+  const explorer = EXPLORERS[leg.chainId]
+  return { transactionHash: leg.transactionHash, url: explorer && `${explorer}/tx/${leg.transactionHash}` }
 }

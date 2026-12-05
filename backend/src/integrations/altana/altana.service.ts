@@ -434,7 +434,7 @@ export class AltanaWallets {
     return info(updated);
   }
 
-  /** Never granted (the passkey was cancelled, or it failed): its secret is destroyed. */
+  /** Never granted (the passkey was cancelled, or it failed), or revoked on-chain: its secret is destroyed. */
   async keyRevoked(userId: string, id: string): Promise<void> {
     await this.keyOf(userId, id);
     await this.prisma.walletSession.update({

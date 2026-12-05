@@ -152,7 +152,7 @@ export class AltanaController {
     );
   }
 
-  /** Never granted: its secret is destroyed. */
+  /** Never granted, or revoked on-chain with the passkey: its secret is destroyed. */
   @Post('key/:id/revoked')
   @HttpCode(204)
   async keyRevoked(
