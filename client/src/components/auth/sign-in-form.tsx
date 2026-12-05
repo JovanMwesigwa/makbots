@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { PasswordField } from "@/components/auth/password-field"
@@ -23,7 +22,6 @@ function nextPath(fallback: string) {
 
 /** Sign in: auth.login → session cookies → back to where you were (or onboarding). */
 export function SignInForm() {
-  const router = useRouter()
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const [email, setEmail] = React.useState("")
@@ -34,7 +32,9 @@ export function SignInForm() {
       onSuccess: ({ hasOrganisation }) => {
         // Nothing cached from before (an expired session's errors, another account's data) survives signing in.
         queryClient.clear()
-        router.replace(hasOrganisation ? nextPath("/") : "/onboarding")
+        // A full page load, not the router: its cache still holds the pages it
+        // prefetched signed out, each a redirect to /signin.
+        window.location.replace(hasOrganisation ? nextPath("/") : "/onboarding")
       },
     }),
   )

@@ -1,7 +1,6 @@
 "use client"
 
 import * as React from "react"
-import { useRouter } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { ModelStep, ProvidersStep } from "@/components/auth/connect-ai-form"
@@ -32,7 +31,6 @@ const LEAVE_MS = 200
  * where you were. Done → the app.
  */
 export function SetupFlow({ initial }: { initial: Onboarding }) {
-  const router = useRouter()
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const reduced = useReducedMotion()
@@ -60,7 +58,9 @@ export function SetupFlow({ initial }: { initial: Onboarding }) {
       return
     }
     await queryClient.invalidateQueries(trpc.auth.me.queryFilter())
-    router.replace("/")
+    // A full page load (see SignInForm): the router may hold "/" as it was before
+    // signing in, a redirect to /signin.
+    window.location.replace("/")
   }
 
   const index = ONBOARDING_STEPS.indexOf(step)

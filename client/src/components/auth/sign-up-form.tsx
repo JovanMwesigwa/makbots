@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { PasswordField } from "@/components/auth/password-field"
@@ -21,7 +20,6 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  * organisation with its agents.
  */
 export function SignUpForm() {
-  const router = useRouter()
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const [email, setEmail] = React.useState("")
@@ -33,7 +31,8 @@ export function SignUpForm() {
       onSuccess: () => {
         // A fresh account starts from an empty cache (see SignInForm).
         queryClient.clear()
-        router.replace("/setup")
+        // A full page load (see SignInForm): the router's cache is from signed out.
+        window.location.replace("/setup")
       },
     }),
   )

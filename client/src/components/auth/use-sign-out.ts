@@ -1,7 +1,6 @@
 "use client"
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { useRouter } from "next/navigation"
 
 import { useTRPC } from "@/trpc/client"
 
@@ -12,12 +11,12 @@ import { useTRPC } from "@/trpc/client"
 export function useSignOut() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
-  const router = useRouter()
   return useMutation(
     trpc.auth.logout.mutationOptions({
       onSettled: () => {
         queryClient.clear()
-        router.replace("/signin")
+        // A full page load: nothing of the signed-in app stays in the router's cache.
+        window.location.replace("/signin")
       },
     }),
   )
