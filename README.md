@@ -1,10 +1,18 @@
 # makbots
 
-AI agents that do real jobs for you, and pay for them from your own wallet.
+**An AI team that runs your organisation, in Web2 apps and on Web3 protocols.**
 
-You make a team of agents, each with a role and instructions, and talk to them in chat, in a group chat, or on Telegram. They plan your week in Google Calendar, write emails for you to approve, read your GitHub repositories, and run tasks on a schedule. With an [Altana](https://altana.network) smart agentic wallet, they also move money for you on Celo: sending stablecoins and CELO, swapping on Uniswap, lending on Aave, and converting between USD₮ and local stablecoins on [Textile FX](https://app.textilecredit.com). The wallet stays yours. Each agent acts through a key you grant and can revoke, and nothing is sent until you approve it.
+Today's AI assistants and agent platforms, like ChatGPT and Grok, stop at the browser and the inbox. They can draft an email or summarise a document, but they can't hold a wallet, pay someone or use a DeFi protocol for you. makbots is built to run an organisation: a team of agents, each with a role, that does the work in the apps you already use and moves money with Web3 protocols on Celo, from a wallet that stays yours.
 
 Built for [Agents Open for Business](https://www.loops.house/agents-open-for-business) on Celo.
+
+## Why makbots
+
+- **One team for Web2 and Web3.** The same agents that plan your week in Google Calendar, write emails and read your GitHub also send stablecoins, swap on Uniswap, lend on Aave and convert currencies on Textile FX.
+- **Built to pay people.** Agents pay contributors, suppliers and staff in stablecoins, or convert USD₮ to the local stablecoin of the person being paid (cNGN, IDRX, wBRL and more). Each payment is approved by you.
+- **Protocols, not just a chat window.** Agents call [Uniswap](https://uniswap.org), [Aave](https://aave.com) and [Textile FX](https://app.textilecredit.com) directly, from your own [Altana](https://altana.network) smart agentic wallet.
+- **Safe by design.** Each agent acts through a key the wallet limits on-chain: which contracts it may call, a daily cap per token, and an expiry. You can revoke it at any time, and nothing is sent until you approve it.
+- **Works as a team.** Agents share a group chat, hand tasks to whoever suits them best, and run jobs on a schedule. You can reach them in the app or on Telegram.
 
 ## Onchain
 
