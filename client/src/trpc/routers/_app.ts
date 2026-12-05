@@ -1,0 +1,42 @@
+import { baseProcedure, createTRPCRouter } from "@/trpc/init"
+import { backend } from "@/server/backend"
+import { activityRouter } from "@/trpc/routers/activity"
+import { agentsRouter } from "@/trpc/routers/agents"
+import { aiRouter } from "@/trpc/routers/ai"
+import { authRouter } from "@/trpc/routers/auth"
+import { conversationsRouter } from "@/trpc/routers/conversations"
+import { integrationsRouter } from "@/trpc/routers/integrations"
+import { organisationsRouter } from "@/trpc/routers/organisations"
+import { schedulesRouter } from "@/trpc/routers/schedules"
+import { teamChatRouter } from "@/trpc/routers/team-chat"
+import { telegramRouter } from "@/trpc/routers/telegram"
+import { settingsRouter } from "@/trpc/routers/settings"
+import { workspaceRouter } from "@/trpc/routers/workspace"
+
+/**
+ * The app's API for the browser. Each feature gets its own router file
+ * (auth, organisations, agents, settings…) merged in here.
+ */
+export const appRouter = createTRPCRouter({
+  auth: authRouter,
+  workspace: workspaceRouter,
+  organisations: organisationsRouter,
+  agents: agentsRouter,
+  ai: aiRouter,
+  settings: settingsRouter,
+  conversations: conversationsRouter,
+  activity: activityRouter,
+  integrations: integrationsRouter,
+  schedules: schedulesRouter,
+  telegram: telegramRouter,
+  teamChat: teamChatRouter,
+  system: createTRPCRouter({
+    /** Is the NestJS API reachable? GET / on the backend. */
+    health: baseProcedure.query(async () => {
+      const message = await backend<string>("/")
+      return { ok: true as const, message, checkedAt: new Date() }
+    }),
+  }),
+})
+
+export type AppRouter = typeof appRouter

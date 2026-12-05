@@ -1,0 +1,91 @@
+import { Module, ValidationPipe } from '@nestjs/common';
+import { APP_PIPE } from '@nestjs/core';
+import { AuthenticationModule } from '@nestjs/authentication';
+import { AuthorizationModule } from '@nestjs/authorization';
+import { createObserveModule } from '@nestjs/observe';
+import { AppController } from './app.controller.js';
+import { AgentsModule } from './agents/agents.module.js';
+import { AiModule } from './ai/ai.module.js';
+import { ConversationsModule } from './conversations/conversations.module.js';
+import { GoogleCalendarModule } from './integrations/google-calendar/google-calendar.module.js';
+import { GmailModule } from './integrations/gmail/gmail.module.js';
+import { GitHubModule } from './integrations/github/github.module.js';
+import { AltanaModule } from './integrations/altana/altana.module.js';
+import { UniswapModule } from './integrations/uniswap/uniswap.module.js';
+import { AaveModule } from './integrations/aave/aave.module.js';
+import { TextileModule } from './integrations/textile/textile.module.js';
+import { IntegrationsModule } from './integrations/integrations.module.js';
+import { SecretsModule } from './common/secrets/secrets.module.js';
+import { SettingsModule } from './settings/settings.module.js';
+import { AppService } from './app.service.js';
+import { AuthModule } from './auth/auth.module.js';
+import { OrganisationsModule } from './organisations/organisations.module.js';
+import { PrismaModule } from './prisma/prisma.module.js';
+import { SchedulesModule } from './schedules/schedules.module.js';
+import { TeamChatModule } from './team-chat/team-chat.module.js';
+import { TelegramModule } from './telegram/telegram.module.js';
+
+function requiredEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set (see .env.example)`);
+  return value;
+}
+
+export const { ObserveModule, ObserveInstrument } = createObserveModule();
+
+@Module({
+  imports: [
+    // Distributed tracing, auto-correlated logs, request/job metrics, error
+    // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com,
+    // then run `npx @nestjs/observe link` to write your key pair into .env.
+    ObserveModule.forRoot({
+      appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY',
+      appSecret: process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET',
+      serviceId: 'backend',
+    }),
+    PrismaModule,
+    SecretsModule,
+    // Global guard: every route needs a bearer token unless it's @Public().
+    // Must come before AuthorizationModule, whose guard reads the user it sets.
+    AuthenticationModule.forRoot({
+      accessToken: { key: requiredEnv('JWT_SECRET'), ttl: '15m' },
+      refreshToken: { ttl: '30d', absoluteTtl: '90d' },
+    }),
+    // Global guard: denies any route without @Can(), @Can.Anyone() or @Public().
+    AuthorizationModule.forRoot(),
+    AuthModule,
+    OrganisationsModule,
+    AgentsModule,
+    SettingsModule,
+    AiModule,
+    ConversationsModule,
+    IntegrationsModule,
+    GoogleCalendarModule,
+    GmailModule,
+    GitHubModule,
+    // The Privy wallet (WalletModule) is paused: Altana is the wallet for now.
+    AltanaModule,
+    UniswapModule,
+    AaveModule,
+    TextileModule,
+    SchedulesModule,
+    TelegramModule,
+    TeamChatModule,
+  ],
+  controllers: [AppController],
+  providers: [
+    AppService,
+    // Auto-validation (https://docs.nestjs.com/application/validation#auto-validation):
+    // every DTO-typed @Body/@Query is checked with class-validator, 400 otherwise.
+    // Bound as APP_PIPE rather than app.useGlobalPipes() so tests' apps get it too.
+    {
+      provide: APP_PIPE,
+      useValue: new ValidationPipe({
+        whitelist: true, // strip properties without decorators (no mass assignment)
+        forbidNonWhitelisted: true, // ...and answer 400 for them instead of silently dropping
+        transform: true, // run @Transform()s and hand handlers DTO instances
+      }),
+    },
+  ],
+})
+export class AppModule {}

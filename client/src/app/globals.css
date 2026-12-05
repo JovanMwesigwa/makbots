@@ -1,0 +1,1186 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Glass UI design language.
+ *
+ *   1. Glass tokens (--g-*): the design system's own values, light and dark.
+ *   2. shadcn theme variables mapped onto them, so every shadcn component
+ *      follows the system without per-component colour overrides.
+ *   3. Type and surface utilities (t-*, glass-*, avatar-tile, status-pill).
+ *   4. Component treatments keyed on shadcn's data-slot attributes: the glass
+ *      sidebar, the content sheet, chat bubbles, menus, focus and press.
+ *
+ * Components use tokens only; never hard-code colours.
+ */
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-heading: var(--font-bricolage), var(--font-inter), sans-serif;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.5);
+  --radius-2xl: calc(var(--radius) * 2);
+  --radius-3xl: calc(var(--radius) * 2.5);
+  --radius-4xl: calc(var(--radius) * 3);
+}
+
+/* ---------- 1. Glass tokens ---------- */
+
+:root {
+  /* type */
+  --g-w-regular: 440;
+  --g-w-secondary: 470;
+  --g-w-medium: 550;
+  --g-w-semibold: 630;
+  --g-w-display: 600;
+
+  /* radius */
+  --g-r-tiny: 3px;
+  --g-r-2xs: 6px;
+  --g-r-ctl: 8px;
+  --g-r-lg: 10px;
+  --g-r-xl: 12px;
+  --g-r-pop: 12px;
+  --g-r-dialog: 16px;
+  --g-r-bubble: 18px;
+  --g-r-2xl: 20px;
+  --g-r-composer: 24px;
+  --g-r-pill: 999px;
+
+  /* sizes */
+  --g-shell-gutter: 16px;
+  --g-chat-measure: 720px;
+  --g-set-col: 1000px;
+
+  /* motion */
+  --g-spring: linear(0, 0.0194, 0.0677, 0.1332, 0.2075, 0.285, 0.3617, 0.4351, 0.5037, 0.5667, 0.6236, 0.6746, 0.7199, 0.7597, 0.7945, 0.8247, 0.8509, 0.8735, 0.8929, 0.9095, 0.9236, 0.9357, 0.9459, 0.9546, 0.9619, 0.9681, 0.9733, 0.9777, 0.9813, 0.9844, 0.987, 0.9892, 0.991, 0.9925, 0.9938, 0.9948, 0.9957, 0.9964, 0.9971, 0.9976, 1);
+  --g-spring-bounce: linear(0, 0.0176, 0.0636, 0.1288, 0.2059, 0.2892, 0.3742, 0.4577, 0.5372, 0.6111, 0.6784, 0.7387, 0.7917, 0.8377, 0.8769, 0.9098, 0.937, 0.9591, 0.9767, 0.9904, 1.0008, 1.0084, 1.0137, 1.0171, 1.0191, 1.0199, 1.0198, 1.0191, 1.0179, 1.0164, 1.0148, 1.0131, 1.0114, 1.0098, 1.0083, 1.0069, 1.0056, 1.0045, 1.0036, 1.0027, 1);
+  --g-ease-color: cubic-bezier(0.2, 0, 0, 1);
+  --g-ease-fade: cubic-bezier(0.25, 0.6, 0.3, 1);
+  --g-ease-exit: cubic-bezier(0.4, 0, 0.6, 1);
+  --g-d-hover: 0.12s;
+  --g-d-release: 0.18s;
+  --g-d-open: 0.22s;
+  --g-d-page: 0.24s;
+  --g-d-panel: 0.24s;
+  --g-d-state: 0.14s;
+  --g-press: 0.97;
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --g-frame: #eaf0f9;
+  --g-sky:
+    radial-gradient(38% 34% at 6% 0%, #adccfcb3, #adccfc00 70%),
+    radial-gradient(34% 30% at 96% 4%, #cde1ffd9, #cde1ff00 70%),
+    radial-gradient(40% 36% at 78% 92%, #85aff04d, #85aff000 70%),
+    radial-gradient(34% 28% at 14% 96%, #ffefd173, #ffefd100 70%),
+    linear-gradient(180deg, #e4eefc, #edf2fa 55%, #e8eef8);
+  --g-sky-band:
+    radial-gradient(60% 120% at 12% 0%, #bad4fcbf, #bad4fc00 70%),
+    radial-gradient(50% 110% at 88% 0%, #d6e6ffe6, #d6e6ff00 70%),
+    linear-gradient(180deg, #e9f1fd, #fff0);
+
+  --g-blur: blur(28px) saturate(170%);
+  --g-glass-side: #ffffff57;
+  --g-glass-milk: #ffffff75;
+  --g-glass-card: #ffffffb8;
+  --g-glass-pop: #ffffffe6;
+  --g-scrim: #19285047;
+
+  --g-canvas: #fbfcfe;
+  --g-raised: #ffffff;
+  --g-pop: #ffffff;
+  --g-sunk: #14285a0d;
+  --g-well: #14285a0a;
+  --g-well-hover: #14285a14;
+  --g-tag: #1622400f;
+  --g-tag-hover: #1622401a;
+  --g-hover: #1e3c820d;
+  --g-press-bg: #1e3c8214;
+  --g-selected: #1e3c8213;
+  --g-side-sel: #ffffffcc;
+
+  --g-line: #16224012;
+  --g-line-2: #16224033;
+  --g-line-soft: #1622400b;
+
+  --g-text: #191e27;
+  --g-text-2: #3f4550;
+  --g-text-3: #535963;
+  --g-text-4: #9196a0;
+  --g-text-inverse: #fff;
+
+  /* Accent and primary: mak's violet (his fur averages #7e469a, hue 280°),
+     saturated for buttons. White on primary 6.6:1, accent text 7.5:1. */
+  --g-accent: #903bba;
+  --g-accent-text: #773399;
+  --g-accent-soft: #f7eefc;
+  --g-accent-soft-2: #edd9f7;
+  --g-on-accent: #fff;
+  --g-primary: #8639ac;
+  --g-primary-hover: #7a349d;
+  --g-primary-press: #6e2f8e;
+  --g-danger: #d33a3c;
+  --g-danger-soft: #ffebea;
+
+  --g-st-working: #4371d0;
+  --g-st-working-text: #335eb7;
+  --g-st-working-soft: #e7f1ff;
+  --g-st-researching: #7c64d8;
+  --g-st-researching-text: #5b45b8;
+  --g-st-researching-soft: #efebff;
+  --g-st-needs: #c98a0b;
+  --g-st-needs-text: #3f4550;
+  --g-st-needs-soft: #fdf3dc;
+  --g-st-done: #1f8959;
+  --g-st-done-text: #186b45;
+  --g-st-done-soft: #def8e7;
+  --g-st-ready: #1f8f86;
+  --g-st-ready-text: #156e67;
+  --g-st-ready-soft: #ddf6f3;
+  --g-st-paused: #9aa1ad;
+  --g-st-paused-text: #4d535e;
+  --g-st-paused-soft: #1622400f;
+
+  --g-bubble-me: linear-gradient(180deg, #e6eefb, #ebf1fb);
+  --g-bubble-me-sh: inset 0 0 0 0.5px color-mix(in oklab, var(--g-accent) 18%, transparent), inset 0 1px 0 #ffffff80;
+  --g-bubble-bot: #f0f3f8;
+
+  --g-sh-raised: 0 0 0 0.5px #16224012, 0 1px 3px #1622401a;
+  --g-sh-card: 0 1px 2px #1e3c8c0d, 0 6px 20px -10px #1e3c8c29;
+  --g-sh-card-hi: 0 2px 4px #1e3c8c0f, 0 14px 32px -14px #1e3c8c42;
+  --g-sh-shell: inset 0 0 0 0.5px #ffffffe6, inset 0 1px 0 #fff, 0 0 0 0.5px #28468c1f, 0 1px 2px #1e3c8c0d, 0 10px 28px -12px #1e3c8c2e;
+  --g-sh-composer: inset 0 0 0 0.5px #fffffff2, inset 0 1px 0 #fff, 0 0 0 0.5px #28468c24, 0 2px 4px #1e3c8c0a, 0 16px 36px -14px #1e3c8c3d;
+  --g-sh-pop: 0 0 0 0.5px #28468c1f, 0 1px 3px #1e3c8c24, 0 2px 18px #1e3c8c29, 0 24px 56px -12px #1e3c8c57;
+  --g-sh-dialog: inset 0 0 0 0.5px #ffffffe6, inset 0 1px 0 #fff, 0 0 0 0.5px #28468c24, 0 24px 64px -18px #1e3c8c5c;
+  --g-sh-side-sel: inset 0 0 0 0.5px #fffffff2, 0 0 0 0.5px #28468c1a, 0 2px 8px -3px #1e3c8c2e;
+  --g-sh-field: inset 0 1px 2px #1e3c8c14;
+  --g-sh-btn: 0 1px 1.5px #1622401a;
+  --g-floor: radial-gradient(closest-side, #121c4038, #121c4000);
+  --g-tip-bg: linear-gradient(180deg, #2b3242, #232938);
+  --g-tip-text: #f2f5fa;
+}
+
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --g-frame: #0d0e11;
+  --g-sky:
+    radial-gradient(40% 32% at 6% 0%, #4371d02b, #4371d000 70%),
+    radial-gradient(34% 28% at 96% 6%, #5c90e217, #5c90e200 70%),
+    radial-gradient(44% 34% at 78% 96%, #305bb41a, #305bb400 70%),
+    linear-gradient(180deg, #0f1114, #0c0d10);
+  --g-sky-band:
+    radial-gradient(60% 120% at 12% 0%, #4371d038, #4371d000 70%),
+    radial-gradient(50% 110% at 88% 0%, #5c90e21f, #5c90e200 70%),
+    linear-gradient(180deg, #28385c59, #1d202400);
+
+  --g-blur: blur(28px) saturate(150%);
+  --g-glass-side: #14161a66;
+  --g-glass-milk: #181a1f9e;
+  --g-glass-card: #16181ccc;
+  --g-glass-pop: #26292fe6;
+  --g-scrim: #00000080;
+
+  --g-canvas: #16181c;
+  --g-raised: #25282d;
+  --g-pop: #26292f;
+  --g-sunk: #00000033;
+  --g-well: #00000038;
+  --g-well-hover: #ffffff0f;
+  --g-tag: #ffffff12;
+  --g-tag-hover: #ffffff1c;
+  --g-hover: #ffffff0b;
+  --g-press-bg: #ffffff13;
+  --g-selected: #ffffff13;
+  --g-side-sel: #ffffff16;
+
+  --g-line: #ffffff0e;
+  --g-line-2: #ffffff24;
+  --g-line-soft: #ffffff09;
+
+  --g-text: #eff0f3;
+  --g-text-2: #cdd0d6;
+  --g-text-3: #b1b5bc;
+  --g-text-4: #73777f;
+  --g-text-inverse: #0f1626;
+
+  /* mak's violet, lifted for dark: white on primary 5.6:1, accent text 10.3:1. */
+  --g-accent: #cd8bee;
+  --g-accent-text: #e2b4f9;
+  --g-accent-soft: #cd8bee26;
+  --g-accent-soft-2: #cd8bee38;
+  --g-primary: #9442bd;
+  --g-primary-hover: #9f53c6;
+  --g-primary-press: #823aa6;
+  --g-danger: #f47a79;
+  --g-danger-soft: #f47a7921;
+
+  --g-st-working: #6d9ff0;
+  --g-st-working-text: #9ac0f8;
+  --g-st-working-soft: #6e9ef026;
+  --g-st-researching: #a593f5;
+  --g-st-researching-text: #c2b6fa;
+  --g-st-researching-soft: #a593f526;
+  --g-st-needs: #efb44a;
+  --g-st-needs-text: #cdd0d6;
+  --g-st-needs-soft: #efb44a24;
+  --g-st-done: #65d097;
+  --g-st-done-text: #7ad8a6;
+  --g-st-done-soft: #65d09721;
+  --g-st-ready: #5ccfc2;
+  --g-st-ready-text: #7fdcd1;
+  --g-st-ready-soft: #5ccfc221;
+  --g-st-paused: #6c7079;
+  --g-st-paused-text: #bfc3c9;
+  --g-st-paused-soft: #ffffff12;
+
+  --g-bubble-me: linear-gradient(180deg, #6e9ef033, #6e9ef026);
+  --g-bubble-me-sh: inset 0 0 0 0.5px #6e9ef038, inset 0 1px 0 #ffffff0f;
+  --g-bubble-bot: #2a2e34;
+
+  --g-sh-raised: inset 0 1px 0 #ffffff0d, 0 1px 3px #0006;
+  --g-sh-card: inset 0 1px 0 #ffffff0a, 0 1px 2px #0000004d, 0 8px 22px -12px #0000008c;
+  --g-sh-card-hi: inset 0 1px 0 #ffffff0f, 0 2px 4px #00000059, 0 16px 36px -14px #000000a6;
+  --g-sh-shell: inset 0 0 0 0.5px #ffffff12, inset 0 1px 0 #ffffff08, 0 0 0 0.5px #00000080, 0 12px 32px -12px #0009;
+  --g-sh-composer: inset 0 0 0 0.5px #ffffff17, inset 0 1px 0 #ffffff0a, 0 0 0 0.5px #00000080, 0 16px 36px -14px #000000a6;
+  --g-sh-pop: inset 0 0 0 0.5px #ffffff1a, inset 0 1px 0 #ffffff0a, 0 0 0 0.5px #0000008c, 0 24px 56px -14px #000000b3;
+  --g-sh-dialog: inset 0 0 0 0.5px #ffffff1a, inset 0 1px 0 #ffffff0a, 0 0 0 0.5px #0009, 0 30px 70px -16px #000000bf;
+  --g-sh-side-sel: inset 0 0 0 0.5px #ffffff12, inset 0 1px 0 #ffffff08, 0 1px 2px #0000004d;
+  --g-sh-field: inset 0 1px 2px #00000059;
+  --g-sh-btn: inset 0 1px 0 #ffffff1f, 0 1px 2px #0000004d;
+  --g-floor: radial-gradient(closest-side, #000000a6, #00000000);
+  --g-tip-bg: linear-gradient(180deg, #343a48, #2b303c);
+}
+
+/* ---------- 2. shadcn theme variables -> glass tokens ---------- */
+
+:root {
+  --background: var(--g-canvas);
+  --foreground: var(--g-text);
+  --card: var(--g-raised);
+  --card-foreground: var(--g-text);
+  --popover: var(--g-pop);
+  --popover-foreground: var(--g-text);
+  --primary: var(--g-primary);
+  --primary-foreground: var(--g-on-accent);
+  --secondary: var(--g-tag);
+  --secondary-foreground: var(--g-text-2);
+  --muted: var(--g-sunk);
+  --muted-foreground: var(--g-text-3);
+  --accent: var(--g-hover);
+  --accent-foreground: var(--g-text);
+  --destructive: var(--g-danger);
+  --border: var(--g-line);
+  --input: var(--g-line-2);
+  --ring: var(--g-accent);
+  --chart-1: #2563eb;
+  --chart-2: #7c3aed;
+  --chart-3: #0d9488;
+  --chart-4: #b45309;
+  --chart-5: #e11d48;
+  --radius: 0.5rem; /* 8px controls; cards (rounded-xl) 12px */
+  --sidebar: transparent; /* the sidebar is glass on the sky, see below */
+  --sidebar-foreground: var(--g-text-2);
+  --sidebar-primary: var(--g-primary);
+  --sidebar-primary-foreground: var(--g-on-accent);
+  --sidebar-accent: var(--g-hover);
+  --sidebar-accent-foreground: var(--g-text);
+  --sidebar-border: var(--g-line);
+  --sidebar-ring: var(--g-accent);
+}
+
+/* ---------- 3. Type and surface utilities ---------- */
+
+@utility t-display-sm {
+  font: var(--g-w-semibold) 24px/30px var(--font-heading);
+  letter-spacing: -0.019em;
+}
+@utility t-lead {
+  font: var(--g-w-regular) 18px/28px var(--font-sans);
+  letter-spacing: -0.014em;
+}
+@utility t-title {
+  font: var(--g-w-semibold) 17px/24px var(--font-sans);
+  letter-spacing: -0.013em;
+}
+@utility t-page {
+  font: var(--g-w-semibold) 16px/24px var(--font-sans);
+  letter-spacing: -0.011em;
+}
+@utility t-heading {
+  font: var(--g-w-semibold) 15px/22px var(--font-sans);
+  letter-spacing: -0.009em;
+}
+@utility t-read {
+  font: var(--g-w-regular) 15px/23px var(--font-sans);
+  letter-spacing: -0.009em;
+}
+@utility t-body {
+  font: var(--g-w-regular) 14px/20px var(--font-sans);
+  letter-spacing: -0.006em;
+}
+@utility t-body-strong {
+  font: var(--g-w-medium) 14px/20px var(--font-sans);
+  letter-spacing: -0.006em;
+}
+@utility t-label {
+  font: var(--g-w-medium) 13px/18px var(--font-sans);
+  letter-spacing: -0.003em;
+}
+/* Names in lists: the label size at semibold. */
+@utility t-name {
+  font: var(--g-w-semibold) 13px/18px var(--font-sans);
+  letter-spacing: -0.006em;
+}
+@utility t-side {
+  font: var(--g-w-secondary) 13px/18px var(--font-sans);
+  letter-spacing: -0.003em;
+}
+@utility t-meta {
+  font: var(--g-w-secondary) 12px/16px var(--font-sans);
+  letter-spacing: 0.001em;
+}
+@utility t-caption {
+  font: var(--g-w-medium) 11px/14px var(--font-sans);
+  letter-spacing: 0.005em;
+}
+@utility t-wordmark {
+  font: var(--g-w-display) 17px/22px var(--font-heading);
+  letter-spacing: -0.02em;
+}
+
+@utility text-g-1 {
+  color: var(--g-text);
+}
+@utility text-g-2 {
+  color: var(--g-text-2);
+}
+@utility text-g-3 {
+  color: var(--g-text-3);
+}
+@utility text-g-4 {
+  color: var(--g-text-4);
+}
+
+/* Glass tiers, clear -> solid. Only over the sky or scrolling content. */
+@utility glass-milk {
+  background: var(--g-glass-milk);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+}
+@utility glass-card {
+  background: var(--g-glass-card);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+}
+@utility sky-band {
+  background: var(--g-sky-band);
+}
+
+/* Agent avatar tile: radius 30%, soft well, hairline ring. */
+@utility avatar-tile {
+  border-radius: 30%;
+  background: linear-gradient(180deg, var(--g-raised), var(--g-well));
+  box-shadow: inset 0 0 0 0.5px var(--g-line-2);
+}
+
+/* shadcn Avatar as an agent character: <Avatar data-shape="character">.
+   The PNGs are cut out, so no circle, ring or fill behind them. */
+[data-slot="avatar"][data-shape="character"],
+[data-slot="avatar"][data-shape="character"] > * {
+  border-radius: 0;
+  background: transparent;
+}
+[data-slot="avatar"][data-shape="character"]::after {
+  display: none;
+}
+[data-slot="avatar"][data-shape="character"] [data-slot="avatar-image"] {
+  object-fit: contain;
+  transform: scale(1.18);
+}
+[data-slot="avatar"][data-shape="character"] [data-slot="avatar-fallback"] {
+  border-radius: 30%;
+  background: var(--g-tag);
+}
+
+/* The floor shadow under an empty-state avatar. */
+@utility avatar-floor {
+  background: var(--g-floor);
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .glass-milk,
+  .glass-card {
+    background: var(--g-raised);
+  }
+}
+
+/* ---------- 4. Component treatments ---------- */
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    font-feature-settings: "cv11", "ss01";
+  }
+  body {
+    min-height: 100dvh;
+    color: var(--g-text);
+    font-weight: var(--g-w-regular);
+    letter-spacing: -0.006em;
+    background: var(--g-sky), var(--g-frame);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background: var(--g-accent-soft-2);
+  }
+}
+
+/* Sidebar: a floating glass panel on the sky (variant="floating"). */
+[data-slot="sidebar-inner"] {
+  background: var(--g-glass-milk);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+  border-radius: var(--g-r-xl);
+  box-shadow: var(--g-sh-shell);
+}
+/* Room around the floating panel, matching the sheet's gutter. */
+[data-slot="sidebar-container"] {
+  padding: var(--g-shell-gutter);
+}
+/* Expand/collapse: the panel and the space it leaves move on the spring. */
+[data-slot="sidebar-gap"],
+[data-slot="sidebar-container"] {
+  transition-duration: var(--g-d-panel);
+  transition-timing-function: var(--g-spring);
+}
+
+/* Collapsed sidebar: a rail of avatars. Panel = 90px icon width + padding
+   (see app/(app)/layout.tsx); rows are a 60px square around a 40px avatar. */
+[data-collapsible="icon"] [data-slot="sidebar-gap"] {
+  width: calc(var(--sidebar-width-icon) + 18px);
+}
+[data-collapsible="icon"] [data-search] {
+  display: none;
+}
+[data-collapsible="icon"] [data-slot="sidebar-header"] {
+  align-items: center;
+  justify-content: center;
+}
+[data-slot="sidebar-menu-button"][data-conversation] [data-row-text] {
+  transition: opacity var(--g-d-state) var(--g-ease-color);
+}
+[data-collapsible="icon"] [data-slot="sidebar-menu-button"][data-conversation] {
+  /* sidebar.tsx exempts [data-conversation] from its 32px icon size. */
+  width: 60px;
+  height: 60px;
+  padding: 10px;
+}
+[data-collapsible="icon"] [data-row-text] {
+  opacity: 0;
+}
+[data-collapsible="icon"] [data-slot="sidebar-footer"] {
+  flex-direction: column;
+}
+[data-collapsible="icon"] [data-workspace-name] {
+  display: none;
+}
+
+/* Mobile drawer: a denser glass tier so text stays readable. */
+[data-slot="sidebar"][data-mobile="true"] {
+  background: var(--g-glass-card);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+}
+[data-slot="sidebar-menu-button"] {
+  border-radius: var(--g-r-lg);
+}
+/* Conversation rows: avatar, name + time, status + preview. */
+[data-slot="sidebar-menu-button"][data-conversation] {
+  height: auto;
+  padding: 12px;
+  gap: 12px;
+}
+[data-slot="sidebar-menu-button"][data-active] {
+  background: var(--g-raised);
+  box-shadow: var(--g-sh-side-sel);
+}
+.dark [data-slot="sidebar-menu-button"][data-active] {
+  background: var(--g-side-sel);
+}
+/* Settings menu rows: 36px, 18px icons, quiet until hovered or active.
+   Keyed on [data-settings-row] alone: a dialog trigger (Log out) replaces data-slot. */
+[data-settings-row] {
+  height: 36px;
+  gap: 10px;
+  padding-inline: 10px;
+  font: var(--g-w-secondary) 14px/20px var(--font-sans);
+  letter-spacing: -0.006em;
+  color: var(--g-text-2);
+}
+[data-settings-row] svg {
+  width: 18px;
+  height: 18px;
+  color: var(--g-text-3);
+}
+[data-settings-row][data-active] {
+  color: var(--g-text);
+  font-weight: var(--g-w-medium);
+}
+[data-settings-row][data-active] svg {
+  color: var(--g-accent);
+}
+[data-collapsible="icon"] [data-slot="sidebar-menu-item"]:has(> [data-settings-row]),
+[data-collapsible="icon"] [data-slot="sidebar-header"] > div {
+  display: flex;
+  justify-content: center;
+}
+[data-collapsible="icon"] [data-settings-row] {
+  justify-content: center;
+}
+
+/* Search: a sunk field on the glass. */
+[data-search][data-slot="input-group"] {
+  height: 40px; /* matches the Hire an agent button below it */
+  border: none;
+  border-radius: var(--g-r-ctl);
+  background: var(--g-sunk);
+  box-shadow: var(--g-sh-field);
+}
+[data-search] input {
+  font: var(--g-w-regular) 14px/20px var(--font-sans);
+}
+
+/* The content sheet: nearly opaque canvas beside the floating sidebar. */
+[data-slot="sidebar-inset"] {
+  background: var(--g-canvas);
+  overflow: hidden;
+}
+@media (min-width: 768px) {
+  [data-slot="sidebar-inset"] {
+    margin: var(--g-shell-gutter) var(--g-shell-gutter) var(--g-shell-gutter) 0;
+    height: calc(100dvh - 2 * var(--g-shell-gutter));
+    border-radius: var(--g-r-xl);
+    box-shadow: var(--g-sh-shell);
+  }
+}
+@media (max-width: 767px) {
+  [data-slot="sidebar-inset"] {
+    height: 100dvh;
+  }
+}
+
+/* Buttons: primary with a soft shadow. Press/hover motion comes from useAnimation. */
+[data-slot="button"][data-variant="default"] {
+  box-shadow: var(--g-sh-btn);
+}
+[data-slot="button"][data-variant="default"]:hover {
+  background: var(--g-primary-hover);
+}
+[data-slot="button"][data-variant="outline"] {
+  background: var(--g-raised);
+  border-color: transparent;
+  box-shadow: var(--g-sh-raised);
+}
+[data-slot="button"][data-variant="default"]:disabled {
+  opacity: 1;
+  background: color-mix(in oklab, var(--g-primary) 13%, var(--g-canvas));
+  color: var(--g-text-4);
+  box-shadow: none;
+}
+
+/* Cursor: everything clickable shows a pointer; disabled shows not-allowed.
+   Unlayered on purpose: it overrides Tailwind's preflight (buttons get
+   cursor: default) and shadcn's `cursor-default` on menu items and options.
+   The sidebar rail keeps its resize cursors. */
+:is(
+    a[href],
+    button,
+    summary,
+    select,
+    [role="button"],
+    [role="tab"],
+    [role="link"],
+    [role="menuitem"],
+    [role="menuitemradio"],
+    [role="menuitemcheckbox"],
+    [role="option"],
+    [role="switch"],
+    [role="checkbox"],
+    [role="radio"],
+    [role="combobox"]:not(input),
+    [data-slot="select-trigger"],
+    [data-slot="sidebar-menu-button"],
+    input[type="checkbox"],
+    input[type="radio"],
+    input[type="range"],
+    input[type="file"]
+  ):not([data-slot="sidebar-rail"]) {
+  cursor: pointer;
+}
+:is(button, select, input, textarea, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"], [data-slot="select-trigger"]):is(:disabled, [aria-disabled="true"], [data-disabled]) {
+  cursor: not-allowed !important; /* disabled always wins over the pointer rule above */
+}
+/* shadcn sets pointer-events: none on disabled buttons, which also hides the
+   cursor. Native disabled buttons don't fire clicks, so let the cursor show. */
+button[data-slot="button"]:disabled,
+button[data-slot="input-group-button"]:disabled {
+  pointer-events: auto;
+}
+
+/* Focus: accent ring + soft halo for keyboard users. */
+:where(button, a, [role="tab"], [role="menuitem"], [tabindex]):focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 1.5px var(--g-accent),
+    0 0 0 4px var(--g-accent-soft);
+}
+
+/* Fields: sunk, no border; focus = raised + accent ring + soft halo. */
+[data-slot="input"],
+[data-slot="textarea"],
+[data-slot="select-trigger"] {
+  border-color: transparent;
+  background: var(--g-sunk);
+  box-shadow: var(--g-sh-field);
+  transition:
+    background-color var(--g-d-state) var(--g-ease-color),
+    box-shadow var(--g-d-state) var(--g-ease-color);
+}
+[data-slot="input"]:focus-visible,
+[data-slot="textarea"]:focus-visible,
+[data-slot="select-trigger"]:focus-visible,
+[data-slot="select-trigger"][data-popup-open] {
+  border-color: transparent;
+  background: var(--g-raised);
+  box-shadow:
+    0 0 0 1.5px var(--g-accent),
+    0 0 0 4px var(--g-accent-soft);
+}
+[data-slot="input"][aria-invalid="true"],
+[data-slot="textarea"][aria-invalid="true"] {
+  box-shadow:
+    0 0 0 1.5px var(--g-danger),
+    0 0 0 4px var(--g-danger-soft);
+}
+[data-slot="input"]:disabled,
+[data-slot="textarea"]:disabled,
+[data-slot="select-trigger"][data-disabled] {
+  background: var(--g-well);
+  box-shadow: none;
+}
+
+/* Placeholders are hints, not values: the faintest text colour. */
+[data-slot="input"]::placeholder,
+[data-slot="textarea"]::placeholder,
+[data-slot="input-group-control"]::placeholder {
+  color: var(--g-text-4);
+  opacity: 1;
+}
+/* Field-style input groups (password with Show): match the plain fields. */
+[data-auth-field][data-slot="input-group"] {
+  height: 40px;
+  border-color: transparent;
+  background: var(--g-sunk);
+  box-shadow: var(--g-sh-field);
+  transition:
+    background-color var(--g-d-state) var(--g-ease-color),
+    box-shadow var(--g-d-state) var(--g-ease-color);
+}
+[data-auth-field][data-slot="input-group"]:has(input:focus-visible) {
+  border-color: transparent;
+  background: var(--g-raised);
+  box-shadow:
+    0 0 0 1.5px var(--g-accent),
+    0 0 0 4px var(--g-accent-soft);
+}
+[data-auth-field][data-slot="input-group"]:has([aria-invalid="true"]) {
+  box-shadow:
+    0 0 0 1.5px var(--g-danger),
+    0 0 0 4px var(--g-danger-soft);
+}
+
+/* Toggle groups (e.g. Appearance → Theme): the chosen option is clearly marked. */
+[data-slot="toggle-group-item"][aria-pressed="true"],
+[data-slot="toggle-group-item"][data-pressed] {
+  background: var(--g-accent-soft);
+  color: var(--g-accent-text);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--g-accent) 45%, transparent);
+}
+
+/* Menus, popovers, hover cards, selects: the near-solid glass tier. */
+[data-slot="dropdown-menu-content"],
+[data-slot="popover-content"],
+[data-slot="hover-card-content"],
+[data-slot="select-content"] {
+  background: var(--g-glass-pop);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+  border-radius: var(--g-r-pop);
+  border: none;
+  box-shadow: var(--g-sh-pop);
+}
+[data-slot="tooltip-content"] {
+  background: var(--g-tip-bg);
+  color: var(--g-tip-text);
+  font: var(--g-w-secondary) 12px/16px var(--font-sans);
+  border-radius: var(--g-r-ctl);
+}
+
+/* Cards: raised, navy-tinted shadow, no grey border. */
+[data-slot="card"] {
+  border: none;
+  box-shadow: var(--g-sh-card);
+}
+
+/* Chat: the person's message is a soft grey pill ("muted"). */
+[data-slot="bubble"][data-variant="muted"] > [data-slot="bubble-content"] {
+  background: var(--g-bubble-bot);
+  color: var(--g-text);
+  border: none;
+  border-radius: var(--g-r-bubble);
+  padding: 7px 14px;
+  font: var(--g-w-regular) 14px/21px var(--font-sans);
+  letter-spacing: -0.006em;
+}
+
+/* Activity rows: a quiet well with the status colour on running lines. */
+[data-slot="trace"] {
+  padding: 10px 12px;
+  border-radius: var(--g-r-lg);
+  background: var(--g-well);
+}
+[data-slot="trace-line"] {
+  font: var(--g-w-secondary) 13px/18px var(--font-sans);
+}
+
+/* The AI prompt (kokonutui/ai-prompt.tsx) draws its own box: its textarea is
+   bare, with no field background, shadow or focus ring. */
+[data-ai-prompt] [data-slot="textarea"],
+[data-ai-prompt] [data-slot="textarea"]:focus-visible,
+[data-ai-prompt] [data-slot="textarea"]:disabled {
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+}
+
+/* AI activity (kokonutui/ai-loading, ai-tool-calls, ai-tool-approval):
+   a soft brightness wave through a running label's letters, and a check
+   that draws itself once. Off under reduced motion. */
+.ai-wave > span {
+  animation: ai-wave 1.6s ease-in-out infinite both;
+  animation-delay: calc(var(--i) * 50ms);
+}
+.ai-drain {
+  stroke-dasharray: 1;
+  animation: ai-drain var(--ai-drain, 5s) linear both;
+}
+.ai-flow {
+  animation: ai-flow 0.6s linear infinite;
+}
+.ai-draw {
+  stroke-dasharray: 1;
+  animation: ai-draw 300ms var(--g-spring) 50ms both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-wave > span,
+  .ai-drain,
+  .ai-flow,
+  .ai-draw {
+    animation: none;
+  }
+}
+@keyframes ai-wave {
+  50% {
+    opacity: 0.3;
+  }
+}
+@keyframes ai-drain {
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes ai-flow {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+@keyframes ai-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Composer: a raised white box with a hairline edge. */
+[data-composer] [data-slot="input-group"] {
+  border: none;
+  border-radius: var(--g-r-bubble);
+  background: var(--g-raised);
+  box-shadow: inset 0 0 0 0.5px var(--g-line-2), var(--g-sh-card);
+  min-height: 88px;
+}
+[data-composer] [data-slot="input-group"]:has(textarea:focus-visible) {
+  box-shadow:
+    inset 0 0 0 0.5px var(--g-line-2),
+    var(--g-sh-card),
+    0 0 0 1.5px var(--g-accent),
+    0 0 0 4px var(--g-accent-soft);
+}
+[data-composer] textarea,
+[data-composer] [data-prompt-highlights] {
+  font: var(--g-w-regular) 15px/23px var(--font-sans);
+  letter-spacing: -0.009em;
+  max-height: min(46vh, 420px);
+}
+
+/* Tabs in the top bar: the segmented control. */
+[data-slot="tabs-list"] {
+  background: var(--g-tag);
+  border-radius: var(--g-r-ctl);
+  padding: 2px;
+}
+[data-slot="tabs-trigger"] {
+  font: var(--g-w-medium) 13px/18px var(--font-sans);
+  border-radius: var(--g-r-2xs);
+}
+[data-slot="tabs-trigger"][data-active] {
+  background: var(--g-raised);
+  box-shadow: 0 1px 2px #0f172a14, 0 2px 8px -1px #0f172a1a;
+}
+
+/* Status pills: dot + text + soft background per state. */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--g-r-pill);
+  font: var(--g-w-medium) 12px/16px var(--font-sans);
+  color: var(--st-text);
+  background: var(--st-soft);
+}
+.status-word {
+  color: var(--st);
+  font-weight: var(--g-w-medium);
+}
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--st);
+  flex: none;
+}
+[data-status="working"] {
+  --st: var(--g-st-working);
+  --st-text: var(--g-st-working-text);
+  --st-soft: var(--g-st-working-soft);
+}
+[data-status="researching"] {
+  --st: var(--g-st-researching);
+  --st-text: var(--g-st-researching-text);
+  --st-soft: var(--g-st-researching-soft);
+}
+[data-status="needs-you"] {
+  --st: var(--g-st-needs);
+  --st-text: var(--g-st-needs-text);
+  --st-soft: var(--g-st-needs-soft);
+}
+[data-status="done"] {
+  --st: var(--g-st-done);
+  --st-text: var(--g-st-done-text);
+  --st-soft: var(--g-st-done-soft);
+}
+[data-status="ready"] {
+  --st: var(--g-st-ready);
+  --st-text: var(--g-st-ready-text);
+  --st-soft: var(--g-st-ready-soft);
+}
+[data-status="paused"] {
+  --st: var(--g-st-paused);
+  --st-text: var(--g-st-paused-text);
+  --st-soft: var(--g-st-paused-soft);
+}
+
+/* ---------- 5. Motion ----------
+ * Driven by useAnimation() (src/hooks/use-animation.ts) with the presets in
+ * src/lib/motion.ts. The hook sets data-motion="<presets>" and the variables
+ * read here (--m-<preset>-duration/-ease/-scale, --m-delay) and the
+ * element's transition. These rules only say what each preset does.
+ */
+
+/* Enter presets. */
+[data-motion~="rise"] {
+  animation: m-rise var(--m-rise-duration) var(--m-rise-ease) var(--m-delay, 0ms) both;
+}
+[data-motion~="fade"] {
+  animation: m-fade var(--m-fade-duration) var(--m-fade-ease) var(--m-delay, 0ms) both;
+}
+[data-motion~="pop"] {
+  animation: m-pop var(--m-pop-duration) var(--m-pop-ease) var(--m-delay, 0ms) both;
+}
+
+[data-motion~="step"] {
+  animation: m-step var(--m-step-duration) var(--m-step-ease) var(--m-delay, 0ms) both;
+}
+/* A setup screen on its way out (set while the next one is about to come in). */
+[data-motion][data-leaving],
+[data-leaving] {
+  animation: m-step-out 200ms var(--g-ease-fade) both;
+  pointer-events: none;
+}
+[data-motion~="intro"] {
+  transform-origin: 50% 100%;
+  animation: m-intro var(--m-intro-duration) var(--m-intro-ease) var(--m-delay, 0ms) both;
+}
+
+/* Interaction presets (each animates its own property, so they combine). */
+[data-motion~="press"]:active:not(:disabled, [aria-disabled="true"], [data-disabled]) {
+  scale: var(--m-press-scale);
+}
+[data-motion~="lift"]:hover:not(:disabled) {
+  translate: 0 -1px;
+  box-shadow: var(--g-sh-card-hi);
+}
+[data-motion~="avatar-hop"] [data-slot="avatar"] {
+  transform-origin: 50% 100%; /* squash and stretch from the feet */
+}
+[data-motion~="avatar-hop"]:hover [data-slot="avatar"],
+[data-motion~="avatar-hop"]:focus-visible [data-slot="avatar"] {
+  animation: m-hop var(--m-avatar-hop-duration) var(--m-avatar-hop-ease) var(--m-avatar-hop-delay, 0ms) both;
+}
+
+/* Ambient presets. */
+[data-motion~="working"] {
+  transform-origin: 50% 100%;
+  animation: m-working var(--m-working-duration) var(--m-working-ease) var(--m-working-delay, 0ms) infinite;
+}
+[data-motion~="float"] {
+  animation: m-float var(--m-float-duration) var(--m-float-ease) var(--m-float-delay, 0ms) infinite;
+}
+[data-motion~="pulse"] .status-dot {
+  animation: m-pulse var(--m-pulse-duration) var(--m-pulse-ease) infinite;
+}
+
+/* The caret after text being typed out (an agent introducing itself). */
+.typing-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin-left: 2px;
+  vertical-align: -0.2em;
+  border-radius: 1px;
+  background: var(--g-primary);
+  animation: m-caret 1s steps(1) infinite;
+}
+/* The soft violet light behind an agent introducing itself. */
+.intro-halo {
+  background: radial-gradient(closest-side, color-mix(in oklab, var(--g-primary) 30%, transparent), transparent);
+}
+
+/* Theme switch: colours only, 200ms. */
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-switching * {
+    transition:
+      background-color 0.2s var(--g-ease-color),
+      color 0.2s var(--g-ease-color) !important;
+  }
+}
+
+/* Safety net: the hook already drops moving presets under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  [data-motion] {
+    animation: none !important;
+    scale: none !important;
+    translate: none !important;
+  }
+  [data-motion] [data-slot="avatar"] {
+    scale: none !important;
+  }
+  [data-leaving],
+  .typing-caret {
+    animation: none !important;
+  }
+}
+
+@keyframes m-step {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+    filter: blur(6px);
+  }
+}
+@keyframes m-step-out {
+  to {
+    opacity: 0;
+    translate: 0 -8px;
+    filter: blur(4px);
+  }
+}
+/* Springs up from below, overshoots, lands, then one small hop hello. */
+@keyframes m-intro {
+  0% {
+    opacity: 0;
+    translate: 0 40px;
+    scale: 0.5;
+    animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1.2);
+  }
+  40% {
+    opacity: 1;
+    translate: 0 -6px;
+    scale: 1.04;
+    animation-timing-function: ease-in-out;
+  }
+  55% {
+    translate: 0 0;
+    scale: 1.06 0.94;
+    animation-timing-function: ease-out;
+  }
+  70% {
+    translate: 0 -12px;
+    scale: 0.97 1.04;
+    animation-timing-function: ease-in;
+  }
+  84% {
+    translate: 0 0;
+    scale: 1.04 0.96;
+    animation-timing-function: ease-out;
+  }
+  100% {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+}
+@keyframes m-float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -6px;
+  }
+}
+/* A typing caret: on, then off. */
+@keyframes m-caret {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes m-rise {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+@keyframes m-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes m-pop {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+/* A small cartoon hop: anticipate, jump, stretch, land, settle. */
+@keyframes m-hop {
+  0% {
+    translate: 0 0;
+    scale: 1 1;
+  }
+  18% {
+    translate: 0 1px;
+    scale: 1.06 0.92;
+  }
+  45% {
+    translate: 0 -7px;
+    scale: 0.96 1.06;
+  }
+  70% {
+    translate: 0 0;
+    scale: 1.05 0.94;
+  }
+  85% {
+    translate: 0 -1px;
+    scale: 0.99 1.01;
+  }
+  100% {
+    translate: 0 0;
+    scale: 1 1;
+  }
+}
+/* Working: one small hop (first ~16% of the cycle), then rest. */
+@keyframes m-working {
+  0%,
+  16%,
+  100% {
+    translate: 0 0;
+    scale: 1 1;
+  }
+  3% {
+    translate: 0 1px;
+    scale: 1.04 0.95;
+  }
+  8% {
+    translate: 0 -4px;
+    scale: 0.98 1.03;
+  }
+  12% {
+    translate: 0 0;
+    scale: 1.03 0.97;
+  }
+}
+@keyframes m-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}

@@ -1,0 +1,17 @@
+# Inngest Dev Server for local development: a dashboard of every function
+# run, step and event at http://localhost:8288.
+#
+# It calls the backend's Inngest endpoint (/api/inngest) on the host machine,
+# so start the backend (`pnpm start:dev` in ../backend) as well.
+services:
+  inngest:
+    image: inngest/inngest:v1.53.0
+    command: inngest dev -u http://host.docker.internal:3000/api/inngest --no-discovery
+    restart: unless-stopped
+    ports:
+      - '8288:8288' # dashboard + API (events are sent here)
+      - '8289:8289' # Connect gateway (used by `connect` workers)
+    extra_hosts:
+      # host.docker.internal works out of the box on Docker Desktop (macOS,
+      # Windows); this line makes it work on Linux too.
+      - 'host.docker.internal:host-gateway'

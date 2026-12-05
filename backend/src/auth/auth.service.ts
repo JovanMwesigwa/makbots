@@ -1,0 +1,165 @@
+import {
+  ConflictException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { PasswordHasher, TokenService } from '@nestjs/authentication';
+import { Onboarding, OrganisationRole } from '../generated/prisma/enums.js';
+import { OrganisationsService } from '../organisations/organisations.service.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { UsersService, type PublicUser } from '../users/users.service.js';
+import type { ChangePasswordDto } from './dto/change-password.dto.js';
+import type { LoginDto } from './dto/login.dto.js';
+import type { RegisterDto } from './dto/register.dto.js';
+
+const INVALID_CREDENTIALS = 'Invalid email or password';
+
+/** The organisation every new account starts with; it can be renamed in Settings. */
+export const DEFAULT_ORGANISATION_NAME = 'Default';
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly users: UsersService,
+    private readonly passwordHasher: PasswordHasher,
+    private readonly tokens: TokenService,
+    private readonly prisma: PrismaService,
+    private readonly organisations: OrganisationsService,
+  ) {}
+
+  /**
+   * Creates the account and its default organisation (with the 4 default
+   * agents), so a new user goes straight into the app. If the organisation
+   * can't be created, the account is removed again: no account without one.
+   */
+  async register({ email, password, name }: RegisterDto) {
+    const passwordHash = await this.passwordHasher.hash(password);
+    // A new account starts its setup: connecting its AI first.
+    const user = await this.users.create({
+      email,
+      passwordHash,
+      name,
+      onboarding: Onboarding.CONNECT_AI,
+    });
+    try {
+      await this.organisations.create(user, {
+        name: DEFAULT_ORGANISATION_NAME,
+      });
+    } catch (error) {
+      await this.prisma.user
+        .delete({ where: { id: user.id } })
+        .catch(() => undefined);
+      throw error;
+    }
+    return {
+      user,
+      ...(await this.tokens.issue(user.id, { method: 'password' })),
+    };
+  }
+
+  async login({ email, password }: LoginDto) {
+    const user = await this.verifyPassword(
+      await this.users.findCredentialsByEmail(email),
+      password,
+    );
+    if (!user) throw new UnauthorizedException(INVALID_CREDENTIALS);
+    return {
+      user,
+      ...(await this.tokens.issue(user.id, { method: 'password' })),
+    };
+  }
+
+  /** A new token pair; an unknown, expired or reused refresh token is a 401 (a reuse also revokes its whole family). */
+  refresh(refreshToken: string) {
+    return this.tokens.refresh(refreshToken);
+  }
+
+  /** Signs this device out. Same answer for unknown tokens (RFC 7009). */
+  async logout(refreshToken: string): Promise<void> {
+    await this.tokens.revoke(refreshToken);
+  }
+
+  /** Changes the password and signs every device out (their access tokens run out within 15 min). */
+  async changePassword(
+    user: PublicUser,
+    { currentPassword, newPassword }: ChangePasswordDto,
+  ) {
+    const verified = await this.verifyPassword(
+      await this.users.findCredentialsById(user.id),
+      currentPassword,
+    );
+    if (!verified)
+      throw new UnauthorizedException('Current password is incorrect');
+    await this.users.updatePasswordHash(
+      user.id,
+      await this.passwordHasher.hash(newPassword),
+    );
+    await this.tokens.revokeAll(user.id);
+  }
+
+  /**
+   * Deletes the account after re-checking the password. Organisations where
+   * the user is the only member go with it; if they are the last admin of an
+   * organisation that has other members, they must promote someone first.
+   */
+  async deleteAccount(user: PublicUser, password: string): Promise<void> {
+    const verified = await this.verifyPassword(
+      await this.users.findCredentialsById(user.id),
+      password,
+    );
+    if (!verified) throw new UnauthorizedException('Password is incorrect');
+
+    await this.prisma.$transaction(async (tx) => {
+      const adminOf = await tx.membership.findMany({
+        where: { userId: user.id, role: OrganisationRole.ADMIN },
+        select: {
+          organisation: {
+            select: {
+              id: true,
+              name: true,
+              members: { select: { userId: true, role: true } },
+            },
+          },
+        },
+      });
+      const blocking: string[] = [];
+      const soleMemberOf: string[] = [];
+      for (const { organisation } of adminOf) {
+        const others = organisation.members.filter((m) => m.userId !== user.id);
+        if (others.length === 0) soleMemberOf.push(organisation.id);
+        else if (!others.some((m) => m.role === OrganisationRole.ADMIN))
+          blocking.push(organisation.name);
+      }
+      if (blocking.length > 0) {
+        throw new ConflictException(
+          `Make another member an admin first in: ${blocking.join(', ')}`,
+        );
+      }
+      await tx.organisation.deleteMany({ where: { id: { in: soleMemberOf } } });
+      await tx.user.delete({ where: { id: user.id } });
+    });
+    await this.tokens.revokeAll(user.id);
+  }
+
+  /**
+   * The user, or null. Always runs the hash check (against a dummy hash when
+   * there's no account), so timing doesn't reveal which emails are registered.
+   */
+  private async verifyPassword(
+    found: { user: PublicUser; passwordHash?: string } | null,
+    password: string,
+  ): Promise<PublicUser | null> {
+    const valid = await this.passwordHasher.verify(
+      password,
+      found?.passwordHash,
+    );
+    if (!valid || !found?.passwordHash) return null;
+    if (this.passwordHasher.needsRehash(found.passwordHash)) {
+      await this.users.updatePasswordHash(
+        found.user.id,
+        await this.passwordHasher.hash(password),
+      );
+    }
+    return found.user;
+  }
+}

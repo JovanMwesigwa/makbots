@@ -1,0 +1,81 @@
+"use client"
+
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+
+import { useWalletKey } from "@/components/apps/agent-access"
+import { LIVE_APPS } from "@/components/apps/apps-catalog"
+import { createAltanaWallet } from "@/lib/altana"
+import type { AltanaChainKey } from "@/lib/api/types"
+import { usePreferences } from "@/stores/preferences-store"
+import { useTRPC } from "@/trpc/client"
+
+/**
+ * Remembers the page to come back to (the chat that asked) while the
+ * browser is at the app's site, for when the site doesn't hand it back
+ * (GitHub's repository settings, for one). Kept in the preferences store.
+ */
+export function rememberReturn(returnTo: string | undefined) {
+  if (returnTo) usePreferences.getState().rememberReturn(returnTo)
+}
+
+/** The remembered page to come back to, once (none if it's old). */
+export function takeReturn(): string | undefined {
+  return usePreferences.getState().takeReturn()
+}
+
+/**
+ * Starting to connect an app: the sign-in page of the account it goes
+ * through (Google's consent screen for that app, or GitHub's), to send the
+ * browser to. Coming back lands on `returnTo` (the Apps page otherwise).
+ */
+export function useConnectApp() {
+  const trpc = useTRPC()
+  const google = useMutation(trpc.integrations.startGoogle.mutationOptions())
+  const github = useMutation(trpc.integrations.startGitHub.mutationOptions())
+  const repos = useMutation(trpc.integrations.chooseGitHubRepos.mutationOptions())
+  const wallet = useMutation(trpc.integrations.startWallet.mutationOptions())
+  const altana = useMutation(trpc.integrations.connectAltana.mutationOptions())
+  const walletKey = useWalletKey()
+  const queryClient = useQueryClient()
+
+  /** `altanaChains`: the networks agents may use from the start (picked in the chat's card). */
+  const start = async (
+    appKey: string,
+    returnTo?: string,
+    { altanaChains }: { altanaChains?: AltanaChainKey[] } = {},
+  ): Promise<{ url: string }> => {
+    rememberReturn(returnTo)
+    switch (LIVE_APPS[appKey]?.provider) {
+      case "google":
+        return google.mutateAsync({ integration: appKey as "google_calendar" | "gmail", returnTo })
+      case "github":
+        return github.mutateAsync({ returnTo })
+      // Nothing to sign in to: the wallet is made, and it's straight back.
+      case "privy":
+        return wallet.mutateAsync({ returnTo })
+      // A passkey wallet, made right here (Face ID, Touch ID…), and its key
+      // set up with the same passkey, then straight back. A network whose fee
+      // the new wallet can't pay yet is left out (priced first, no prompt):
+      // the key is extended there once it has funds.
+      case "altana": {
+        // Its passkey is named after the account.
+        const me = await queryClient.fetchQuery(trpc.auth.me.queryOptions())
+        await altana.mutateAsync({ ...(await createAltanaWallet(me.name || me.email)), enabled: altanaChains })
+        await walletKey().catch(() => undefined)
+        const back = new URL(returnTo ?? "/apps", window.location.origin)
+        back.searchParams.set("connected", appKey)
+        return { url: back.toString() }
+      }
+      default:
+        throw new Error("This app can't be connected yet.")
+    }
+  }
+
+  /** GitHub's page to choose which repositories makbots may see. */
+  const chooseRepos = async (returnTo?: string): Promise<{ url: string }> => {
+    rememberReturn(returnTo)
+    return repos.mutateAsync({ returnTo })
+  }
+
+  return { start, chooseRepos, isPending: google.isPending || github.isPending || repos.isPending || wallet.isPending || altana.isPending }
+}

@@ -1,0 +1,666 @@
+// Prisma schema: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id              String      @id @default(uuid()) @db.Uuid
+  email           String      @unique
+  passwordHash    String?     @map("password_hash")
+  name            String?
+  role            Role        @default(USER)
+  emailVerifiedAt DateTime?   @map("email_verified_at") @db.Timestamptz(3)
+  /// The setup step a new user is on; null once they're through (and for accounts made before it).
+  onboarding      Onboarding?
+  /// Chats pinned to the top of the sidebar (agent or team chat ids), most recent first.
+  pinnedChats     String[]    @default([]) @map("pinned_chats") @db.Uuid
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships          Membership[]
+  agentsCreated        Agent[]
+  aiProviderKeys       AiProviderKey[]
+  conversations        Conversation[]
+  toolApprovalsAsked   ToolApproval[]       @relation("ApprovalRequestedFor")
+  toolApprovalsDecided ToolApproval[]       @relation("ApprovalDecidedBy")
+  connections          Connection[]
+  spendingLimits       SpendingLimit[]
+  agentTasks           AgentTask[]
+  approvalPreferences  ApprovalPreference[]
+  schedules            Schedule[]
+  telegramBots         TelegramBot[]
+  teamChats            TeamChat[]
+
+  @@map("users")
+}
+
+/// The steps of setting up a new account, in order.
+enum Onboarding {
+  CONNECT_AI // add a model provider's key
+  CHOOSE_MODEL // pick the model agents run on
+  MEET_TEAM // meet mak and the team
+  WALLET // create the Altana wallet
+}
+
+/// Role a user holds inside one organisation.
+enum OrganisationRole {
+  ADMIN // created the organisation, or was promoted; manages it and its members
+  MEMBER
+}
+
+model Organisation {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  logoUrl   String?  @map("logo_url")
+  website   String?
+  /// About the organisation / instructions for it.
+  about     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  members        Membership[]
+  agents         Agent[]
+  settings       OrganisationSettings?
+  aiProviderKeys AiProviderKey[]
+  conversations  Conversation[]
+  toolApprovals  ToolApproval[]
+  agentTasks     AgentTask[]
+  schedules      Schedule[]
+  telegramBots   TelegramBot[]
+  teamChats      TeamChat[]
+
+  @@map("organisations")
+}
+
+/// A user's membership of an organisation.
+model Membership {
+  id             String           @id @default(uuid()) @db.Uuid
+  userId         String           @map("user_id") @db.Uuid
+  organisationId String           @map("organisation_id") @db.Uuid
+  role           OrganisationRole @default(MEMBER)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organisationId])
+  @@index([organisationId])
+  @@map("memberships")
+}
+
+/// Refresh tokens issued by @nestjs/authentication (rotating, single use).
+/// No foreign key to users: the token service owns these rows, and deleting
+/// a user revokes their tokens explicitly.
+model RefreshToken {
+  /// SHA-256 of the token; the token itself is never stored.
+  id              String    @id
+  familyId        String    @map("family_id")
+  userId          String    @map("user_id")
+  createdAt       DateTime  @map("created_at") @db.Timestamptz(3)
+  expiresAt       DateTime  @map("expires_at") @db.Timestamptz(3)
+  familyExpiresAt DateTime  @map("family_expires_at") @db.Timestamptz(3)
+  usedAt          DateTime? @map("used_at") @db.Timestamptz(3)
+  claims          Json?
+
+  @@index([familyId])
+  @@index([userId])
+  @@index([familyExpiresAt])
+  @@map("refresh_tokens")
+}
+
+model RevokedRefreshTokenFamily {
+  familyId  String   @id @map("family_id")
+  revokedAt DateTime @default(now()) @map("revoked_at") @db.Timestamptz(3)
+
+  @@map("revoked_refresh_token_families")
+}
+
+/// An AI agent that belongs to an organisation.
+model Agent {
+  id             String      @id @default(uuid()) @db.Uuid
+  organisationId String      @map("organisation_id") @db.Uuid
+  /// Who created it; kept as null if that user is deleted.
+  createdById    String?     @map("created_by_id") @db.Uuid
+  name           String
+  /// What the agent does, e.g. "Customer support" or "Sales researcher".
+  role           String
+  /// The agent's system prompt: how it should behave.
+  instructions   String      @default("")
+  /// Which character the agent looks like (src/agents/characters.ts); null = its initial.
+  avatar         String?
+  /// Long-lived notes the agent remembers between conversations.
+  memory         String      @default("")
+  /// Tools and apps the agent may use, by key, e.g. ["web_search", "gmail", "slack"].
+  tools          String[]    @default([])
+  /// The agent's own AI provider and model; both null = use the organisation's default
+  /// (OrganisationSettings). Set together.
+  aiProvider     AiProvider? @map("ai_provider")
+  model          String?
+  /// Display order within the organisation (defaults 0–11, new agents go last).
+  position       Int         @default(0)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  createdBy    User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  conversations       Conversation[]
+  connectionGrants    ConnectionGrant[]
+  spendingLimits      SpendingLimit[]
+  tasksHanded         AgentTask[]          @relation("TaskFrom")
+  tasksTaken          AgentTask[]          @relation("TaskTo")
+  approvalPreferences ApprovalPreference[]
+  schedules           Schedule[]
+  telegramBots        TelegramBot[]
+
+  @@unique([organisationId, name])
+  @@map("agents")
+}
+
+/// AI model providers an organisation can connect with its own API key.
+/// Adding one: a value here, plus an entry in src/ai/ai-providers.ts.
+enum AiProvider {
+  ANTHROPIC
+  OPENAI
+  GOOGLE
+  MISTRAL
+  XAI
+  DEEPSEEK
+  GROQ
+  OPENROUTER
+  TOGETHER
+  CEREBRAS
+}
+
+/// App settings for an organisation (created with it).
+model OrganisationSettings {
+  organisationId    String      @id @map("organisation_id") @db.Uuid
+  /// Provider and model every agent uses unless it sets its own. Set together; null = none chosen yet.
+  defaultAiProvider AiProvider? @map("default_ai_provider")
+  defaultModel      String?     @map("default_model")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+
+  @@map("organisation_settings")
+}
+
+/// An organisation's API key for one AI provider. Stored encrypted; never returned.
+model AiProviderKey {
+  id             String     @id @default(uuid()) @db.Uuid
+  organisationId String     @map("organisation_id") @db.Uuid
+  provider       AiProvider
+  /// AES-256-GCM, see SecretsService. Decrypt only to call the provider.
+  encryptedKey   String     @map("encrypted_key")
+  /// Last 4 characters, to show which key is set.
+  keyHint        String     @map("key_hint")
+  updatedById    String?    @map("updated_by_id") @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  updatedBy    User?        @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([organisationId, provider])
+  @@map("ai_provider_keys")
+}
+
+/// A chat between one user and one agent. Private to that user.
+model Conversation {
+  id             String    @id @default(uuid()) @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  agentId        String    @map("agent_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  /// Shown in the conversation list; null until one is set (e.g. from the first message).
+  title          String?
+  /// Set while the agent is answering, so a conversation has one answer at a time:
+  /// a send is refused (409) until this passes. A deadline, not a flag, so a
+  /// crashed answer can't lock the conversation forever.
+  answeringUntil DateTime? @map("answering_until") @db.Timestamptz(3)
+  /// Set while a background run is going for it (Inngest's agent-reply):
+  /// from the message that starts it until its last step, through writing,
+  /// waiting for the user's approvals, doing them and the follow-ups. The
+  /// chat is running meanwhile and takes no new message. Cleared by the run
+  /// itself (or when it gives up); older than a run can live, it's stale.
+  runningSince   DateTime? @map("running_since") @db.Timestamptz(3)
+  /// When the last message was saved; orders the conversation list.
+  lastMessageAt  DateTime  @default(now()) @map("last_message_at") @db.Timestamptz(3)
+  /// When the user last saw it; a reply finished after this is unread.
+  lastReadAt     DateTime  @default(now()) @map("last_read_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation  Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  agent         Agent          @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages      Message[]
+  toolApprovals ToolApproval[]
+  agentTasks    AgentTask[]
+  /// Set when this is a team chat: the user with several agents at once.
+  teamChat      TeamChat?
+
+  @@index([userId, agentId, lastMessageAt(sort: Desc)])
+  @@index([organisationId])
+  @@index([agentId])
+  @@map("conversations")
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+/// Where an agent's reply is: replies are written in the background (an
+/// Inngest function), so a reply can be read while it's still coming.
+enum MessageStatus {
+  STREAMING // being written; parts hold what's there so far
+  DONE
+  STOPPED // the user pressed Stop; parts hold what was written
+  FAILED // see error; parts may hold a partial reply
+}
+
+/// One message of a conversation, as an AI SDK UIMessage: what the chat shows,
+/// and what convertToModelMessages() turns into the model's history. Sending
+/// saves the user's message and an empty STREAMING reply together; the
+/// background run fills the reply in as it's written, then finishes it.
+model Message {
+  /// Also the UIMessage id the browser sees.
+  id                String        @id @default(uuid()) @db.Uuid
+  conversationId    String        @map("conversation_id") @db.Uuid
+  /// Order within the conversation (rows saved in one transaction share a timestamp).
+  seq               Int           @default(autoincrement())
+  role              MessageRole
+  /// UIMessage parts: text, reasoning, tool calls with their input and output, files…
+  parts             Json
+  /// UIMessage metadata, if any.
+  metadata          Json?
+  /// Rough size (characters / 4), to fit the history into the model's context.
+  tokenEstimate     Int           @default(0) @map("token_estimate")
+  /// Assistant messages: the model that answered and what it used.
+  aiProvider        AiProvider?   @map("ai_provider")
+  model             String?
+  inputTokens       Int?          @map("input_tokens")
+  outputTokens      Int?          @map("output_tokens")
+  cachedInputTokens Int?          @map("cached_input_tokens")
+  /// The AI SDK finish reason, e.g. "stop", "length", "tool-calls".
+  finishReason      String?       @map("finish_reason")
+  /// Agent replies: see MessageStatus. User messages are always DONE.
+  status            MessageStatus @default(DONE)
+  /// Why a FAILED reply failed, as shown to the user.
+  error             String?
+  /// Set by Stop; the run checks it while it writes, then marks the reply STOPPED.
+  stopRequestedAt   DateTime?     @map("stop_requested_at") @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  conversation  Conversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  toolApprovals ToolApproval[]
+
+  @@index([conversationId, seq])
+  @@map("messages")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  DENIED
+  EXPIRED // nobody decided in time
+}
+
+/// An action an agent asked to take, waiting for a person: agents act only on
+/// approval. The reply that asked holds it as a tool part; the background run
+/// waits for the decision, then takes the action once (executedAt) and follows up.
+model ToolApproval {
+  id             String         @id @default(uuid()) @db.Uuid
+  organisationId String         @map("organisation_id") @db.Uuid
+  agentId        String         @map("agent_id") @db.Uuid
+  conversationId String         @map("conversation_id") @db.Uuid
+  /// The reply that asked, and its tool call.
+  messageId      String         @map("message_id") @db.Uuid
+  toolCallId     String         @map("tool_call_id")
+  toolName       String         @map("tool_name")
+  input          Json
+  /// What's asked, in words: "Remember this?" / the note.
+  title          String
+  detail         String
+  /// Who's asked: the conversation's user.
+  requestedForId String         @map("requested_for_id") @db.Uuid
+  status         ApprovalStatus @default(PENDING)
+  decidedById    String?        @map("decided_by_id") @db.Uuid
+  decidedAt      DateTime?      @map("decided_at") @db.Timestamptz(3)
+  /// Why it was declined, if they said.
+  reason         String?
+  /// Set once the approved action has run: what it returned, or why it failed.
+  executedAt     DateTime?      @map("executed_at") @db.Timestamptz(3)
+  /// Approved without asking: the user lets this agent act on its own (ApprovalPreference).
+  autoApproved   Boolean        @default(false) @map("auto_approved")
+  result         Json?
+  error          String?
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  requestedFor User         @relation("ApprovalRequestedFor", fields: [requestedForId], references: [id], onDelete: Cascade)
+  decidedBy    User?        @relation("ApprovalDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@unique([messageId, toolCallId])
+  @@index([requestedForId, status])
+  @@index([conversationId])
+  @@map("tool_approvals")
+}
+
+/// A user's account at an outside service (Google), which their agents act
+/// on for them: a calendar is a person's, not the organisation's. The tokens
+/// are encrypted (SecretsService) and never returned.
+model Connection {
+  id                    String    @id @default(uuid()) @db.Uuid
+  userId                String    @map("user_id") @db.Uuid
+  /// "google", "github", "privy"
+  provider              String
+  /// The account it's connected as, e.g. the Google email, or the wallet's address.
+  accountEmail          String    @map("account_email")
+  scopes                String[]
+  /// None for an account with no sign-in (the Privy wallet).
+  encryptedRefreshToken String?   @map("encrypted_refresh_token")
+  /// The account's id at the provider, when it isn't a token: the Privy wallet's id.
+  externalId            String?   @map("external_id")
+  /// The user's settings for it, when it has any (Altana: chains and tokens agents may use).
+  settings              Json?
+  encryptedAccessToken  String?   @map("encrypted_access_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at") @db.Timestamptz(3)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grants   ConnectionGrant[]
+  sessions WalletSession[]
+
+  @@unique([userId, provider])
+  @@map("connections")
+}
+
+/// What one agent may do with a person's connection, for one integration
+/// (google_calendar…): the agent functions it may call. The connection's
+/// owner decides, for their own account only. No grant: the agent can't use it.
+model ConnectionGrant {
+  id           String   @id @default(uuid()) @db.Uuid
+  connectionId String   @map("connection_id") @db.Uuid
+  agentId      String   @map("agent_id") @db.Uuid
+  /// The integration's key, e.g. "google_calendar" (one Google connection serves several).
+  integration  String
+  /// The agent functions allowed; a level (Read / Edit / Full) is a preset of these.
+  tools        String[]
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  connection Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  agent      Agent      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, agentId, integration])
+  @@index([agentId])
+  @@map("connection_grants")
+}
+
+/// A task one agent handed to a teammate (hand_off) in a user's chat: what
+/// both agents later remember of it, the giver and the taker alike, for that
+/// user only. Kept up to date as the teammate works (status, outcome, actions).
+model AgentTask {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  fromAgentId    String   @map("from_agent_id") @db.Uuid
+  toAgentId      String   @map("to_agent_id") @db.Uuid
+  /// The reply that handed it over.
+  handedInId     String   @unique @map("handed_in_id") @db.Uuid
+  /// The teammate's reply taking it over.
+  replyId        String   @unique @map("reply_id") @db.Uuid
+  task           String
+  details        String[] @default([])
+  /// working | waiting (on the user) | done | failed | stopped
+  status         String   @default("working")
+  /// The start of the teammate's last reply on it.
+  outcome        String?
+  /// What it asked the user to do, and what became of it: [{ title, status }].
+  actions        Json     @default("[]")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  fromAgent    Agent        @relation("TaskFrom", fields: [fromAgentId], references: [id], onDelete: Cascade)
+  toAgent      Agent        @relation("TaskTo", fields: [toAgentId], references: [id], onDelete: Cascade)
+
+  @@index([userId, toAgentId, createdAt(sort: Desc)])
+  @@index([userId, fromAgentId, createdAt(sort: Desc)])
+  @@index([conversationId])
+  @@map("agent_tasks")
+}
+
+/// Whether an agent asks before acting, as each user chooses for themselves.
+enum ApprovalMode {
+  ASK
+  ALWAYS_ALLOW
+}
+
+/// A user's choice for one agent: ask before every action (the default, no
+/// row), or let it act without asking. Sensitive actions (and ones that need
+/// the user's input, like picking a time) ask whatever this says.
+model ApprovalPreference {
+  userId    String       @map("user_id") @db.Uuid
+  agentId   String       @map("agent_id") @db.Uuid
+  mode      ApprovalMode @default(ASK)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@id([userId, agentId])
+  @@index([agentId])
+  @@map("approval_preferences")
+}
+
+enum WalletSessionStatus {
+  /// Made here, waiting for the user's passkey to grant it on-chain.
+  PENDING
+  /// Granted on-chain: agents spend with it.
+  ACTIVE
+  /// Replaced, revoked, or never granted: its secret is destroyed.
+  REVOKED
+}
+
+/// The wallet's key: one per Altana wallet, which every agent acts through
+/// (what each may do is its grants and spending limit). Made here and kept
+/// encrypted; the user grants it with their passkey on each network, once.
+/// A new one is granted beside the current one, which is retired after.
+model WalletSession {
+  id           String              @id @default(uuid()) @db.Uuid
+  connectionId String              @map("connection_id") @db.Uuid
+  /// The key's address and public key: its identity on-chain.
+  keyAddress   String              @map("key_address")
+  publicKey    String              @map("public_key")
+  /// Null once retired: nobody can sign with it again.
+  encryptedKey String?             @map("encrypted_key")
+  /// What was granted, per network (permissions and expiry, as serializeSession gives them).
+  session      Json
+  expiresAt    DateTime            @map("expires_at") @db.Timestamptz(3)
+  status       WalletSessionStatus @default(PENDING)
+  grantTx      String?             @map("grant_tx")
+  createdAt    DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  connection Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId])
+  @@map("wallet_sessions")
+}
+
+/// The most an agent may send in one payment from a person's wallet
+/// (provider: "altana"), checked before every payment, on top of the cap its
+/// key has on-chain. An amount of the token, as people write it ("10").
+model SpendingLimit {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  agentId   String   @map("agent_id") @db.Uuid
+  provider  String
+  amount    String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, agentId, provider])
+  @@index([agentId])
+  @@map("spending_limits")
+}
+
+/// Something an agent does on a timetable, for the user who set it up and
+/// with their accounts: each run sends `instruction` to the agent in the
+/// schedule's own conversation (made by its first run), as the user would.
+model Schedule {
+  id             String    @id @default(uuid()) @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  agentId        String    @map("agent_id") @db.Uuid
+  /// Where its runs happen; the conversation is made by the first one.
+  conversationId String    @unique @default(uuid()) @map("conversation_id") @db.Uuid
+  name           String
+  instruction    String
+  /// once | interval | daily | weekdays | weekly | monthly
+  repeat         String
+  /// once: when it runs. interval: where its runs are counted from (set
+  /// with the timetable), so they don't drift.
+  runAt          DateTime? @map("run_at") @db.Timestamptz(3)
+  /// The time of day it runs, "08:00", in timeZone (daily, weekdays, weekly, monthly).
+  time           String?
+  /// weekly: the days it runs, 0 (Sunday) to 6.
+  days           Int[]     @default([])
+  /// monthly: the day of the month, 1 to 28.
+  dayOfMonth     Int?      @map("day_of_month")
+  /// interval: every how many minutes (1 to 7 days' worth).
+  everyMinutes   Int?      @map("every_minutes")
+  /// IANA, e.g. "Africa/Lagos": the times above are there.
+  timeZone       String    @map("time_zone")
+  paused         Boolean   @default(false)
+  /// Why it paused by itself (its runs kept failing); null when the user paused it.
+  pausedReason   String?   @map("paused_reason")
+  /// Goes up with every change: the Inngest run waiting for the old timetable
+  /// is cancelled, and one that slips through sees it's stale and does nothing.
+  version        Int       @default(0)
+  /// When it runs next: null while paused, or once it has nothing left (a one-off that ran).
+  nextRunAt      DateTime? @map("next_run_at") @db.Timestamptz(3)
+  lastRunAt      DateTime? @map("last_run_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent        Agent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  runs         ScheduleRun[]
+
+  @@index([userId, organisationId])
+  @@map("schedules")
+}
+
+/// One time a schedule came due, or was run by hand.
+model ScheduleRun {
+  id         String   @id @default(uuid()) @db.Uuid
+  scheduleId String   @map("schedule_id") @db.Uuid
+  /// started | skipped (the agent was still busy there) | failed (it couldn't start)
+  status     String
+  /// The reply it started: how the run went is how that reply went.
+  messageId  String?  @map("message_id") @db.Uuid
+  /// Why it was skipped or couldn't start.
+  note       String?
+  /// Run by hand ("Run now"), not by the timetable.
+  manual     Boolean  @default(false)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  schedule Schedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  @@index([scheduleId, createdAt(sort: Desc)])
+  @@map("schedule_runs")
+}
+
+/// A user's own Telegram bot (made with BotFather), answered by one of their
+/// organisation's agents: they message it on Telegram, as they would in the
+/// chat, and the agent's replies come back there. Only the Telegram account
+/// paired with it (with its one-time /start code) reaches the agent.
+model TelegramBot {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  /// The agent that answers.
+  agentId        String   @map("agent_id") @db.Uuid
+  /// Where its messages go, in the app too (a new one when the agent changes).
+  conversationId String   @unique @default(uuid()) @map("conversation_id") @db.Uuid
+  /// Telegram's id for the bot, and its @username.
+  botId          String   @unique @map("bot_id")
+  botUsername    String   @map("bot_username")
+  /// The bot's key from BotFather (AES-256-GCM, SecretsService). Never returned.
+  encryptedToken String   @map("encrypted_token")
+  /// Telegram sends it with each webhook call, so a call is known to be Telegram's.
+  webhookSecret  String   @map("webhook_secret")
+  /// The one-time code in the pairing link; null once paired.
+  pairCode       String?  @map("pair_code")
+  /// The paired Telegram chat (the user's own), and who it is.
+  chatId         String?  @map("chat_id")
+  pairedName     String?  @map("paired_name")
+  /// The user's IANA time zone (their browser's, when they set it up).
+  timeZone       String   @map("time_zone")
+  /// The last update handled: one Telegram sends again is skipped.
+  lastUpdateId   BigInt   @default(0) @map("last_update_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent        Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organisationId])
+  @@index([agentId])
+  @@map("telegram_bots")
+}
+
+/// A user's group chat with several of the organisation's agents ("Team
+/// talk"), one per user per organisation. It runs on a conversation whose
+/// agent is the lead (the first member, in the agents' order): a message
+/// that names no one with @ goes to the lead; one that @names members is
+/// answered by each of them in turn.
+model TeamChat {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  conversationId String   @unique @map("conversation_id") @db.Uuid
+  name           String   @default("Team talk")
+  /// The member agents' ids (at least one).
+  agentIds       String[] @map("agent_ids") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organisationId])
+  @@map("team_chats")
+}

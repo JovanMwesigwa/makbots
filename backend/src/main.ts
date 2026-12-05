@@ -1,0 +1,33 @@
+import 'dotenv/config';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { serve } from 'inngest/express';
+import { AppModule, ObserveInstrument } from './app.module.js';
+import { AgentReplyFunction } from './conversations/agent-reply.function.js';
+import { functions, inngest } from './inngest/index.js';
+import { ScheduleRunFunction } from './schedules/schedule-run.function.js';
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    instrument: ObserveInstrument,
+  });
+  // Inngest sends step results back in request bodies: allow up to 10 MB.
+  app.useBodyParser('json', { limit: '10mb' });
+  // The Inngest endpoint. Plain Express middleware, so it sits outside Nest's
+  // auth guards; Inngest Cloud requests are verified with INNGEST_SIGNING_KEY.
+  // Functions that need Nest's services are built by providers: add them here.
+  app.use(
+    '/api/inngest',
+    serve({
+      client: inngest,
+      functions: [
+        ...functions,
+        app.get(AgentReplyFunction).fn,
+        app.get(ScheduleRunFunction).fn,
+      ],
+    }),
+  );
+  app.enableShutdownHooks();
+  await app.listen(process.env.PORT ?? 3000);
+}
+await bootstrap();

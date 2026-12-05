@@ -1,0 +1,478 @@
+/**
+ * Shapes of the backend's responses (backend/src). Keep in sync with:
+ *  - users.service.ts            publicUserSelect      → PublicUser
+ *  - organisations.service.ts    organisation, members → Organisation, Member
+ *  - settings.service.ts         view()                → AppSettings
+ *  - ai/ai-providers.ts          AI_PROVIDERS          → AiProviderInfo
+ * Dates arrive as ISO strings over JSON.
+ */
+
+export type PlatformRole = "USER" | "ADMIN"
+export type OrganisationRole = "ADMIN" | "MEMBER"
+/** backend AiProvider enum (schema.prisma), in display order. */
+export const AI_PROVIDER_IDS = [
+  "ANTHROPIC",
+  "OPENAI",
+  "GOOGLE",
+  "MISTRAL",
+  "XAI",
+  "DEEPSEEK",
+  "GROQ",
+  "OPENROUTER",
+  "TOGETHER",
+  "CEREBRAS",
+] as const
+export type AiProvider = (typeof AI_PROVIDER_IDS)[number]
+
+/** GET /auth/me */
+export interface PublicUser {
+  id: string
+  email: string
+  name: string | null
+  role: PlatformRole
+  emailVerifiedAt: string | null
+  /** The setup step a new account is on; null once it's through. */
+  onboarding: Onboarding | null
+  /** Chats pinned to the top of the sidebar (agent or team chat ids), most recent first. */
+  pinnedChats: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** backend Onboarding enum: the steps of setting up a new account, in order. */
+export const ONBOARDING_STEPS = ["CONNECT_AI", "CHOOSE_MODEL", "MEET_TEAM", "WALLET"] as const
+export type Onboarding = (typeof ONBOARDING_STEPS)[number]
+
+/** GET /organisations/:id (GET /organisations adds `role`, the caller's role). */
+export interface Organisation {
+  id: string
+  name: string
+  logoUrl: string | null
+  website: string | null
+  about: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** GET /organisations/:id/members */
+export interface Member {
+  role: OrganisationRole
+  createdAt: string
+  user: { id: string; email: string; name: string | null }
+}
+
+/** GET /ai/providers */
+export interface AiProviderInfo {
+  provider: AiProvider
+  name: string
+  /** One line for lists, e.g. "Claude models". */
+  description: string
+  apiKeysUrl: string
+}
+
+/** GET /organisations/:id/settings/models: what each connected provider's key can use, asked live. */
+export interface ProviderModelList {
+  provider: AiProvider
+  name: string
+  /** Newest first. */
+  models: { id: string; name: string }[]
+  /** Why `models` is empty: the key was rejected, the provider was down… */
+  error: string | null
+}
+
+/** GET /organisations/:id/settings */
+export interface AppSettings {
+  defaultAiProvider: AiProvider | null
+  defaultModel: string | null
+  providers: {
+    provider: AiProvider
+    name: string
+    keyConfigured: boolean
+    /** "…abcd", never the key. */
+    keyHint: string | null
+    keyUpdatedAt: string | null
+  }[]
+  agents: {
+    id: string
+    name: string
+    role: string
+    avatar: string | null
+    aiProvider: AiProvider | null
+    model: string | null
+    usesDefault: boolean
+    effectiveAiProvider: AiProvider | null
+    effectiveModel: string | null
+    /** A model is chosen and its provider has a key. */
+    ready: boolean
+  }[]
+}
+
+/** GET /organisations/:id/agents (one item) — backend Agent model. */
+export interface Agent {
+  id: string
+  organisationId: string
+  createdById: string | null
+  name: string
+  role: string
+  /** The character it looks like (see CHARACTERS in lib/agents); null = its initial. */
+  avatar: string | null
+  instructions: string
+  memory: string
+  tools: string[]
+  /** Own provider + model; both null = the organisation's default. */
+  aiProvider: AiProvider | null
+  model: string | null
+  position: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** workspace.get: the signed-in user's organisation and everything the dashboard shows. */
+export interface Workspace {
+  organisation: Organisation
+  /** The user's role in it. */
+  role: OrganisationRole
+  /** In display order (position). */
+  agents: Agent[]
+  settings: AppSettings
+}
+
+/** Where an agent's reply is: replies are written in the background, so one can be read while it's coming. */
+export type ChatMessageStatus = "streaming" | "done" | "stopped" | "failed"
+
+/** What each chat message carries besides its parts. */
+export interface ChatMessageMetadata {
+  /** ISO time it was written. */
+  createdAt: string
+  status: ChatMessageStatus
+  /** Why a failed reply failed. */
+  error?: string
+  /** A teammate's reply in this conversation: the agent who wrote it (none: the conversation's agent). */
+  agentId?: string
+  /** A reply a teammate was handed: who handed it over, from which reply, and the task. */
+  handoff?: Handoff
+  /** You've answered all it asked, and it's being done now (a payment going through): the chat is busy. */
+  acting?: boolean
+}
+
+/** A task one agent passed to another in a conversation (hand_off, or picked on an access request). */
+export interface Handoff {
+  /** The reply that handed it over. */
+  of: string
+  fromAgentId: string
+  task: string
+  details: string[]
+}
+
+/** A chat message: the AI SDK's UIMessage, as useChat shows it and the API stores it. */
+export type ChatMessage = import("ai").UIMessage<ChatMessageMetadata>
+
+/** One of the user's conversations with an agent (GET …/conversations). */
+export interface ConversationSummary {
+  id: string
+  title: string | null
+  lastMessageAt: string
+  createdAt: string
+  /** A reply finished since you last saw it (what the sidebar's badge counts). */
+  unread?: boolean
+}
+
+/** A conversation with its messages, oldest first (GET …/conversations/:id). */
+export interface Conversation extends ConversationSummary {
+  messages: ChatMessage[]
+  /** A run is going for it (writing, waiting for your answer, doing it): the chat is running, and takes no new message. */
+  running: boolean
+}
+
+/** A message just sent: it and the empty reply the agent is now writing in the background. */
+export interface StartedTurn {
+  conversationId: string
+  userMessage: ChatMessage
+  assistantMessage: ChatMessage
+}
+
+/**
+ * Something an agent asked to do that waits for the user (a tool part's
+ * output while it waits, and after): "pending" until approved or turned down,
+ * then what became of it.
+ */
+export interface ApprovalOutput {
+  approvalId: string
+  /** What's asked: the tool's own action, or "request_access" when a call needs access first. */
+  action?: string
+  /** What will be done, as stored (with the user's edit, or the times offered and the one picked). */
+  input?: unknown
+  status: "pending" | "approved" | "denied" | "expired"
+  title: string
+  detail: string
+  /** What the action did, once approved and done. */
+  result?: unknown
+  /** Why it couldn't be done, once approved. */
+  error?: string
+  /** Why it was turned down. */
+  reason?: string
+  /** Done without asking: the user lets this agent act on its own. */
+  auto?: true
+  /** Still waiting, and the kind of thing the agent may do without asking: it can be always allowed from the card. */
+  routine?: true
+}
+
+/** Whether an agent asks you before acting, or just acts (sensitive actions always ask). Each person's own. */
+export const APPROVAL_MODES = ["ASK", "ALWAYS_ALLOW"] as const
+export type ApprovalMode = (typeof APPROVAL_MODES)[number]
+
+/** A reply as far as it's got, as published live (the whole message each time). */
+export interface ReplySnapshot {
+  messageId: string
+  status: ChatMessageStatus
+  parts: ChatMessage["parts"]
+  error?: string
+  /** A teammate's reply: who's writing it. */
+  agentId?: string
+  /** A reply a teammate was handed: the task. */
+  handoff?: Handoff
+  /** What you approved in it is being done (absent: it isn't). */
+  acting?: true
+}
+
+/**
+ * GET /organisations/:id/activity: what an agent is up to for the signed-in
+ * user (backend conversations/agent-activity.ts), live on `activity:<userId>`.
+ */
+export interface AgentActivity {
+  /** The agent's id; for the team chat, the chat's id. */
+  agentId: string
+  status: "working" | "needs-you" | "done" | "ready"
+  /** In words: the approval's title, "Writing", the reply's first words… */
+  detail: string | null
+  /** While working: the tool it's calling. */
+  tool: string | null
+  /** While working: when it started (ISO). */
+  since: string | null
+  /** When that last happened (ISO). */
+  at: string | null
+  /** Conversations with replies not seen yet. */
+  unread: number
+  conversationId: string | null
+}
+
+/** Access to one conversation's live replies (Inngest Realtime). */
+export interface RealtimeToken {
+  key: string
+  apiBaseUrl?: string
+  channel: string
+  topic: "message"
+}
+
+/** A user's account at an outside service (GET /integrations). Tokens never leave the API. */
+export interface Connection {
+  provider: ConnectionProvider
+  /** The email (Google), "@login" (GitHub), or the wallet's address. */
+  accountEmail: string
+  scopes: string[]
+  connectedAt: string
+  /** GitHub: where the user chooses which repositories makbots may see. */
+  manageUrl?: string
+  /** The wallet: the network it's on, e.g. "Base Sepolia (test network)". */
+  network?: string
+}
+
+/** The outside accounts users connect (GET /integrations). */
+export const CONNECTION_PROVIDERS = ["google", "github", "privy", "altana"] as const
+export type ConnectionProvider = (typeof CONNECTION_PROVIDERS)[number]
+
+/** The networks an Altana wallet can be on: each chain's testnet and mainnet. */
+export type AltanaChainKey = "celo_sepolia" | "celo" | "bnb_testnet" | "bnb" | "base_sepolia" | "ethereum"
+export type AltanaChainFamily = "celo" | "bnb" | "base" | "ethereum"
+
+/** One chain's session for the passkey to grant, exactly as given. */
+export interface AltanaChainSession {
+  chainId: number
+  session: {
+    walletAddress: `0x${string}`
+    publicKey: `0x${string}`
+    permissions: {
+      calls?: ({ to: `0x${string}`; signature?: string } | { signature: string })[]
+      spend?: { limit: string; period: "minute" | "hour" | "day" | "week" | "month" | "year"; token?: `0x${string}` }[]
+    }
+    expiry: number
+  }
+}
+
+/** The browser grants this with the wallet's passkey, chain by chain (POST /integrations/altana/key). */
+export interface AltanaSessionToGrant {
+  id: string
+  keyAddress: `0x${string}`
+  publicKey: `0x${string}`
+  sessions: AltanaChainSession[]
+}
+
+/** Which chains and tokens agents may use on the user's Altana wallet (GET /integrations/altana/settings). */
+export interface AltanaSettings {
+  chains: {
+    key: AltanaChainKey
+    family: AltanaChainFamily
+    /** "Celo" */
+    familyName: string
+    /** Real money. */
+    mainnet: boolean
+    /** "Celo Sepolia" */
+    name: string
+    /** Its coin, which pays the network's fees: "CELO". */
+    native: string
+    /** The wallet was made on it: only then can it be turned on. */
+    onWallet: boolean
+    enabled: boolean
+    /** Its chain isn't on Altana yet: it can't be turned on. */
+    soon: boolean
+    /** The built-in tokens it has. */
+    assets: string[]
+  }[]
+  assets: { symbol: string; enabled: boolean }[]
+  customTokens: {
+    chain: AltanaChainKey
+    chainName: string
+    family: AltanaChainFamily
+    mainnet: boolean
+    address: `0x${string}`
+    symbol: string
+  }[]
+}
+
+/** Where the user's Altana wallet is listed as an agent, ERC-8004 (GET /integrations/altana/identity). */
+export interface AltanaIdentity {
+  wallet: `0x${string}`
+  /** The wallet's networks that have an agent registry. */
+  networks: {
+    key: AltanaChainKey
+    family: AltanaChainFamily
+    familyName: string
+    mainnet: boolean
+    /** Its number in the registry; null until it's registered. */
+    agentId: string | null
+    /** Its public page (8004scan). */
+    page: string | null
+  }[]
+}
+
+/** An agent with access to the user's wallet, and the most it may send in a payment (GET /integrations/altana/spending). */
+export interface AgentSpending {
+  agentId: string
+  canSend: boolean
+  /** "10", or null for no limit. */
+  limit: string | null
+}
+
+/** The wallet's key, which every agent acts through (never its secret). */
+export interface AltanaWalletKey {
+  id: string
+  /** Pending: made, not granted with the passkey yet. */
+  status: "pending" | "active"
+  /** Where it may move what. */
+  covers: { chain: string; tokens: string[] }[]
+  expiresAt: string
+  publicKey: `0x${string}`
+}
+
+/** The wallet's key, and whether it needs the passkey (GET /integrations/altana/key). */
+export interface AltanaKeyState {
+  key: AltanaWalletKey | null
+  /** None yet, or expired or not covering what agents may now use. */
+  needs: "new" | "renew" | null
+  why?: string
+}
+
+/** One agent's access to the signed-in user's account, for one integration (GET /integrations/grants). */
+export interface Grant {
+  integration: string
+  agentId: string
+  /** What it may do: the integration's permission keys, e.g. ["view", "create"]. */
+  permissions: string[]
+  tools: string[]
+}
+
+/** An app as the backend defines it (GET /integrations/apps): its kind, and a dapp's networks. */
+export interface AppInfo {
+  key: string
+  name: string
+  category: "calendar" | "email" | "code" | "wallet" | "dapp"
+  /** A dapp's networks: where it's deployed. */
+  chains?: { key: AltanaChainKey; name: string; family: AltanaChainFamily; mainnet: boolean }[]
+}
+
+/** How often a schedule runs. */
+export type ScheduleRepeat = "once" | "interval" | "daily" | "weekdays" | "weekly" | "monthly"
+
+/** How a schedule's run went: as its reply went, once it started. */
+export type ScheduleRunOutcome = "running" | "waiting" | "done" | "failed" | "stopped" | "skipped"
+
+/** One time a schedule ran (GET /organisations/:id/schedules/:id/runs). */
+export interface ScheduleRun {
+  id: string
+  at: string
+  /** Run by hand ("Run now"). */
+  manual: boolean
+  outcome: ScheduleRunOutcome
+  /** Why it was skipped or couldn't start. */
+  note: string | null
+}
+
+/** Something an agent does on a timetable, for the user who made it (GET /organisations/:id/schedules). */
+export interface Schedule {
+  id: string
+  name: string
+  /** What the agent is told each time. */
+  instruction: string
+  agent: { id: string; name: string; avatar: string | null; role: string }
+  repeat: ScheduleRepeat
+  /** once: when (ISO). interval: where its runs are counted from. */
+  runAt: string | null
+  /** "08:00", in timeZone. */
+  time: string | null
+  /** weekly: 0 (Sunday) to 6. */
+  days: number[]
+  dayOfMonth: number | null
+  /** interval: every how many minutes. */
+  everyMinutes: number | null
+  timeZone: string
+  /** "Weekdays at 08:00". */
+  summary: string
+  /** done: a one-off that has run. */
+  status: "active" | "paused" | "done"
+  /** Why it paused by itself. */
+  pausedReason: string | null
+  nextRunAt: string | null
+  lastRun: ScheduleRun | null
+  /** Where its runs are, once it has run. */
+  conversationId: string | null
+  createdAt: string
+}
+
+/** GET /organisations/:id/telegram: the user's own Telegram bot (null when not connected). */
+export interface TelegramStatus {
+  botUsername: string
+  agent: { id: string; name: string; avatar: string | null; role: string }
+  /** Paired with the user's Telegram account: the agent answers it. */
+  paired: boolean
+  pairedName: string | null
+  /** Until paired: opens the bot in Telegram, ready to press Start. */
+  pairLink: string | null
+  /** Its chat in the app. */
+  conversationId: string
+  connectedAt: string
+}
+
+/** GET …/team-chat: the user's group chat with the organisation's agents. */
+export interface TeamChat {
+  id: string
+  /** "Team talk" unless renamed. */
+  name: string
+  /** Its messages go through the conversation endpoints, under the lead's id. */
+  conversationId: string
+  /** Answers what names no one: the first member, in the agents' order. */
+  leadId: string
+  /** The members, in the agents' order. */
+  agentIds: string[]
+  /** A reply came since the user last looked. */
+  unread: boolean
+}

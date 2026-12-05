@@ -1,0 +1,18 @@
+# Dependencies and builds
+node_modules/
+dist/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Secrets: only the examples are committed
+.env*
+!.env.example
+*.pem
+*.key
+
+# Local tools and OS files
+**/.claude/settings.local.json
+.DS_Store
+*.log
