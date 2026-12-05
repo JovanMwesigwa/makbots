@@ -14,6 +14,7 @@ import { AppModule } from '../src/app.module.js';
 import { AltanaChain } from '../src/integrations/altana/altana.chain.js';
 import {
   NATIVE_ADDRESS,
+  chainNamed,
   type AltanaChainInfo,
   type Token,
 } from '../src/integrations/altana/altana-network.js';
@@ -55,7 +56,8 @@ import { encodeFunctionData, erc20Abi, toFunctionSelector } from 'viem';
 /** A plain transfer of the network's coin (the account's empty-calldata selector). */
 const NATIVE_TRANSFER = '0xe0e0e0e0';
 /** A cap that never binds. */
-const NO_CAP = '340282366920938463463374607431768211455';
+/** The default daily cap, 100, of a coin with 18 decimals. */
+const DAILY_NATIVE = '100000000000000000000';
 
 interface Part {
   type: string;
@@ -788,8 +790,8 @@ describe('Altana (e2e)', () => {
       .expect(400);
 
     // The key to grant with the passkey, chain by chain: transfers of the
-    // network's coin and the tokens on there only (each with a cap that
-    // never binds: the account needs one).
+    // network's coin and the tokens on there only, each capped at the
+    // wallet's daily cap (100 by default), which the account enforces.
     const { body: toGrant } = await as(me.token)
       .post('/integrations/altana/key')
       .send({})
@@ -806,12 +808,8 @@ describe('Altana (e2e)', () => {
               { to: USDC, signature: 'transfer(address,uint256)' },
             ],
             spend: [
-              {
-                token: USDC,
-                limit: '340282366920938463463374607431768211455',
-                period: 'year',
-              },
-              { limit: NO_CAP, period: 'year' },
+              { token: USDC, limit: '100000000', period: 'day' },
+              { limit: DAILY_NATIVE, period: 'day' },
             ],
           },
         }),
@@ -843,17 +841,10 @@ describe('Altana (e2e)', () => {
               },
             ],
             spend: [
-              {
-                token: BASE_USDC,
-                limit: '340282366920938463463374607431768211455',
-                period: 'year',
-              },
-              {
-                token: MAK,
-                limit: '340282366920938463463374607431768211455',
-                period: 'year',
-              },
-              { limit: NO_CAP, period: 'year' },
+              { token: BASE_USDC, limit: '100000000', period: 'day' },
+              // MAK has 2 decimals.
+              { token: MAK, limit: '10000', period: 'day' },
+              { limit: DAILY_NATIVE, period: 'day' },
             ],
           },
         }),
@@ -1316,6 +1307,50 @@ describe('Altana (e2e)', () => {
       .get('/integrations/altana/identity')
       .expect(200);
     expect(kept.networks[1].agentId).toBe('7');
+  });
+
+  it('caps what the key may spend in a day, on-chain, at the cap the user sets', async () => {
+    const me = await account('cap');
+    await connect(me, ['celo_sepolia']);
+    const cap = (dailyCap: unknown) =>
+      as(me.token).put('/integrations/altana/cap').send({ dailyCap });
+    for (const bad of ['0', '0.00', 'abc', '-5', '1.1234567', 100])
+      await cap(bad).expect(400);
+    const grant = async () => {
+      const { body } = await as(me.token)
+        .post('/integrations/altana/key')
+        .send({})
+        .expect(201);
+      await as(me.token)
+        .post(`/integrations/altana/key/${body.id as string}/granted`)
+        .send({})
+        .expect(200);
+      return body.sessions[0].session.permissions.spend;
+    };
+    const USDT = chainNamed('celo_sepolia')!.tokens.USDT!.address;
+    expect(await grant()).toEqual([
+      { token: USDC, limit: '100000000', period: 'day' },
+      { token: USDT, limit: '100000000', period: 'day' },
+      { limit: DAILY_NATIVE, period: 'day' },
+    ]);
+    const { body: settings } = await cap('25.5').expect(200);
+    expect(settings.dailyCap).toBe('25.5');
+    // The key granted before carries the old cap: it needs the passkey again.
+    expect(
+      (await as(me.token).get('/integrations/altana/key').expect(200)).body,
+    ).toMatchObject({
+      needs: 'renew',
+      why: "Its daily cap isn't 25.5 any more.",
+    });
+    expect(await grant()).toEqual([
+      { token: USDC, limit: '25500000', period: 'day' },
+      { token: USDT, limit: '25500000', period: 'day' },
+      { limit: '25500000000000000000', period: 'day' },
+    ]);
+    expect(
+      (await as(me.token).get('/integrations/altana/key').expect(200)).body
+        .needs,
+    ).toBeNull();
   });
 
   it('checks every payment against the spending limit set in Settings', async () => {

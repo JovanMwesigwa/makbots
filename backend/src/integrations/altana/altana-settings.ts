@@ -12,6 +12,13 @@ import { ToolInputError } from '../integration-tools.js';
 
 type ChainKey = AltanaChainInfo['key'];
 
+/**
+ * The most the wallet's key may spend in a UTC day, of each token and of the
+ * network's own coin (its fees included): enforced by the wallet on-chain.
+ */
+export const DEFAULT_DAILY_CAP = '100';
+const CAP = /^\d{1,12}(\.\d{1,6})?$/;
+
 /** The wallet's listing in a network's ERC-8004 registry, as an agent. */
 export type AgentIdentity = { agentId: string; transactionHash?: string };
 
@@ -31,6 +38,8 @@ export type AltanaSettings = {
   /** The built-in tokens agents may send, wherever the chain has them. */
   assets: BuiltinAsset[];
   customTokens: CustomToken[];
+  /** The key's daily cap, as an amount of each token ("100"). */
+  dailyCap: string;
   /** Where the wallet is registered as an agent (ERC-8004), by network. */
   identities: Partial<Record<ChainKey, AgentIdentity>>;
 };
@@ -64,6 +73,12 @@ export function settingsOf(raw: unknown): AltanaSettings {
         typeof (t as CustomToken).symbol === 'string' &&
         typeof (t as CustomToken).decimals === 'number',
     ),
+    dailyCap:
+      typeof s.dailyCap === 'string' &&
+      CAP.test(s.dailyCap) &&
+      Number(s.dailyCap) > 0
+        ? s.dailyCap
+        : DEFAULT_DAILY_CAP,
     identities: Object.fromEntries(
       Object.entries(
         s.identities && typeof s.identities === 'object' ? s.identities : {},
@@ -105,6 +120,7 @@ export function newSettings(
     chains,
     assets: [...BUILTIN_ASSETS],
     customTokens: [],
+    dailyCap: DEFAULT_DAILY_CAP,
     identities: {},
   };
 }

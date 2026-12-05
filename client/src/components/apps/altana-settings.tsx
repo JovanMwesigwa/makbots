@@ -213,11 +213,72 @@ export function AltanaSettingsPanel() {
         )}
       </div>
 
+      <DailyCap dailyCap={data.dailyCap} onSaved={saved} />
+
       <WalletKey />
 
       <AgentIdentity />
 
       <DeleteWallet />
+    </div>
+  )
+}
+
+/**
+ * The most the wallet's key may spend in a day, which the wallet enforces
+ * on-chain. A new cap reaches the key when it's updated with the passkey.
+ */
+function DailyCap({ dailyCap, onSaved }: { dailyCap: string; onSaved: (data: AltanaSettings) => void }) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const [value, setValue] = React.useState(dailyCap)
+  const set = useMutation(
+    trpc.integrations.setAltanaCap.mutationOptions({
+      onSuccess: (data) => {
+        onSaved(data)
+        setValue(data.dailyCap)
+        // The key carries the old cap until it's updated.
+        void queryClient.invalidateQueries(trpc.integrations.altanaKey.queryFilter())
+      },
+      onError: (error) => toast.add({ title: "Couldn't save the cap", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const amount = value.trim()
+  const valid = /^\d{1,12}(\.\d{1,6})?$/.test(amount) && Number(amount) > 0
+  const changed = amount !== dailyCap
+
+  return (
+    <div className="flex flex-col gap-1">
+      <h3 className="t-label text-g-1">Daily cap</h3>
+      <p className="t-meta text-g-3">
+        The most the wallet can spend in a day, of each token and of the network&apos;s coin with fees. The wallet
+        enforces it on-chain.
+      </p>
+      <form
+        className="flex gap-2 pt-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (valid && changed) set.mutate({ dailyCap: amount })
+        }}
+      >
+        <InputGroup className="sm:w-56">
+          <InputGroupInput
+            aria-label="Daily cap"
+            inputMode="decimal"
+            autoComplete="off"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            aria-invalid={amount !== "" && !valid}
+          />
+          <InputGroupAddon align="inline-end" className="t-meta text-g-3">
+            a day
+          </InputGroupAddon>
+        </InputGroup>
+        <Button type="submit" variant="secondary" disabled={!valid || !changed || set.isPending}>
+          {set.isPending && <Spinner data-icon="inline-start" />}
+          Save
+        </Button>
+      </form>
     </div>
   )
 }

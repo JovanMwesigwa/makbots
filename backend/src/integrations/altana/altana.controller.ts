@@ -17,6 +17,7 @@ import { SpendingService } from '../spending/spending.service.js';
 import { AddTokenDto } from './dto/add-token.dto.js';
 import { AltanaSettingsDto } from './dto/altana-settings.dto.js';
 import { ConnectAltanaDto } from './dto/connect-altana.dto.js';
+import { DailyCapDto } from './dto/daily-cap.dto.js';
 import { IdentityRegisteredDto } from './dto/identity-registered.dto.js';
 import { SessionGrantedDto } from './dto/session-granted.dto.js';
 import { AltanaWallets } from './altana.service.js';
@@ -78,6 +79,12 @@ export class AltanaController {
     @Body() body: AltanaSettingsDto,
   ) {
     return this.wallets.updateSettings(user.id, body.chains, body.assets);
+  }
+
+  /** The most the wallet's key may spend in a day, on-chain. */
+  @Put('cap')
+  setDailyCap(@CurrentUser() user: PublicUser, @Body() body: DailyCapDto) {
+    return this.wallets.setDailyCap(user.id, body.dailyCap);
   }
 
   /** A token of the user's own, by its contract address. */

@@ -10,7 +10,7 @@ import { SecretsService } from '../../common/secrets/secrets.service.js';
 import { WalletSessionStatus } from '../../generated/prisma/enums.js';
 import type { WalletSession } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { fromUnits, parseUnits, significant } from '../amounts.js';
+import { fromUnits, parseUnits, significant, unitsDown } from '../amounts.js';
 import { NotConnectedError } from '../connections/connections.service.js';
 import { GrantsService } from '../grants/grants.service.js';
 import { ToolInputError } from '../integration-tools.js';
@@ -254,6 +254,17 @@ export class AltanaWallets {
       ...current,
       chains: ALTANA_CHAINS.map((c) => c.key).filter((k) => chains.includes(k)),
       assets: BUILTIN_ASSETS.filter((a) => assets.includes(a)),
+    });
+  }
+
+  /** The most the wallet's key may spend in a day: the key needs the passkey again to carry it. */
+  async setDailyCap(userId: string, dailyCap: string) {
+    if (!(Number(dailyCap) > 0))
+      throw new BadRequestException('The daily cap must be above 0.');
+    const connection = await this.connection(userId);
+    return this.save(connection.id, {
+      ...settingsOf(connection.settings),
+      dailyCap,
     });
   }
 
@@ -517,6 +528,7 @@ export class AltanaWallets {
       yourSpendingLimit: limitText(
         await this.spending.limitOf(userId, agentId, 'altana'),
       ),
+      walletDailyCap: `${settings.dailyCap} of each token, and of the network's coin with fees, a day (UTC); the wallet refuses more`,
     };
   }
 
@@ -869,6 +881,7 @@ export class AltanaWallets {
 /** The settings as the app shows them: each chain, whether it's on, and its tokens. */
 function view(settings: AltanaSettings) {
   return {
+    dailyCap: settings.dailyCap,
     chains: ALTANA_CHAINS.map((chain) => ({
       key: chain.key,
       family: chain.family,
@@ -937,9 +950,6 @@ function grantedOf(raw: unknown): Granted {
   return (raw ?? {}) as Granted;
 }
 
-/** A token's cap on the wallet's key: so high it never binds (the account needs one). */
-const NO_CAP = 2n ** 128n - 1n;
-
 /**
  * The call permission for sending the network's own coin: the account's
  * selector for a call with no data (EMPTY_CALLDATA_FN_SEL), to any address.
@@ -985,9 +995,10 @@ function info(row: WalletSession): WalletKeyInfo {
  * these settings: transfers of the network's own coin and of the tokens
  * turned on there; where an app on the wallet runs, approving them (the
  * account counts an approval as spending and takes it back after the
- * batch) and that app's own calls; and a cap on the coin and each token
- * that never binds (the account needs one: the limit is each agent's
- * spending limit, and every payment is approved by the user). Nothing else.
+ * batch) and that app's own calls; and the wallet's daily cap on the coin
+ * and each token, which the account enforces (each agent's spending limit
+ * a payment is checked before the key signs, and every payment is approved
+ * by the user). Nothing else.
  */
 function planKey(
   settings: AltanaSettings,
@@ -1021,14 +1032,21 @@ function planKey(
               : []),
             ...apps,
           ],
+          // The daily cap, enforced by the wallet: on each token, and on
+          // the network's coin (sent, and the relay's fees).
           spend: [
             ...tokens.map((t) => ({
               token: t.address,
-              limit: NO_CAP.toString(),
-              period: 'year' as const,
+              limit: unitsDown(settings.dailyCap, t.decimals).toString(),
+              period: 'day' as const,
             })),
-            // The network's coin: sent, and the relay's fees.
-            { limit: NO_CAP.toString(), period: 'year' as const },
+            {
+              limit: unitsDown(
+                settings.dailyCap,
+                chain.native.decimals,
+              ).toString(),
+              period: 'day' as const,
+            },
           ],
         },
         expiry,
@@ -1067,7 +1085,28 @@ function outdated(
     const got = callsOf(has[chain.key]);
     return [...callsOf(want)].some((c) => !got.has(c));
   });
-  if (missing.length === 0) return undefined;
+  if (missing.length === 0) {
+    const capsOf = (g: Granted[ChainKey]) =>
+      (
+        (
+          g?.session as {
+            permissions?: {
+              spend?: { token?: string; limit: string; period: string }[];
+            };
+          }
+        )?.permissions?.spend ?? []
+      )
+        .map((c) => `${c.token?.toLowerCase()} ${c.limit} ${c.period}`)
+        .sort()
+        .join();
+    const capChanged = ALTANA_CHAINS.some(
+      (chain) =>
+        wants[chain.key] && capsOf(wants[chain.key]) !== capsOf(has[chain.key]),
+    );
+    return capChanged
+      ? `Its daily cap isn't ${settings.dailyCap} any more.`
+      : undefined;
+  }
   return `It doesn't cover everything agents may now use on ${missing.map((c) => c.name).join(', ')}.`;
 }
 

@@ -309,6 +309,8 @@ export interface AltanaSessionToGrant {
 
 /** Which chains and tokens agents may use on the user's Altana wallet (GET /integrations/altana/settings). */
 export interface AltanaSettings {
+  /** The most the wallet's key may spend in a UTC day, of each token and of the network's coin (fees included): enforced on-chain. */
+  dailyCap: string
   chains: {
     key: AltanaChainKey
     family: AltanaChainFamily

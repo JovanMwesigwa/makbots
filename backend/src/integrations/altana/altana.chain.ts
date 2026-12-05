@@ -653,7 +653,7 @@ export class AltanaChain {
 function refusal(code: string, message: string, chain: AltanaChainInfo) {
   switch (code) {
     case 'spend_limit_exceeded':
-      return "That's over what the wallet's key may spend. Nothing was sent: try a smaller amount.";
+      return "That's over the wallet's daily cap, which the wallet enforces itself (it counts everything sent today, UTC, fees included). Nothing was sent: try a smaller amount, or tomorrow. The user can raise the cap in Apps → Altana.";
     case 'session_expired':
       return 'Your access to this wallet has expired. Nothing was sent: the user can allow it again (show them altana_show_limits).';
     case 'call_not_permitted':
