@@ -20,7 +20,7 @@
   "vars": {
     "ALTANA_APP_CODE": "makbots",
     // The web app (../client), and this API's own address for Telegram's webhooks.
-    "APP_URL": "https://makbots.jovanmwesigwa79.workers.dev",
+    "APP_URL": "https://makbots-six.vercel.app",
     "TELEGRAM_WEBHOOK_URL": "https://makbots-api.jovanmwesigwa79.workers.dev"
   }
 }
