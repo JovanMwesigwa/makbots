@@ -4,11 +4,19 @@ import * as React from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { HistoryIcon, MessageSquareIcon, MoreHorizontalIcon, SettingsIcon, SquarePenIcon, Trash2Icon } from "lucide-react"
+import {
+  HistoryIcon,
+  MessageSquareIcon,
+  MoreHorizontalIcon,
+  SettingsIcon,
+  SquarePenIcon,
+  Trash2Icon,
+} from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { ChatView } from "@/components/agents/chat-view"
 import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
+import { CloseSplitButton, SplitButton } from "@/components/agents/split-controls"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -43,8 +51,19 @@ const ITEM = "gap-2.5 px-2.5 py-2"
  * Opens the user's latest conversation with the agent; "New chat" starts
  * another, and the menu switches between recent ones. `?c=<id>` opens that
  * one instead (coming back from connecting an app in it).
+ *
+ * Split view: `side` is the chat opened beside the page's (it can be
+ * closed, and doesn't follow `?c=`); `splitting` says one is open.
  */
-export function AgentChat({ agentId }: { agentId: string }) {
+export function AgentChat({
+  agentId,
+  side = false,
+  splitting = false,
+}: {
+  agentId: string
+  side?: boolean
+  splitting?: boolean
+}) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const { agent, workspace } = useAgent(agentId)
@@ -55,7 +74,8 @@ export function AgentChat({ agentId }: { agentId: string }) {
   const list = useQuery(trpc.conversations.list.queryOptions(ids))
   const [picked, setPicked] = React.useState<Open | null>(null)
   const [fresh] = React.useState(() => crypto.randomUUID())
-  const linked = useSearchParams().get("c")
+  const params = useSearchParams()
+  const linked = side ? null : params.get("c")
   // A reply you haven't seen: opened first (and kept open once it's read), so the badge leads to it.
   const unread = linked ? undefined : list.data?.find((c) => c.unread)
   if (!picked && unread) setPicked({ id: unread.id, isNew: false })
@@ -103,6 +123,7 @@ export function AgentChat({ agentId }: { agentId: string }) {
         subtitle={agent.role}
         menu={
           <div className="flex items-center gap-1">
+            {!side && !splitting && <SplitButton current={agent.id} />}
             <Tooltip>
               <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={newChat} />}>
                 <SquarePenIcon />
@@ -171,6 +192,7 @@ export function AgentChat({ agentId }: { agentId: string }) {
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
+            {side && <CloseSplitButton />}
           </div>
         }
       />

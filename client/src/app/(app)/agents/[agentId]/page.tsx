@@ -1,7 +1,7 @@
 import { Suspense } from "react"
 import type { Metadata } from "next"
 
-import { AgentChat } from "@/components/agents/agent-chat"
+import { ChatSplit } from "@/components/agents/chat-split"
 import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
 
 export const metadata: Metadata = { title: "Agent · Makbots" }
@@ -17,6 +17,6 @@ export default function AgentPage({ params }: PageProps<"/agents/[agentId]">) {
 
 async function AgentRoute({ params }: Pick<PageProps<"/agents/[agentId]">, "params">) {
   const { agentId } = await params
-  // key: fresh state per agent.
-  return <AgentChat key={agentId} agentId={agentId} />
+  // The page's chat, and another beside it in split view.
+  return <ChatSplit main={agentId} />
 }

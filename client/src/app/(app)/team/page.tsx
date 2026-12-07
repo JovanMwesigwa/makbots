@@ -1,9 +1,10 @@
 import type { Metadata } from "next"
 
-import { TeamChat } from "@/components/team/team-chat"
+import { ChatSplit } from "@/components/agents/chat-split"
+import { TEAM } from "@/components/agents/use-split"
 
 export const metadata: Metadata = { title: "Team talk · Makbots" }
 
 export default function TeamPage() {
-  return <TeamChat />
+  return <ChatSplit main={TEAM} />
 }

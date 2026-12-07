@@ -37,12 +37,26 @@ interface SessionState {
   setRun: (conversationId: string, run: ConversationRun) => void
   /** The chat closed: nobody's watching it any more. */
   dropRun: (conversationId: string) => void
+  /** The chat open beside the page's (split view), for this visit: an agent's id, or "team". */
+  splitChat: string | null
+  /** Opens that chat beside the page's, focused (or closes it, with null). */
+  setSplit: (chat: string | null) => void
+  /** In split view, the chat last clicked or typed in: a chat opened from the sidebar replaces it. */
+  splitFocus: SplitPane
+  setSplitFocus: (pane: SplitPane) => void
 }
+
+/** The page's chat ("main"), or the one beside it ("side"). */
+export type SplitPane = "main" | "side"
 
 const same = (a: ConversationRun | undefined, b: ConversationRun) =>
   !!a && (Object.keys(b) as (keyof ConversationRun)[]).every((k) => a[k] === b[k])
 
 export const useSessionStore = create<SessionState>()((set) => ({
+  splitChat: null,
+  setSplit: (splitChat) => set({ splitChat, splitFocus: splitChat ? "side" : "main" }),
+  splitFocus: "main",
+  setSplitFocus: (splitFocus) => set((state) => (state.splitFocus === splitFocus ? state : { splitFocus })),
   runs: {},
   setRun: (conversationId, run) =>
     set((state) => (same(state.runs[conversationId], run) ? state : { runs: { ...state.runs, [conversationId]: run } })),

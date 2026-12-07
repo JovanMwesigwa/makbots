@@ -30,6 +30,8 @@ import { usePins } from "@/components/agents/use-pins"
 import { StatusDot } from "@/components/agents/status-pill"
 import { useAgentActivity } from "@/components/agents/use-agent-activity"
 import { usePreferences } from "@/stores/preferences-store"
+import { useSessionStore } from "@/stores/session-store"
+import { SPLIT_MEDIA, TEAM, chatOfPath, useSplitSide } from "@/components/agents/use-split"
 import { HireAgentButton } from "@/components/agents/hire-agent-button"
 import { LogoutButton } from "@/components/settings/logout-button"
 import { Button } from "@/components/ui/button"
@@ -141,6 +143,22 @@ function ConversationNav({ pathname }: { pathname: string }) {
   const teamShown = !!team.chat && (!q || team.chat.name.toLowerCase().includes(q))
   const { pins, toggle } = usePins()
 
+  // Split view: a chat opened here replaces the focused one; one already open is focused instead.
+  const mainId = chatOfPath(pathname)
+  const side = useSplitSide(mainId)
+  const focus = useSessionStore((s) => s.splitFocus)
+  const setSplit = useSessionStore((s) => s.setSplit)
+  const setSplitFocus = useSessionStore((s) => s.setSplitFocus)
+  const openChat = (id: string) => (event: React.MouseEvent) => {
+    if (!side || event.metaKey || event.ctrlKey || event.shiftKey || !window.matchMedia(SPLIT_MEDIA).matches) return
+    if (id === mainId) setSplitFocus("main")
+    else if (id === side) setSplitFocus("side")
+    else if (focus === "side") setSplit(id)
+    // The page's chat is focused: the link opens the chat there, beside the same one.
+    else return
+    event.preventDefault()
+  }
+
   const rows: { id: string; row: (index: number, pinned: boolean) => React.ReactNode }[] = shown.map((agent) => {
     const href = `/agents/${agent.id}`
     return {
@@ -152,7 +170,8 @@ function ConversationNav({ pathname }: { pathname: string }) {
           activity={activity.get(agent.id)}
           href={href}
           index={index}
-          active={pathname === href || pathname.startsWith(`${href}/`)}
+          active={pathname === href || pathname.startsWith(`${href}/`) || agent.id === side}
+          onOpen={openChat(agent.id)}
           pinned={pinned}
           onTogglePin={() => toggle(agent.id)}
         />
@@ -170,7 +189,8 @@ function ConversationNav({ pathname }: { pathname: string }) {
           members={team.members}
           index={index}
           activity={activity.get(chat.id)}
-          active={pathname === "/team" || pathname.startsWith("/team/")}
+          active={pathname === "/team" || pathname.startsWith("/team/") || side === TEAM}
+          onOpen={openChat(TEAM)}
           pinned={pinned}
           onTogglePin={() => toggle(chat.id)}
         />
@@ -442,6 +462,7 @@ function TeamRow({
   index,
   activity,
   active,
+  onOpen,
   pinned,
   onTogglePin,
 }: {
@@ -450,6 +471,8 @@ function TeamRow({
   index: number
   activity?: AgentActivity
   active: boolean
+  /** Before the link opens it: may open it in split view instead. */
+  onOpen?: (event: React.MouseEvent) => void
   pinned: boolean
   onTogglePin: () => void
 }) {
@@ -466,6 +489,7 @@ function TeamRow({
         data-conversation
         isActive={active}
         render={<Link href="/team" />}
+        onClick={onOpen}
         tooltip={name}
         {...motion}
       >
@@ -564,6 +588,7 @@ function AgentRow({
   href,
   index,
   active,
+  onOpen,
   pinned,
   onTogglePin,
 }: {
@@ -572,6 +597,8 @@ function AgentRow({
   href: string
   index: number
   active: boolean
+  /** Before the link opens it: may open it in split view instead. */
+  onOpen?: (event: React.MouseEvent) => void
   pinned: boolean
   onTogglePin: () => void
 }) {
@@ -584,6 +611,7 @@ function AgentRow({
         data-conversation
         isActive={active}
         render={<Link href={href} />}
+        onClick={onOpen}
         tooltip={displayName(agent.name)}
         {...motion}
       >

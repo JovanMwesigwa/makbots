@@ -190,6 +190,7 @@ export function ChatView({
     .find((m) => m.role === "assistant")?.id;
   const lastId = messages.at(-1)?.id;
   const lastUserId = [...messages].reverse().find((m) => m.role === "user")?.id;
+  const viewportId = `messages-${React.useId()}`;
   const loaded = initialMessages.length;
   // The run isn't over (writing, waiting on you, or doing what you approved):
   // its last reply is still in progress.
@@ -213,9 +214,9 @@ export function ChatView({
         )
       ) : (
         <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-          <FollowLatest lastUserId={lastUserId} />
+          <FollowLatest lastUserId={lastUserId} viewportId={viewportId} />
           <MessageScroller className="flex-1">
-            <MessageScrollerViewport id="messages">
+            <MessageScrollerViewport id={viewportId}>
               <MessageScrollerContent className="mx-auto flex w-full max-w-(--g-chat-measure) flex-col gap-6 px-4 pt-8 pb-44">
                 {messages.map((message, index) => (
                   // History staggers in on open; new messages rise in at once.
@@ -326,7 +327,14 @@ const AT_END_PX = 48;
  * reply as it grows (text, tool calls, cards). Scrolling up to read stops
  * following; back at the bottom, it follows again.
  */
-function FollowLatest({ lastUserId }: { lastUserId?: string }) {
+function FollowLatest({
+  lastUserId,
+  viewportId,
+}: {
+  lastUserId?: string;
+  /** This thread's viewport: two chats can be open side by side. */
+  viewportId: string;
+}) {
   const { scrollToEnd } = useMessageScroller();
   const following = React.useRef(true);
   // Scrolls this does itself don't count as the user scrolling away.
@@ -352,7 +360,7 @@ function FollowLatest({ lastUserId }: { lastUserId?: string }) {
   }, [lastUserId, toEnd]);
 
   React.useEffect(() => {
-    const viewport = document.getElementById("messages");
+    const viewport = document.getElementById(viewportId);
     const content = viewport?.querySelector('[data-slot="message-scroller-content"]');
     if (!viewport || !content) return;
     const onScroll = () => {
@@ -370,7 +378,7 @@ function FollowLatest({ lastUserId }: { lastUserId?: string }) {
       viewport.removeEventListener("scroll", onScroll);
       grew.disconnect();
     };
-  }, [toEnd]);
+  }, [toEnd, viewportId]);
 
   return null;
 }

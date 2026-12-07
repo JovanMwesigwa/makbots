@@ -7,6 +7,8 @@ import { ConversationHeader } from "@/components/agents/agent-chat"
 import { AgentAvatarStack } from "@/components/agents/agent-avatar"
 import { ChatView } from "@/components/agents/chat-view"
 import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
+import { CloseSplitButton, SplitButton } from "@/components/agents/split-controls"
+import { TEAM } from "@/components/agents/use-split"
 import { effectiveModel, useWorkspace } from "@/components/agents/use-workspace"
 import { useTeamChat } from "@/components/team/use-team-chat"
 import { useAnimation } from "@/hooks/use-animation"
@@ -15,8 +17,10 @@ import { useTRPC } from "@/trpc/client"
 /**
  * The group chat with the agents: header (opens its settings), thread,
  * composer. What names no one goes to the lead; "@name" talks to that agent.
+ * Split view: `side` is the chat opened beside the page's; `splitting` says
+ * one is open.
  */
-export function TeamChat() {
+export function TeamChat({ side = false, splitting = false }: { side?: boolean; splitting?: boolean }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const workspace = useWorkspace()
@@ -58,6 +62,12 @@ export function TeamChat() {
             {members.length} {members.length === 1 ? "member" : "members"} · {workspace.organisation.name}
             <ChevronRightIcon className="ml-0.5 inline size-3.5 align-[-2px]" />
           </>
+        }
+        menu={
+          <div className="flex items-center gap-1">
+            {!side && !splitting && <SplitButton current={TEAM} />}
+            {side && <CloseSplitButton />}
+          </div>
         }
       />
       {conversation.isPending ? (
