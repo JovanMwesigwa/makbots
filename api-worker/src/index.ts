@@ -39,6 +39,15 @@ const SETTINGS = [
 type Settings = Partial<Record<(typeof SETTINGS)[number], string>>
 
 const PORT = 3000
+/** Storage key: the fingerprint of the settings the running container started with. */
+const STARTED_WITH = "startedWith"
+
+/** A SHA-256 of the settings (never the settings themselves), to tell when they've changed. */
+async function fingerprint(settings: Record<string, string>): Promise<string> {
+  const text = JSON.stringify(Object.entries(settings).sort(([a], [b]) => a.localeCompare(b)))
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("")
+}
 
 export class Api extends Container {
   defaultPort = PORT
@@ -49,11 +58,36 @@ export class Api extends Container {
     const settings = env as unknown as Settings
     this.envVars = Object.fromEntries(SETTINGS.flatMap((key) => (settings[key] ? [[key, settings[key]]] : [])))
   }
+
+  /** Checked once per version of this Worker (a changed secret makes a new one). */
+  private checked = false
+
+  override async onStart() {
+    await this.ctx.storage.put(STARTED_WITH, await fingerprint(this.envVars as Record<string, string>))
+  }
+
+  /**
+   * A container reads its settings only when it starts, so one already
+   * running keeps a secret's old value after `wrangler secret put`. Stops
+   * it when it started with other settings (or before this check existed):
+   * the next request starts it again with the current ones.
+   */
+  async refresh(): Promise<void> {
+    if (this.checked) return
+    this.checked = true
+    if (!this.ctx.container?.running) return
+    const now = await fingerprint(this.envVars as Record<string, string>)
+    if ((await this.ctx.storage.get<string>(STARTED_WITH)) === now) return
+    console.log("Settings changed since the API started: restarting it.")
+    await this.destroy().catch((error: unknown) => console.warn(`Couldn't stop the API: ${String(error)}`))
+  }
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const api = getContainer(env.API, "api")
+    // Never in the way of a request: an older instance (mid-update) hasn't got it.
+    await api.refresh().catch((error: unknown) => console.warn(`Settings check skipped: ${String(error)}`))
     // Waking up runs the migrations first: give it longer than the default.
     await api.startAndWaitForPorts({ ports: PORT, cancellationOptions: { portReadyTimeoutMS: 90_000 } })
     return api.fetch(request)
