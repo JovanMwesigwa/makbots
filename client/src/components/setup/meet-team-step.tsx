@@ -17,6 +17,9 @@ import { errorInfo } from "@/lib/api/errors"
 import type { Agent } from "@/lib/api/types"
 import { useTRPC } from "@/trpc/client"
 
+/** How fast mak's introduction types, in letters a second: slow enough to read along. */
+const TYPING_SPEED = 40
+
 /**
  * Meet the team: the lead agent (mak) springs in and says hello, its role,
  * and what it does (typed out), then the agents it works with. Admins can
@@ -46,7 +49,13 @@ export function MeetTeamStep({ onContinue }: { onContinue: () => void }) {
           <p className="t-side text-g-3">Your {lead.role.toLowerCase()}</p>
         </div>
         <Describe agent={lead} canEdit={canEdit} align="center">
-          <TypingText text={lead.instructions} delay={1300} speed={110} onDone={() => setTyped(true)} className="t-read text-g-2" />
+          <TypingText
+            text={lead.instructions}
+            delay={1300}
+            speed={TYPING_SPEED}
+            onDone={() => setTyped(true)}
+            className="max-w-xl t-side text-g-2"
+          />
         </Describe>
       </section>
 
@@ -90,7 +99,7 @@ function TeamRow({ agent, index, shown, canEdit }: { agent: Agent; index: number
           <span className="truncate t-meta text-g-3">{agent.role}</span>
         </span>
         <Describe agent={agent} canEdit={canEdit}>
-          <span className="line-clamp-3 t-side text-g-2">{agent.instructions}</span>
+          <span className="line-clamp-2 t-meta text-g-3">{agent.instructions}</span>
         </Describe>
       </div>
     </li>

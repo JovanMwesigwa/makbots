@@ -10,26 +10,21 @@ import {
 } from 'viem';
 import { fromUnits, parseUnits, significant } from '../amounts.js';
 import { ToolInputError } from '../integration-tools.js';
-import { SpendingService } from '../spending/spending.service.js';
-import { AltanaChain } from '../altana/altana.chain.js';
+import type { SwapOffer } from '../swaps/swap-sources.js';
+import type { Token } from '../altana/altana-network.js';
+import type { TokenToAdd } from '../altana/altana-settings.js';
 import {
-  ALTANA_CHAINS,
-  chainNamed,
-  type AltanaChainInfo,
-  type Token,
-} from '../altana/altana-network.js';
-import { AltanaWallets } from '../altana/altana.service.js';
-import {
-  tokenToAdd,
-  tokensOn,
-  type AltanaSettings,
-  type TokenToAdd,
-} from '../altana/altana-settings.js';
+  DappWallets,
+  type DappChain,
+  type DappWallet,
+  type WalletKind,
+} from '../wallets/dapp-wallets.js';
 import {
   EXECUTE,
   EXECUTE_BATCH,
   FILL,
   TEXTILE,
+  TEXTILE_DAPP,
   type TextileDeployment,
 } from './textile-network.js';
 import {
@@ -40,6 +35,8 @@ import {
 
 export type FxTrade = {
   chain: string;
+  /** Which wallet, where both are on the network: "altana" or "privy". */
+  wallet?: WalletKind;
   /** The token sold: a symbol or contract address. */
   from: string;
   /** The token bought. */
@@ -52,6 +49,8 @@ export type FxTrade = {
 
 /** What the user's checkout card shows for a Textile swap (the client's SwapCheckout, from Textile). */
 export interface FxCheckout {
+  /** The wallet integration it's paid from (the card shows its name and logo). */
+  walletApp: string;
   app: 'textile';
   chain: { key: string; name: string; family: string; mainnet: boolean };
   wallet: string;
@@ -85,10 +84,8 @@ const MAX_SLIPPAGE_BPS = 500;
 
 /** A swap worked out: the network, the tokens, the amount and Textile's price. */
 interface Priced {
-  chain: AltanaChainInfo;
-  settings: AltanaSettings;
+  wallet: DappWallet;
   textile: TextileDeployment;
-  wallet: Address;
   tokenIn: Token;
   tokenOut: Token;
   amountIn: bigint;
@@ -102,7 +99,8 @@ interface Priced {
 
 /**
  * Swapping stablecoins across currencies on Textile FX (cNGN, IDRX, wBRL…
- * for USDT, USDC) with the user's Altana wallet. Prices come from market
+ * for USDT, USDC) from any of the user's wallets on a network Textile
+ * settles on (Altana, Privy). Prices come from market
  * makers (RFQ): an indicative one to ask the user, and a firm one, signed
  * for the wallet, when the swap runs; never under the least the user
  * approved. Textile's transactions are checked before they're sent: the
@@ -114,25 +112,26 @@ export class TextileService {
   private readonly tokenCache = new Map<string, Token>();
 
   constructor(
-    private readonly wallets: AltanaWallets,
-    private readonly chain: AltanaChain,
+    private readonly wallets: DappWallets,
     private readonly api: TextileApi,
-    private readonly spending: SpendingService,
   ) {}
 
   /** The pairs Textile trades on a network, with the least and most it takes, and what the wallet holds. */
-  async pairs(userId: string, agentId: string, chainKey: string) {
-    const { wallet, settings } = await this.wallets.walletOf(userId);
-    const { chain } = this.network(chainKey, settings);
+  async pairs(userId: string, chainKey: string, wanted?: WalletKind) {
+    const { wallet } = await this.network(userId, chainKey, wanted);
+    const { chain } = wallet;
     const pairs = await this.api.pairs(chain.chainId);
-    const tokens = await this.tokensOf(chain, settings, pairs);
+    const tokens = await this.tokensOf(wallet, pairs);
     const of = (address: string) => tokens.get(address.toLowerCase())!;
-    const held = await this.chain.balances(chain, wallet, [...tokens.values()]);
-    const sellable = await this.sellable(userId, chain, settings);
+    const [held, sellable] = await Promise.all([
+      wallet.balances([...tokens.values()]),
+      wallet.usable(),
+    ]);
     const holds = (t: Token) =>
-      `${fromUnits(held.tokens[t.address.toLowerCase()] ?? 0n, t.decimals)} ${t.symbol}`;
+      `${fromUnits(held[t.address.toLowerCase()] ?? 0n, t.decimals)} ${t.symbol}`;
     return {
       chain: chain.name,
+      fromWallet: wallet.name,
       pairs: pairs.map((p) => {
         const sell = of(p.sellToken);
         const buy = of(p.buyToken);
@@ -146,7 +145,7 @@ export class TextileService {
         };
       }),
       wallet: [...tokens.values()]
-        .filter((t) => (held.tokens[t.address.toLowerCase()] ?? 0n) > 0n)
+        .filter((t) => (held[t.address.toLowerCase()] ?? 0n) > 0n)
         .map((t) => ({
           token: t.symbol,
           address: t.address,
@@ -162,11 +161,12 @@ export class TextileService {
     const priced = await this.price(userId, trade);
     const [fee, ready] = await Promise.all([
       this.networkFee(priced),
-      this.ready(userId, agentId, priced),
+      this.ready(agentId, priced),
     ]);
-    const { chain, tokenIn, tokenOut, takerPays, amountOut, minOut } = priced;
+    const { tokenIn, tokenOut, takerPays, amountOut, minOut } = priced;
     return {
-      chain: chain.name,
+      chain: priced.wallet.chain.name,
+      wallet: priced.wallet.name,
       sell: amount(takerPays, tokenIn),
       get: `about ${amount(amountOut, tokenOut)}`,
       rate: rate(takerPays, tokenIn, amountOut, tokenOut),
@@ -185,21 +185,76 @@ export class TextileService {
     };
   }
 
+  /**
+   * Its price for find_best_swap, to compare with other apps': from the
+   * user's wallet on the network, or the better of the two where both
+   * are, with which one to say when swapping.
+   */
+  async offer(
+    userId: string,
+    agentId: string,
+    trade: FxTrade,
+  ): Promise<SwapOffer> {
+    const kinds = await this.wallets.on(userId, trade.chain, TEXTILE_DAPP);
+    if (kinds.length < 2) return this.offerFrom(userId, agentId, trade);
+    const offers = await Promise.allSettled(
+      kinds.map((wallet) =>
+        this.offerFrom(userId, agentId, { ...trade, wallet }),
+      ),
+    );
+    const priced = offers.flatMap((o, i) =>
+      o.status === 'fulfilled'
+        ? [{ ...o.value, swapInput: { wallet: kinds[i] } }]
+        : [],
+    );
+    if (!priced.length) throw (offers[0] as PromiseRejectedResult).reason;
+    return priced.sort(
+      (a, b) =>
+        Number(b.canSwap) - Number(a.canSwap) ||
+        (b.amountOut > a.amountOut ? 1 : b.amountOut < a.amountOut ? -1 : 0),
+    )[0];
+  }
+
+  private async offerFrom(
+    userId: string,
+    agentId: string,
+    trade: FxTrade,
+  ): Promise<SwapOffer> {
+    const priced = await this.price(userId, trade);
+    const [fee, ready] = await Promise.all([
+      this.networkFee(priced),
+      this.ready(agentId, priced),
+    ]);
+    const { tokenIn, tokenOut, amountOut, minOut } = priced;
+    return {
+      wallet: priced.wallet.name,
+      amountOut,
+      tokenOut,
+      get: `about ${amount(amountOut, tokenOut)}`,
+      minimumReceived: amount(minOut, tokenOut),
+      fees: `${amount(priced.fee, tokenIn)}, included`,
+      ...(fee && { networkFee: fee }),
+      canSwap: ready.problems.length === 0,
+      ...(ready.problems.length && { whyNot: ready.problems }),
+    };
+  }
+
   /** A swap to approve: every check a quote makes (refused with the reasons), and the user's card. */
   async review(userId: string, agentId: string, trade: FxTrade) {
     const priced = await this.price(userId, trade);
     const [ready, fee, limit] = await Promise.all([
-      this.ready(userId, agentId, priced),
+      this.ready(agentId, priced),
       this.networkFee(priced),
-      this.spending.limitOf(userId, agentId, 'altana'),
+      priced.wallet.limit(agentId),
     ]);
     if (ready.problems.length)
       throw new ToolInputError(
         `${ready.problems.join(' ')} Nothing was swapped.`,
       );
-    const { chain, wallet, tokenIn, tokenOut, takerPays, amountOut, minOut } =
-      priced;
+    const { wallet, tokenIn, tokenOut, takerPays, amountOut, minOut } = priced;
+    const { chain } = wallet;
     const checkout: FxCheckout = {
+      walletApp: wallet.walletApp,
       app: 'textile',
       chain: {
         key: chain.key,
@@ -207,7 +262,7 @@ export class TextileService {
         family: chain.family,
         mainnet: chain.mainnet,
       },
-      wallet,
+      wallet: wallet.address,
       sell: {
         symbol: tokenIn.symbol,
         amount: fromUnits(takerPays, tokenIn.decimals),
@@ -222,26 +277,32 @@ export class TextileService {
       maxSlippage: percent(BigInt(priced.slippage)),
       fee: `${amount(priced.fee, tokenIn)}, included`,
       ...(fee && { networkFee: fee }),
-      ...(limit && { spendingLimit: `${limit} a payment` }),
+      ...(limit && { spendingLimit: limit }),
       ...(ready.needsKey && { needsKey: ready.needsKey }),
       ...(ready.addToken && { addToken: ready.addToken }),
     };
     return {
-      input: { trade, minOut: minOut.toString(), checkout },
+      // The wallet it was checked with, swapped from the same one.
+      input: {
+        trade: { ...trade, wallet: wallet.kind },
+        minOut: minOut.toString(),
+        checkout,
+      },
       title: `Swap ${checkout.sell.amount} ${tokenIn.symbol} for ${tokenOut.symbol}`,
       detail: [
         `Sell: ${amount(takerPays, tokenIn)}`,
         `Get: about ${amount(amountOut, tokenOut)}`,
         `At least: ${checkout.minimumReceived}`,
         `On: ${chain.name}, with Textile`,
+        `From: the ${wallet.name} wallet`,
       ].join('\n'),
     };
   }
 
   /**
-   * Swaps with the wallet's key: a firm quote from the makers now, bound
-   * to the wallet, never for less than `approvedMinOut`, its transactions
-   * checked, then sent as one batch, and reported to Textile.
+   * Swaps from the wallet: a firm quote from the makers now, bound to the
+   * wallet, never for less than `approvedMinOut`, its transactions
+   * checked, then sent, and reported to Textile.
    */
   async swap(
     userId: string,
@@ -250,14 +311,11 @@ export class TextileService {
     approvedMinOut: bigint,
   ) {
     const priced = await this.price(userId, trade);
-    const { key, problems } = await this.ready(userId, agentId, priced);
-    if (!key && !problems.length)
-      problems.push(
-        "You can't spend from this wallet yet: the user lets you when they approve a swap with their passkey.",
-      );
-    if (!key || problems.length)
+    const { problems } = await this.ready(agentId, priced);
+    if (problems.length)
       throw new ToolInputError(`${problems.join(' ')} Nothing was swapped.`);
-    const { chain, textile, tokenIn, tokenOut, amountIn } = priced;
+    const { wallet, textile, tokenIn, tokenOut, amountIn } = priced;
+    const { chain } = wallet;
     if (!this.api.configured(chain.mainnet))
       throw new ToolInputError(
         `Textile swaps aren't available on ${chain.name} yet. Nothing was swapped.`,
@@ -267,7 +325,7 @@ export class TextileService {
       sellToken: tokenIn.address,
       buyToken: tokenOut.address,
       sellAmount: amountIn.toString(),
-      taker: key.wallet,
+      taker: wallet.address,
     });
     if (firm.status !== 'quoted')
       throw new ToolInputError(
@@ -282,52 +340,46 @@ export class TextileService {
     const calls = checked(firm, {
       chain,
       textile,
-      wallet: key.wallet,
+      wallet: wallet.address,
       tokenIn,
       most: amountIn,
     });
-    for (const call of calls)
-      if (!key.canCall(call.to, call.signature))
-        throw new ToolInputError(
-          "The wallet's key doesn't cover this swap: the user renews it with their passkey (show them altana_show_limits). Nothing was swapped.",
-        );
-    const result = await this.chain.sendCalls(
-      chain,
-      key.session,
-      key.privateKey,
-      calls.map(({ to, data }) => ({ to, data })),
+    const what = amount(pays, tokenIn);
+    const result = await wallet.send(
+      agentId,
+      calls.map(({ to, data }, i) => ({
+        to,
+        data,
+        step: i ? `swapping ${what}` : `approving ${what} for Textile`,
+      })),
+      calls,
     );
-    if (result.transactionHash)
+    if (result.hash)
       await this.api
-        .submit(
-          chain.mainnet,
-          firm.rfqId,
-          firm.claimToken,
-          result.transactionHash,
-        )
+        .submit(chain.mainnet, firm.rfqId, firm.claimToken, result.hash)
         .catch(() => undefined);
     return {
       chain: chain.name,
-      sold: amount(pays, tokenIn),
+      sold: what,
       bought: amount(bought, tokenOut),
-      ...(result.transactionHash && {
-        link: `${chain.explorer}/tx/${result.transactionHash}`,
-      }),
-      ...(result.status === 'PENDING' && {
-        note: 'Sent, still being confirmed.',
-      }),
+      ...(result.hash && { link: `${chain.explorer}/tx/${result.hash}` }),
+      ...(result.pending && { note: 'Sent, still being confirmed.' }),
     };
   }
 
   /** The tokens, the amount, Textile's price now, and the least to accept. */
   private async price(userId: string, trade: FxTrade): Promise<Priced> {
-    const { wallet, settings } = await this.wallets.walletOf(userId);
-    const { chain, textile } = this.network(trade.chain, settings);
+    const { wallet, textile } = await this.network(
+      userId,
+      trade.chain,
+      trade.wallet,
+    );
+    const { chain } = wallet;
     const pairs = await this.api.pairs(chain.chainId);
-    const tokens = await this.tokensOf(chain, settings, pairs);
+    const tokens = await this.tokensOf(wallet, pairs);
     const [tokenIn, tokenOut] = await Promise.all([
-      this.token(chain, tokens, trade.from),
-      this.token(chain, tokens, trade.to),
+      this.token(wallet, tokens, trade.from),
+      this.token(wallet, tokens, trade.to),
     ]);
     if (same(tokenIn.address, tokenOut.address))
       throw new ToolInputError('That swaps a token for itself.');
@@ -362,10 +414,8 @@ export class TextileService {
       );
     const amountOut = BigInt(price.buyAmount);
     return {
-      chain,
-      settings,
-      textile,
       wallet,
+      textile,
       tokenIn,
       tokenOut,
       amountIn,
@@ -378,108 +428,61 @@ export class TextileService {
   }
 
   /**
-   * Whether this agent can make the swap: a key on the network that may
-   * settle on Textile and sell the token, enough of it in the wallet, and
-   * within its spending limit. Every reason it can't, in words.
+   * Whether this agent can make the swap: the wallet's say (on Altana, a
+   * key that may settle on Textile and sell the token, within its spending
+   * limit), Textile open there, and enough of the token in the wallet.
+   * Every reason it can't, in words.
    */
-  private async ready(userId: string, agentId: string, p: Priced) {
-    const problems: string[] = [];
-    let needsKey: 'new' | 'renew' | undefined;
-    const key = await this.wallets
-      .keyFor(userId, p.chain.key)
-      .catch(async (error: unknown) => {
-        if (!(error instanceof ToolInputError)) throw error;
-        needsKey = (await this.wallets.hasKey(userId)) ? 'renew' : 'new';
-        return undefined;
-      });
-    if (key && !key.canCall(p.textile.reactor, EXECUTE)) needsKey = 'renew';
-    // A token not added to the wallet yet: approving adds it. One added
-    // after the key was made: renewing covers it.
-    const addToken = tokenToAdd(p.settings, p.chain, p.tokenIn);
-    if (
-      key &&
-      (addToken || !key.tokens.some((t) => same(t.address, p.tokenIn.address)))
-    )
-      needsKey = 'renew';
-    if (!this.api.configured(p.chain.mainnet))
-      problems.push(`Textile swaps aren't available on ${p.chain.name} yet.`);
-    const [held, overLimit] = await Promise.all([
-      this.chain.balances(p.chain, p.wallet, [p.tokenIn]),
-      this.spending
-        .check(userId, agentId, 'altana', p.tokenIn, p.takerPays)
-        .then(() => undefined)
-        .catch((error: unknown) => {
-          if (!(error instanceof ToolInputError)) throw error;
-          return error.message.replace(' Nothing was sent.', '');
-        }),
+  private async ready(agentId: string, p: Priced) {
+    const { chain } = p.wallet;
+    const [wallet, has] = await Promise.all([
+      p.wallet.ready(agentId, {
+        spends: { token: p.tokenIn, units: p.takerPays },
+        tokens: [p.tokenIn],
+        contracts: [{ to: p.textile.reactor, signature: EXECUTE }],
+        addable: true,
+      }),
+      p.wallet.balance(p.tokenIn),
     ]);
-    const has = held.tokens[p.tokenIn.address.toLowerCase()] ?? 0n;
+    const problems: string[] = [];
+    if (!this.api.configured(chain.mainnet))
+      problems.push(`Textile swaps aren't available on ${chain.name} yet.`);
     if (has < p.takerPays)
       problems.push(
-        `The wallet has only ${amount(has, p.tokenIn)} on ${p.chain.name}.`,
+        `The wallet has only ${amount(has, p.tokenIn)} on ${chain.name}.`,
       );
-    if (overLimit) problems.push(overLimit);
+    problems.push(...wallet.problems);
     return {
-      key: needsKey ? undefined : key,
       problems,
       has,
-      needsKey,
-      addToken,
+      needsKey: wallet.needsKey,
+      addToken: wallet.addToken as TokenToAdd | undefined,
     };
   }
 
-  /** What the wallet's key may sell on the network (what the wallet allows, with no key yet). */
-  private async sellable(
-    userId: string,
-    chain: AltanaChainInfo,
-    settings: AltanaSettings,
-  ): Promise<Token[]> {
-    return this.wallets
-      .keyFor(userId, chain.key)
-      .then((key) => key.tokens)
-      .catch((error: unknown) => {
-        if (error instanceof ToolInputError) return tokensOn(settings, chain);
-        throw error;
-      });
+  /** About what the swap costs in the network's coin. */
+  private networkFee(p: Priced): Promise<string | undefined> {
+    return p.wallet.networkFee(TEXTILE_GAS);
   }
 
-  private async networkFee(p: Priced): Promise<string | undefined> {
-    try {
-      const gasPrice = await this.chain.gasPrice(p.chain);
-      return `about ${significant(TEXTILE_GAS * gasPrice, p.chain.native.decimals)} ${p.chain.native.symbol}`;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /** A network the user turned on, where Textile settles. */
-  private network(chainKey: string, settings: AltanaSettings) {
-    const chain = chainNamed(chainKey);
-    const textile = chain && TEXTILE[chain.key];
-    const where = ALTANA_CHAINS.filter(
-      (c) => TEXTILE[c.key] && settings.chains.includes(c.key),
+  /** The user's wallet on a network where Textile settles, and Textile there. */
+  private async network(userId: string, chainKey: string, wanted?: WalletKind) {
+    const wallet = await this.wallets.pick(
+      userId,
+      chainKey,
+      TEXTILE_DAPP,
+      wanted,
     );
-    if (!chain || !textile || !settings.chains.includes(chain.key))
-      throw new ToolInputError(
-        where.length
-          ? `Textile runs on: ${where.map((c) => `${c.key} (${c.name})`).join(', ')}.`
-          : 'Textile runs on Celo, BNB Chain, Ethereum, BNB Chain testnet and Base Sepolia, and none of them is turned on for this wallet. The user can turn one on in the Altana app.',
-      );
-    return { chain, textile };
+    return { wallet, textile: TEXTILE[wallet.chain.key]! };
   }
 
   /** Every token of Textile's pairs and the wallet's own on the network, by address. */
   private async tokensOf(
-    chain: AltanaChainInfo,
-    settings: AltanaSettings,
+    wallet: DappWallet,
     pairs: TextilePair[],
   ): Promise<Map<string, Token>> {
     const tokens = new Map<string, Token>();
-    for (const t of [
-      ...Object.values(chain.tokens).filter((t): t is Token => !!t),
-      ...tokensOn(settings, chain),
-    ])
-      tokens.set(t.address.toLowerCase(), t);
+    for (const t of wallet.known) tokens.set(t.address.toLowerCase(), t);
     const unknown = [
       ...new Set(
         pairs
@@ -488,24 +491,24 @@ export class TextileService {
       ),
     ].filter((a) => !tokens.has(a));
     const read = await Promise.all(
-      unknown.map((a) => this.tokenInfo(chain, a).catch(() => null)),
+      unknown.map((a) => this.tokenInfo(wallet, a).catch(() => null)),
     );
     for (const t of read) if (t) tokens.set(t.address.toLowerCase(), t);
     return tokens;
   }
 
-  private async tokenInfo(chain: AltanaChainInfo, address: string) {
-    const id = `${chain.key}:${address.toLowerCase()}`;
+  private async tokenInfo(wallet: DappWallet, address: string) {
+    const id = `${wallet.chain.key}:${address.toLowerCase()}`;
     const cached = this.tokenCache.get(id);
     if (cached) return cached;
-    const token = await this.chain.tokenInfo(chain, getAddress(address));
+    const token = await wallet.tokenInfo(getAddress(address));
     this.tokenCache.set(id, token);
     return token;
   }
 
   /** A token by symbol or address among those known here, or any token by address. */
   private async token(
-    chain: AltanaChainInfo,
+    wallet: DappWallet,
     tokens: Map<string, Token>,
     wanted: string,
   ): Promise<Token> {
@@ -515,9 +518,9 @@ export class TextileService {
       [...tokens.values()].find((t) => t.symbol.toLowerCase() === w);
     if (found) return found;
     if (isAddress(wanted.trim(), { strict: false }))
-      return this.tokenInfo(chain, wanted.trim());
+      return this.tokenInfo(wallet, wanted.trim());
     throw new ToolInputError(
-      `"${wanted}" isn't a token Textile knows on ${chain.name}. Use ${[...tokens.values()].map((t) => t.symbol).join(', ')}, or a token's contract address.`,
+      `"${wanted}" isn't a token Textile knows on ${wallet.chain.name}. Use ${[...tokens.values()].map((t) => t.symbol).join(', ')}, or a token's contract address.`,
     );
   }
 }
@@ -535,7 +538,7 @@ function checked(
     { status: 'quoted' }
   >,
   want: {
-    chain: AltanaChainInfo;
+    chain: DappChain;
     textile: TextileDeployment;
     wallet: Address;
     tokenIn: Token;
@@ -605,7 +608,7 @@ function noQuote(
   no: TextileNoQuote,
   tokenIn: Token,
   tokenOut: Token,
-  chain: AltanaChainInfo,
+  chain: { name: string },
 ) {
   const pair = `${tokenIn.symbol} for ${tokenOut.symbol} on ${chain.name}`;
   if (no.availableSellAmount && BigInt(no.availableSellAmount) > 0n)

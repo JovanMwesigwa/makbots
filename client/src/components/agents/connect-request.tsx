@@ -162,11 +162,11 @@ export function ConnectRequest({
         })}
       {...(!repos &&
         LIVE_APPS[integration]?.provider === "privy" && {
-          running: "Creating your wallet",
-          done: "Created your wallet",
-          heading: "Create a wallet to continue",
-          message: `${displayName(agentName)} needs a wallet to hold and send money. One wallet, shared by the agents you allow.`,
-          action: "Create wallet",
+          running: "Opening Privy wallet",
+          done: "Connected your Privy wallet",
+          heading: "Connect a Privy wallet to continue",
+          message: `${displayName(agentName)} needs a wallet to hold and send money. It lives in your own Privy app: you'll enter its keys.`,
+          action: "Connect Privy",
         })}
     />
   )

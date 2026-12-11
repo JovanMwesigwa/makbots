@@ -33,7 +33,7 @@ export function useConnectApp() {
   const google = useMutation(trpc.integrations.startGoogle.mutationOptions())
   const github = useMutation(trpc.integrations.startGitHub.mutationOptions())
   const repos = useMutation(trpc.integrations.chooseGitHubRepos.mutationOptions())
-  const wallet = useMutation(trpc.integrations.startWallet.mutationOptions())
+  const linear = useMutation(trpc.integrations.startLinear.mutationOptions())
   const altana = useMutation(trpc.integrations.connectAltana.mutationOptions())
   const walletKey = useWalletKey()
   const queryClient = useQueryClient()
@@ -50,9 +50,15 @@ export function useConnectApp() {
         return google.mutateAsync({ integration: appKey as "google_calendar" | "gmail", returnTo })
       case "github":
         return github.mutateAsync({ returnTo })
-      // Nothing to sign in to: the wallet is made, and it's straight back.
+      // The makbots app in their Linear workspace.
+      case "linear":
+        return linear.mutateAsync({ returnTo })
+      // Their own Slack app's keys, entered on the app's page.
+      case "slack":
+        return { url: new URL("/apps/slack", window.location.origin).toString() }
+      // Your own Privy app's keys, entered on the app's page (which goes back to `returnTo` once saved).
       case "privy":
-        return wallet.mutateAsync({ returnTo })
+        return { url: new URL("/apps/wallet", window.location.origin).toString() }
       // A passkey wallet, made right here (Face ID, Touch ID…), and its key
       // set up with the same passkey, then straight back. A network whose fee
       // the new wallet can't pay yet is left out (priced first, no prompt):
@@ -77,5 +83,5 @@ export function useConnectApp() {
     return repos.mutateAsync({ returnTo })
   }
 
-  return { start, chooseRepos, isPending: google.isPending || github.isPending || repos.isPending || wallet.isPending || altana.isPending }
+  return { start, chooseRepos, isPending: google.isPending || github.isPending || repos.isPending || linear.isPending || altana.isPending }
 }

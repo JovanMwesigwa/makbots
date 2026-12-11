@@ -9,6 +9,7 @@ import { AgentReplyService } from './agent-reply.service.js';
 import { AgentTasks } from './agent-tasks.js';
 import { ChatQueue } from './chat-queue.js';
 import { ChatRealtime } from './chat-realtime.js';
+import { Notifiers } from './notifiers.js';
 import { ChatService } from './chat.service.js';
 import { ConversationsController } from './conversations.controller.js';
 import { ConversationsService } from './conversations.service.js';
@@ -32,11 +33,14 @@ import { ReplyRunner } from './reply-runner.js';
     AgentReplyFunction,
     ChatQueue,
     ChatRealtime,
+    Notifiers,
     ReplyRunner,
     ReplyOutlets,
   ],
   exports: [
     AgentReplyFunction,
+    ChatRealtime,
+    Notifiers,
     ChatService,
     ConversationsService,
     ReplyOutlets,

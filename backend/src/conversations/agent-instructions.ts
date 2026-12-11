@@ -41,12 +41,6 @@ export interface ChatContext {
       name: string;
       permissions: { key: string; label: string }[];
     }[];
-    /** The dapps it can use or ask for, and the networks each runs on. */
-    dapps?: {
-      integration: string;
-      name: string;
-      chains: { key: string; name: string }[];
-    }[];
   };
 }
 
@@ -222,40 +216,27 @@ function toolsSection(
       "Saving to your memory needs the user's approval: the remember tool only asks. The user sees a card to approve it, so stop there and write nothing after the call; don't say it's saved until you hear it was approved.",
     );
   }
-  if (tools.requestable?.length && tools.available.includes('request_access')) {
-    const what = tools.requestable
-      .map(
-        (r) =>
-          `${r.name} (${r.integration}): ${r.missing.map((p) => `${p.key} = ${p.label}`).join(', ')}`,
-      )
-      .join('; ');
+  if (tools.available.includes('find_integrations')) {
     lines.push(
-      `You don't have every permission on the user's connected apps. What you could still ask for: ${what}. If a request needs one of these, ask for it with request_access (saying why), or just call the tool: without access, the call asks the user for it. Either way it answers "pending": the user sees a card to approve it, so stop there and write nothing after the call. Once you're told it was approved, call the tool again and carry on. Access can change at any time, so never say an app isn't connected because a call needs access. Never claim you did something you lack the access for.`,
+      `There may be apps for a request beyond the functions you see: the user's other wallets, dapps and accounts, connected or not, and new ones added any time. Before saying you can't do something, or that a network, token or app isn't supported, call find_integrations (with words like "solana" or "send email", or a category) and use what it finds: call its functions, or ask for what you lack. When it finds nothing that fits, say so. A user may have several wallets, each with its own address and networks: use the one that covers what they ask about. Use a dapp only on a network it runs on; if none does, name the networks where it would work.`,
+    );
+  }
+  if (tools.available.includes('find_best_swap')) {
+    lines.push(
+      `Get the user the best deal when moving money. Before any swap, call find_best_swap and swap with the best app that can make it (its swap function), telling the user which one and why, e.g. how much more they get than elsewhere. Before a bridge, quote it on every bridge you have that can make it from that wallet (e.g. Privy Bridge and Relay) and use the one where the most arrives. Look for the most direct route to what the user wants: a bridge may move the coin they already hold, or deliver another one, without a swap first; fewer steps mean fewer fees and fewer things to fail. When a step fails or can't be made, say why in plain words and offer the best other route you can find (another app, another coin, bridging directly), instead of only reporting the failure.`,
+    );
+  }
+  if (tools.requestable?.length && tools.available.includes('request_access')) {
+    lines.push(
+      `You don't have every permission on the user's connected apps. If a request needs one you lack, ask for it with request_access (saying why), or just call the function: without access, the call asks the user for it. Either way it answers "pending": the user sees a card to approve it, so stop there and write nothing after the call. Once you're told it was approved, call the function again and carry on. Access can change at any time, so never say an app isn't connected because a call needs access. Never claim you did something you lack the access for.`,
     );
   }
   if (
     tools.connectable?.length &&
     tools.available.includes('request_connect')
   ) {
-    const what = tools.connectable
-      .map(
-        (c) =>
-          `${c.name} (${c.integration}): ${c.permissions.map((p) => `${p.key} = ${p.label}`).join(', ')}`,
-      )
-      .join('; ');
     lines.push(
-      `Apps the user hasn't connected yet: ${what}. If a request needs one, call request_connect with the app, the permissions you need and why (or just call the app's function: that asks the same way): the user gets a card in this chat to connect it right there. Never answer from an earlier result instead. It answers "pending": the card speaks for itself, so stop there and write nothing after the call. Once you're told it was approved (connected), carry on with the request. If they turn it down, don't ask again.`,
-    );
-  }
-  if (tools.dapps?.length) {
-    const where = tools.dapps
-      .map(
-        (d) =>
-          `${d.name} (${d.integration}): ${d.chains.map((c) => `${c.name} (${c.key})`).join(', ')}`,
-      )
-      .join('; ');
-    lines.push(
-      `The dapps on the user's wallet, and the networks each runs on: ${where}. Before quoting or acting, pick a dapp that runs on the network the user wants. If none does, say so and name the networks where it would work, rather than trying. The user turns the wallet's networks on in the Altana app.`,
+      `If a request needs an app the user hasn't connected, call request_connect with the app, the permissions you need and why: the user gets a card in this chat to connect it right there. Never answer from an earlier result instead. It answers "pending": the card speaks for itself, so stop there and write nothing after the call. Once you're told it was approved (connected), carry on with the request. If they turn it down, don't ask again.`,
     );
   }
   if (tools.notConnected.length) {

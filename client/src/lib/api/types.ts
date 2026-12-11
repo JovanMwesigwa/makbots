@@ -277,8 +277,21 @@ export interface Connection {
   network?: string
 }
 
+/** The user's wallet in their own Privy app (GET /integrations/wallet). Never the secret: only its last 4 characters. */
+export interface PrivyWallet {
+  address: string
+  /** Its Solana wallet, once made (on connecting, or the first time it's used). */
+  solanaAddress: string | null
+  /** Its Sui and Tron wallets: addresses to receive on, made like the Solana one. */
+  suiAddress: string | null
+  tronAddress: string | null
+  appId: string
+  secretHint: string
+  networks: { key: string; name: string; testnet: boolean }[]
+}
+
 /** The outside accounts users connect (GET /integrations). */
-export const CONNECTION_PROVIDERS = ["google", "github", "privy", "altana"] as const
+export const CONNECTION_PROVIDERS = ["google", "github", "privy", "altana", "linear", "slack"] as const
 export type ConnectionProvider = (typeof CONNECTION_PROVIDERS)[number]
 
 /** The networks an Altana wallet can be on: each chain's testnet and mainnet. */
@@ -400,8 +413,8 @@ export interface AppInfo {
   key: string
   name: string
   category: "calendar" | "email" | "code" | "wallet" | "dapp"
-  /** A dapp's networks: where it's deployed. */
-  chains?: { key: AltanaChainKey; name: string; family: AltanaChainFamily; mainnet: boolean }[]
+  /** A dapp's networks: where it's deployed (Altana's, or the Privy wallet's: "arbitrum", "polygon"…). */
+  chains?: { key: string; name: string; family: string; mainnet: boolean }[]
 }
 
 /** How often a schedule runs. */
@@ -466,6 +479,26 @@ export interface TelegramStatus {
   connectedAt: string
 }
 
+/** GET …/slack: the user's own Slack app, answered by one of their agents (null: not connected). */
+export interface SlackStatus {
+  workspace: string
+  /** The app's name in Slack. */
+  botName: string
+  agent: { id: string; name: string; avatar: string | null; role: string }
+  /** It answers in another of the user's organisations. */
+  elsewhere: boolean
+  /** Paired with the user's own Slack account: the agent answers it. */
+  paired: boolean
+  pairedName: string | null
+  /** Until paired: what to send the app from their own account. */
+  pairCode: string | null
+  /** Opens the app's direct messages in Slack. */
+  openLink: string
+  /** Its chat in the app. */
+  conversationId: string
+  connectedAt: string
+}
+
 /** GET …/team-chat: the user's group chat with the organisation's agents. */
 export interface TeamChat {
   id: string
@@ -479,4 +512,128 @@ export interface TeamChat {
   agentIds: string[]
   /** A reply came since the user last looked. */
   unread: boolean
+}
+
+/** A blank in a playbook's fill-in sentence. */
+export interface PlaybookField {
+  key: string
+  label: string
+  kind: "usd" | "percent" | "token" | "tokens" | "weekday" | "time" | "interval"
+  min?: number
+  max?: number
+  maxItems?: number
+  /** token(s): the tokens; interval: the minutes to pick from. */
+  options?: (string | number)[]
+  default: unknown
+}
+
+/** GET /organisations/:id/playbooks/catalog: a ready-made strategy to give an agent. */
+export interface PlaybookInfo {
+  key: string
+  name: string
+  category: "invest" | "protect" | "informed"
+  risk: "low" | "medium"
+  summary: string
+  /** The fill-in sentence: `{amountUsd}` marks a field. */
+  sentence: string
+  fields: PlaybookField[]
+  flow: { when: string; check: string; act: string; after: string }
+  limits: string[]
+  /** What practice mode does instead of trading. */
+  practice: string
+  trades: boolean
+  /** One the user built: key "custom:<id>". */
+  custom?: { id: string; definition: CustomPlaybookDefinition }
+}
+
+export type PlaybookToken = "ETH" | "BTC" | "SOL"
+
+/** A playbook the user builds: When → only if → do → then. */
+export interface CustomPlaybookDefinition {
+  trigger:
+    | {
+        kind: "schedule"
+        repeat: "daily" | "weekly" | "monthly" | "interval"
+        time?: string
+        /** weekly: 0 (Sunday) to 6. */
+        days?: number[]
+        dayOfMonth?: number
+        everyMinutes?: number
+      }
+    | { kind: "price"; token: PlaybookToken; move: "below" | "above" | "falls" | "rises"; value: number }
+  conditions: { token: PlaybookToken; op: "below" | "above"; usd: number }[]
+  action:
+    | { kind: "buy"; token: PlaybookToken; amountUsd: number }
+    | { kind: "sell"; token: PlaybookToken; percent: number }
+    | { kind: "alert"; note?: string }
+  monthlyBudgetUsd: number | null
+  after: "keep" | "stop"
+  timeZone: string
+}
+
+/** A playbook's report card (a `data-playbook` part, and its events). */
+export interface PlaybookCard {
+  title: string
+  tone: "good" | "alert" | "neutral"
+  lines: { label: string; value: string }[]
+}
+
+export interface PlaybookEvent {
+  id: string
+  kind: string
+  text: string
+  card: PlaybookCard | null
+  at: string
+}
+
+/** One thing done after each of a playbook's reports: an app of the user's, and what to do with it. */
+export interface PlaybookStep {
+  app: string
+  /** Empty: just send me the report there (apps that can, like Telegram). */
+  instruction: string
+}
+
+/** GET /organisations/:id/playbooks/apps: an app a step can use. */
+export interface StepApp {
+  key: string
+  name: string
+  /** It can send the user the report itself, so it needs no instruction. */
+  direct: boolean
+  /** The agent has tools for it, so it can be told what to do with it. */
+  tools: boolean
+}
+
+/** POST /organisations/:id/playbooks/:id/run: what running it now did. */
+export interface PlaybookRun {
+  /** What it said in its chat, or that it checked and had nothing to say. */
+  text: string
+  reported: boolean
+  failed: boolean
+  playbook: Playbook
+}
+
+/** GET /organisations/:id/playbooks: a playbook given to an agent. */
+export interface Playbook {
+  id: string
+  template: string
+  /** The user's own playbook it came from, if it's still there. */
+  customId: string | null
+  name: string
+  /** The sentence with its settings. */
+  sentence: string
+  settings: Record<string, unknown>
+  agent: { id: string; name: string; avatar: string | null; role: string }
+  mode: "practice" | "live"
+  /** What happens after each report, in order. */
+  steps: PlaybookStep[]
+  /** Whether the user gave it a name of their own (name is then theirs). */
+  renamed: boolean
+  /** done: a safety net that went off. */
+  status: "active" | "paused" | "done"
+  nextRunAt: string | null
+  lastRunAt: string | null
+  lastEvent: PlaybookEvent | null
+  /** Where it reports, once it has. */
+  conversationId: string | null
+  createdAt: string
 }

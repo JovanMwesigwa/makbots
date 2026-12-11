@@ -5,12 +5,16 @@ import { ApprovalsService } from '../../tools/approvals.service.js';
 import { currentReply } from '../../tools/reply-context.js';
 import { objectSchema } from '../../tools/tool-schema.js';
 import { IntegrationTools } from '../integration-tools.js';
-import { CHAIN_KEYS } from '../altana/altana-network.js';
-import { AAVE } from './aave-network.js';
+import {
+  networksOf,
+  WALLET_INPUT,
+  type WalletKind,
+} from '../wallets/dapp-wallets.js';
+import { AAVE_DAPP } from './aave-network.js';
 import { AaveService, type Lending, type LendingKind } from './aave.service.js';
 
-/** The networks Aave runs on, as the agent names them. */
-const AAVE_CHAINS = CHAIN_KEYS.filter((k) => AAVE[k]);
+/** The networks Aave runs on, with any of the user's wallets, as the agent names them. */
+const AAVE_CHAINS = networksOf(AAVE_DAPP);
 
 const CHAIN = {
   type: 'string',
@@ -31,6 +35,7 @@ const schema = (amount: string) =>
       chain: CHAIN,
       token: TOKEN,
       amount: { type: 'string', description: amount, maxLength: 40 },
+      wallet: WALLET_INPUT,
     },
     ['chain', 'token', 'amount'],
   );
@@ -38,8 +43,8 @@ const schema = (amount: string) =>
 /**
  * The agent functions for Aave: the position and markets, and supplying,
  * withdrawing, borrowing and repaying, which ask the user first (ApprovalsService):
- * a checkout card, and once approved it's made with the wallet's key on
- * the user's Altana wallet (AaveActions). Access is checked by the tool
+ * a checkout card, and once approved it's made from the user's wallet on
+ * that network, Altana or Privy (AaveActions). Access is checked by the tool
  * permission layer (none: it's asked for).
  */
 @Injectable()
@@ -54,20 +59,26 @@ export class AaveTools {
   @AgentFunction({
     name: 'aave_list_markets',
     description:
-      "The user's Altana wallet on Aave on a network: its position (supplied, borrowed, what it can still borrow, the loan's health factor), and the markets for its tokens: what supplying earns and borrowing costs a year (they change), whether the token counts as collateral, what the wallet holds, has supplied and owes, and whether you may use it. Check it before supplying, withdrawing, borrowing or repaying.",
-    inputSchema: objectSchema<{ chain: string }>({ chain: CHAIN }, ['chain']),
+      "The user's wallet on Aave on a network (Altana or Privy, whichever is there): its position (supplied, borrowed, what it can still borrow, the loan's health factor), and the markets for its tokens: what supplying earns and borrowing costs a year (they change), whether the token counts as collateral, what the wallet holds, has supplied and owes, and whether you may use it. Check it before supplying, withdrawing, borrowing or repaying.",
+    inputSchema: objectSchema<{ chain: string; wallet?: WalletKind }>(
+      { chain: CHAIN, wallet: WALLET_INPUT },
+      ['chain'],
+    ),
   })
-  listMarkets(input: { chain: string }, ctx: AgentFunctionContext) {
+  listMarkets(
+    input: { chain: string; wallet?: WalletKind },
+    ctx: AgentFunctionContext,
+  ) {
     return this.runner.run('aave_list_markets', ctx, () => {
-      const { userId, agentId } = currentReply();
-      return this.aave.markets(userId, agentId, input.chain);
+      const { userId } = currentReply();
+      return this.aave.markets(userId, input.chain, input.wallet);
     });
   }
 
   @AgentFunction({
     name: 'aave_supply',
     description:
-      'Asks the user to approve supplying a token to Aave from their Altana wallet, to earn interest: they see a card with the amount, the rate and what stays in the wallet. Only what the user asked for. It answers "pending": it is made once they approve, from the wallet, and you will be told the outcome. Only the tokens you may send, or another by its contract address (approving adds it), within your spending limit. It stays the wallet\'s, and can be withdrawn.',
+      'Asks the user to approve supplying a token to Aave from their wallet, to earn interest: they see a card with the amount, the rate and what stays in the wallet. Only what the user asked for. It answers "pending": it is made once they approve, from the wallet, and you will be told the outcome. Only the tokens you may use, or another by its contract address, within your spending limit. It stays the wallet\'s, and can be withdrawn.',
     inputSchema: schema('How much, as a plain number, e.g. "5"'),
   })
   supply(input: Lending, ctx: AgentFunctionContext) {
@@ -77,7 +88,7 @@ export class AaveTools {
   @AgentFunction({
     name: 'aave_withdraw',
     description:
-      'Asks the user to approve withdrawing a token the wallet supplied to Aave, back to their Altana wallet, with the interest it earned: they see a card first. Only what the user asked for. It answers "pending": it is made once they approve, from the wallet, and you will be told the outcome.',
+      'Asks the user to approve withdrawing a token the wallet supplied to Aave, back to their wallet, with the interest it earned: they see a card first. Only what the user asked for. It answers "pending": it is made once they approve, from the wallet, and you will be told the outcome.',
     inputSchema: schema(
       'How much, as a plain number, e.g. "5", or "all" for everything supplied',
     ),
@@ -89,7 +100,7 @@ export class AaveTools {
   @AgentFunction({
     name: 'aave_borrow',
     description:
-      "Asks the user to approve borrowing a token from Aave into their Altana wallet, at Aave's variable rate, against what the wallet supplied as collateral: they see a card with the amount, the rate, what's owed after and the loan's health factor. Only when the user asked for a loan, never on your own: tell them the rate, and that the collateral can be liquidated if its value falls (health factor under 1). Refused if it would leave the health factor under 1.5, or over what the collateral allows. It answers \"pending\": it is made once they approve, from the wallet, and you will be told the outcome. Only the tokens you may send, or another by its contract address (approving adds it), within your spending limit.",
+      "Asks the user to approve borrowing a token from Aave into their wallet, at Aave's variable rate, against what the wallet supplied as collateral: they see a card with the amount, the rate, what's owed after and the loan's health factor. Only when the user asked for a loan, never on your own: tell them the rate, and that the collateral can be liquidated if its value falls (health factor under 1). Refused if it would leave the health factor under 1.5, or over what the collateral allows. It answers \"pending\": it is made once they approve, from the wallet, and you will be told the outcome. Only the tokens you may use, or another by its contract address, within your spending limit.",
     inputSchema: schema('How much, as a plain number, e.g. "5"'),
   })
   borrow(input: Lending, ctx: AgentFunctionContext) {
@@ -99,7 +110,7 @@ export class AaveTools {
   @AgentFunction({
     name: 'aave_repay',
     description:
-      'Asks the user to approve repaying what their Altana wallet owes Aave, from the wallet: they see a card first. Only what the user asked for. It answers "pending": it is made once they approve, from the wallet, and you will be told the outcome. Within your spending limit.',
+      'Asks the user to approve repaying what their wallet owes Aave, from the wallet: they see a card first. Only what the user asked for. It answers "pending": it is made once they approve, from the wallet, and you will be told the outcome. Within your spending limit.',
     inputSchema: schema(
       'How much, as a plain number, e.g. "5", or "all" for everything owed with its interest',
     ),

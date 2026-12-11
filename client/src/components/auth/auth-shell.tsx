@@ -13,8 +13,9 @@ const LEAD = "mak"
  * card has a fixed minimum height, so switching pages moves nothing. The
  * agents on the left do their "working" hop, each on its own beat.
  */
-const HEADLINE = "Your AI operations team."
-const SUBHEAD = "Twelve agents that take care of the busywork, around the clock."
+const HEADLINE = "AI agents for Web3 teams."
+const SUBHEAD =
+  "They run your ops and work onchain: pay, swap, lend and bridge across dApps, from wallets you control."
 
 export function AuthShell({ children }: { children: React.ReactNode }) {
   return (

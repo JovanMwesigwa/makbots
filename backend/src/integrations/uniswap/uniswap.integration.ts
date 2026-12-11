@@ -1,19 +1,21 @@
-import { CHAIN_KEYS } from '../altana/altana-network.js';
 import type { Integration } from '../integration.js';
-import { UNISWAP } from './uniswap-network.js';
+import { networksOf } from '../wallets/dapp.js';
+import { UNISWAP_DAPP } from './uniswap-network.js';
 
 /**
- * Uniswap: agents swap tokens with the user's Altana wallet. No account of
- * its own: it goes through the wallet (provider "altana"), and a swap spends
- * from the same key and caps as a payment.
+ * Uniswap: agents swap tokens from any of the user's wallets on a network
+ * Uniswap runs on. No account of its own: it goes through the wallet
+ * (provider "altana", or "privy"), and on Altana a swap spends from the
+ * same key and caps as a payment.
  */
 export const UNISWAP_APP = {
   key: 'uniswap',
   name: 'Uniswap',
   category: 'dapp',
-  // Where it's deployed, among the wallet's networks.
-  chains: CHAIN_KEYS.filter((k) => UNISWAP[k]),
+  // Where it's deployed, among the wallets' networks.
+  chains: networksOf(UNISWAP_DAPP),
   provider: 'altana',
+  alsoVia: ['privy'],
   scopes: [],
   permissions: [
     {

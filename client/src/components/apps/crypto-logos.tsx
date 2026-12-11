@@ -8,6 +8,12 @@ const CHAIN_LOGOS: Record<string, string> = {
   bnb: "/assets/chains/bnb.svg",
   base: "/assets/chains/base.svg",
   ethereum: "/assets/chains/ethereum.svg",
+  arbitrum: "/assets/chains/arbitrum.svg",
+  optimism: "/assets/chains/optimism.svg",
+  polygon: "/assets/chains/polygon.svg",
+  solana: "/assets/chains/solana.svg",
+  sui: "/assets/chains/sui.svg",
+  tron: "/assets/chains/tron.svg",
 }
 
 /** The built-in tokens' logos, in public/assets/tokens. */
@@ -21,6 +27,11 @@ const TOKEN_LOGOS: Record<string, string> = {
   tBNB: CHAIN_LOGOS.bnb,
   WBNB: CHAIN_LOGOS.bnb,
   CELO: CHAIN_LOGOS.celo,
+  POL: CHAIN_LOGOS.polygon,
+  WPOL: CHAIN_LOGOS.polygon,
+  SOL: CHAIN_LOGOS.solana,
+  TRX: CHAIN_LOGOS.tron,
+  SUI: CHAIN_LOGOS.sui,
 }
 
 /** A round logo, or the name's first letter for one we don't have. */

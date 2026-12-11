@@ -1,7 +1,8 @@
 import type { Address } from 'viem';
-import type { AltanaChainInfo, Token } from '../altana/altana-network.js';
+import type { Token } from '../altana/altana-network.js';
+import type { Dapp } from '../wallets/dapp.js';
 
-/** Uniswap v3 on one of Altana's networks: its router, its quoter, and the wrapped coin. */
+/** Uniswap v3 on a network: its router, its quoter, and the wrapped coin. */
 export interface UniswapDeployment {
   /** SwapRouter02. */
   router: Address;
@@ -11,20 +12,53 @@ export interface UniswapDeployment {
   wrappedNative: Token;
 }
 
+const WETH_L2 = {
+  symbol: 'WETH',
+  address: '0x4200000000000000000000000000000000000006',
+  decimals: 18,
+} as const;
+
 /**
- * Where Uniswap v3 runs among Altana's networks, each address checked
- * on-chain (the router's and quoter's factory, the router's WETH9). Not on
- * Celo Sepolia or BNB testnet: Base Sepolia is the test network.
+ * Where Uniswap v3 runs, by network key (the same key whichever wallet is
+ * there), each address checked on-chain (the router's factory and WETH9,
+ * the quoter's price for USDC). Not on Celo Sepolia or BNB testnet: Base
+ * Sepolia is the test network.
  */
-export const UNISWAP: Partial<
-  Record<AltanaChainInfo['key'], UniswapDeployment>
-> = {
+export const UNISWAP: Partial<Record<string, UniswapDeployment>> = {
   ethereum: {
     router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45',
     quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e',
     wrappedNative: {
       symbol: 'WETH',
       address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2',
+      decimals: 18,
+    },
+  },
+  base: {
+    router: '0x2626664c2603336E57B271c5C0b26F421741e481',
+    quoter: '0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a',
+    wrappedNative: WETH_L2,
+  },
+  arbitrum: {
+    router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45',
+    quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e',
+    wrappedNative: {
+      symbol: 'WETH',
+      address: '0x82aF49447D8a07e3bd95BD0d56f35241523fBab1',
+      decimals: 18,
+    },
+  },
+  optimism: {
+    router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45',
+    quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e',
+    wrappedNative: WETH_L2,
+  },
+  polygon: {
+    router: '0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45',
+    quoter: '0x61fFE014bA17989E743c5F6cB21bF9697530B21e',
+    wrappedNative: {
+      symbol: 'WPOL',
+      address: '0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270',
       decimals: 18,
     },
   },
@@ -50,11 +84,27 @@ export const UNISWAP: Partial<
   base_sepolia: {
     router: '0x94cC0AaC535CCDB3C01d6787D6413C739ae12bc4',
     quoter: '0xC5290058841028F1614F3A6F0F5816cAd0df5E27',
-    wrappedNative: {
-      symbol: 'WETH',
-      address: '0x4200000000000000000000000000000000000006',
-      decimals: 18,
-    },
+    wrappedNative: WETH_L2,
+  },
+};
+
+/** Uniswap for the wallet layer: its networks with each wallet, and the wrapped coin as a known token. */
+export const UNISWAP_DAPP: Dapp = {
+  name: 'Uniswap',
+  networks: {
+    altana: ['ethereum', 'bnb', 'celo', 'base_sepolia'],
+    privy: [
+      'ethereum',
+      'base',
+      'arbitrum',
+      'optimism',
+      'polygon',
+      'base_sepolia',
+    ],
+  },
+  extraTokens: (key) => {
+    const wrapped = UNISWAP[key]?.wrappedNative;
+    return wrapped ? [wrapped] : [];
   },
 };
 

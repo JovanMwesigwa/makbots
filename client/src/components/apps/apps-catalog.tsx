@@ -1,7 +1,8 @@
 import Image from "next/image"
 import type { IconType } from "react-icons"
 import { LuCalendarClock } from "react-icons/lu"
-import { SiGithub, SiGmail, SiGooglecalendar, SiTelegram } from "react-icons/si"
+import { FaSlack } from "react-icons/fa"
+import { SiGithub, SiGmail, SiGooglecalendar, SiLinear, SiTelegram } from "react-icons/si"
 
 import type { Connection, ConnectionProvider } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
@@ -12,7 +13,7 @@ import { cn } from "@/lib/utils"
  * A new app is added here once the backend has it.
  */
 
-export type AppCategory = "email" | "social" | "development" | "finance" | "trading" | "automation"
+export type AppCategory = "email" | "social" | "development" | "wallets" | "bridges" | "finance" | "trading" | "automation"
 
 /** dApps: on top, as a category of its own, beside each app's own one. */
 export const DAPPS = { id: "dapps", label: "dApps" } as const
@@ -25,6 +26,8 @@ export const CATEGORIES: { id: AppCategory; label: string }[] = [
   { id: "email", label: "Email and calendar" },
   { id: "social", label: "Social" },
   { id: "development", label: "Development" },
+  { id: "wallets", label: "Agent wallets" },
+  { id: "bridges", label: "Bridges" },
   { id: "finance", label: "Finance" },
   { id: "trading", label: "Trading" },
   { id: "automation", label: "Automation" },
@@ -42,8 +45,17 @@ export interface AppInfo {
   safeguard?: string
   /** A decentralised app, on-chain (Uniswap, Aave…): listed under dApps, and first wherever it's listed. */
   dapp?: boolean
+  /** Other categories it's listed under too (Relay: trading, and bridges). */
+  alsoIn?: AppCategory[]
   /** Set up on its own page, not by signing in to an account (Telegram: your own bot). */
   setup?: boolean
+  /**
+   * Comes with another app's account (Privy Bridge with the Privy wallet,
+   * Uniswap with Altana): set up there, nothing of its own to connect.
+   */
+  runsOn?: string
+  /** Comes with either of these wallets (Relay: Altana's or Privy's), whichever the user has. */
+  wallets?: string[]
   /** Part of makbots: nothing to connect, always there (Schedules). */
   builtIn?: boolean
   /** Why connect it, finishing "Connect your Google account…", e.g. "so agents can use your calendar". */
@@ -114,11 +126,67 @@ export const APPS: AppInfo[] = [
     ],
   },
   {
+    key: "linear",
+    name: "Linear",
+    description: "Agents find, file and update issues in your Linear, and keep an eye on projects and cycles.",
+    category: "development",
+    capabilities: [
+      "Search and read issues, with their comments",
+      "See projects and cycles, and how far along each is",
+      "Create issues, change status, assignee and priority, and comment, as you",
+    ],
+    safeguard: "Seeing and changing are allowed separately, per agent. Every change shows in Linear's history, where you can undo it.",
+    connectReason: "so agents can work with your issues",
+    permissions: [
+      { key: "read", label: "See issues, projects and cycles", description: "Search issues, read them with their comments" },
+      { key: "write", label: "Create and update issues, and comment", description: "As you, straight away", requires: ["read"] },
+    ],
+  },
+  {
+    key: "wallet",
+    name: "Privy wallet",
+    description:
+      "A wallet in your own Privy app that your agents share and pay from, on Ethereum, Base, Arbitrum, Optimism, Polygon and Solana, with addresses on Sui and Tron to receive.",
+    category: "wallets",
+    capabilities: [
+      "See the wallet's address and what it holds on each network",
+      "Send ETH, POL or USDC to an address, on the network you choose",
+    ],
+    safeguard:
+      "The wallet lives in your own Privy app, not with makbots. Every payment waits for your approval, and changing your app secret in Privy cuts makbots off at once.",
+    connectReason: "so agents can hold and send money",
+    permissions: [
+      { key: "view", label: "See the wallet", description: "Its address and balances" },
+      { key: "send", label: "Send payments", description: "Each one after you approve", requires: ["view"] },
+    ],
+  },
+  {
+    key: "privy_bridge",
+    name: "Privy Bridge",
+    description:
+      "Move money between chains, EVM and Solana either way, from your Privy wallet. Powered by Privy and comes with the Privy wallet: nothing else to set up.",
+    category: "bridges",
+    runsOn: "wallet",
+    capabilities: [
+      "Move USDC between Ethereum, Base, Arbitrum, Polygon and Solana, in either direction",
+      "Move ETH between Ethereum, Base and Arbitrum",
+      "See what would arrive and the fees before anything moves",
+      "Lands in your own Privy wallet on the other chain, or an address you give",
+    ],
+    safeguard:
+      "Bridges go through Privy's transfer feature in your own Privy app. Every one waits for your approval, with the quote on the card.",
+    connectReason: "so agents can move money between chains",
+    permissions: [
+      { key: "quote", label: "See bridge quotes", description: "What would arrive, and the fees" },
+      { key: "bridge", label: "Bridge funds", description: "Each one after you approve", requires: ["quote"] },
+    ],
+  },
+  {
     key: "altana",
     name: "Altana (Wallet Service)",
     description:
       "A wallet your agents share and pay from, within limits you set.",
-    category: "finance",
+    category: "wallets",
     capabilities: [
       "See the wallet's address and what it holds on each network you turn on",
       "Send USDC, USDT or your own tokens to an address, within its spending limit",
@@ -134,58 +202,168 @@ export const APPS: AppInfo[] = [
   },
   {
     key: "uniswap",
+    wallets: ["altana", "wallet"],
     dapp: true,
     name: "Uniswap",
-    description: "Agents swap tokens from your Altana wallet, within its limits.",
+    description:
+      "Agents swap tokens from your wallets: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain and Celo. Comes with your Altana and Privy wallets: nothing else to set up.",
     category: "trading",
     capabilities: [
       "Check swap prices",
-      "Swap the tokens it may send for others",
+      "Swap tokens for others, from whichever wallet is on the network",
     ],
     safeguard:
-      "Swaps go through the wallet's key: only the tokens it may send, within its spending limit. What it buys stays in your wallet.",
+      "Every swap waits for your approval, with the quote on the card, and never gets less than the minimum you approved. What it buys stays in your wallet. From Altana, also only the tokens it may send, within its spending limit.",
     connectReason: "so agents can swap tokens",
     permissions: [
       { key: "quote", label: "Get prices", description: "What a swap would get now" },
-      { key: "trade", label: "Swap tokens", description: "On its own, within its spending limit", requires: ["quote"], walletKey: true },
+      { key: "trade", label: "Swap tokens", description: "Each one after you approve", requires: ["quote"], walletKey: true },
     ],
   },
   {
     key: "aave",
+    wallets: ["altana", "wallet"],
     dapp: true,
     name: "Aave",
-    description: "Agents lend tokens from your Altana wallet to earn interest, and borrow against them.",
+    description:
+      "Agents lend tokens from your wallets to earn interest, and borrow against them: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain and Celo. Comes with your Altana and Privy wallets: nothing else to set up.",
     category: "finance",
     capabilities: [
       "See lending rates, and what the wallet has supplied",
-      "Supply the tokens it may send, and withdraw them",
+      "Supply tokens and withdraw them, from whichever wallet is on the network",
       "Borrow against what the wallet supplied, and repay",
     ],
     safeguard:
-      "Lending goes through the wallet's key: only the tokens it may send, within its spending limit. What it supplies stays your wallet's, and comes back to it. A loan is never taken or left close to liquidation (a health factor under 1.5).",
+      "Every supply, withdrawal, loan and repayment waits for your approval. What it supplies stays your wallet's, and comes back to it. A loan is never taken or left close to liquidation (a health factor under 1.5). From Altana, also only the tokens it may send, within its spending limit.",
     connectReason: "so agents can lend tokens",
     permissions: [
       { key: "view", label: "See rates", description: "What lending earns, and what's supplied" },
-      { key: "lend", label: "Supply and withdraw", description: "On its own, within its spending limit", requires: ["view"], walletKey: true },
-      { key: "borrow", label: "Borrow and repay", description: "Against what it supplied, within its spending limit", requires: ["view"], walletKey: true },
+      { key: "lend", label: "Supply and withdraw", description: "Each one after you approve", requires: ["view"], walletKey: true },
+      { key: "borrow", label: "Borrow and repay", description: "Against what it supplied, each one after you approve", requires: ["view"], walletKey: true },
     ],
   },
   {
     key: "textile",
+    wallets: ["altana", "wallet"],
     dapp: true,
     name: "Textile",
-    description: "Agents swap stablecoins across currencies from your Altana wallet, at market makers' prices.",
+    description:
+      "Agents swap stablecoins across currencies from your wallets, at market makers' prices: Ethereum, Base, Polygon, BNB Chain and Celo. Comes with your Altana and Privy wallets: nothing else to set up.",
     category: "trading",
     capabilities: [
       "Check FX prices for local stablecoins like cNGN, IDRX, wBRL and wARS, against USDT or USDC",
-      "Swap the tokens it may send for other currencies",
+      "Swap them for other currencies, from whichever wallet is on the network",
     ],
     safeguard:
-      "Swaps go through the wallet's key: only the tokens it may send, within its spending limit. The price is fixed when it runs, never under the minimum you approved. What it buys stays in your wallet.",
+      "Every swap waits for your approval. The price is fixed when it runs, never under the minimum you approved. What it buys stays in your wallet. From Altana, also only the tokens it may send, within its spending limit.",
     connectReason: "so agents can swap currencies",
     permissions: [
       { key: "quote", label: "Get prices", description: "What a currency swap would get now" },
-      { key: "trade", label: "Swap currencies", description: "On its own, within its spending limit", requires: ["quote"], walletKey: true },
+      { key: "trade", label: "Swap currencies", description: "Each one after you approve", requires: ["quote"], walletKey: true },
+    ],
+  },
+  {
+    key: "relay",
+    wallets: ["altana", "wallet"],
+    dapp: true,
+    name: "Relay",
+    description:
+      "Bridge and swap from your wallets through Relay: move USDC and USDT to other chains in seconds, Solana and Tron included, and swap tokens at the best route across exchanges. Comes with your Altana and Privy wallets: nothing else to set up.",
+    category: "trading",
+    alsoIn: ["bridges"],
+    capabilities: [
+      "Move USDC or USDT from Celo, BNB Chain or Ethereum (Altana), or Ethereum, Base, Arbitrum, Optimism or Polygon (Privy)",
+      "To Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Celo, Solana or Tron, in your own wallet there or an address you give",
+      "Swap tokens on any of those networks, such as USDT for USDC on Celo, or USDC for ETH to pay network fees",
+      "See what you'd get, the least, and the fees before anything moves",
+    ],
+    safeguard:
+      "Every bridge and swap waits for your approval, with the quote on the card. makbots checks Relay's transaction before it's sent and runs each swap without sending it first: the wallet must give exactly what you approved, get at least the minimum, and lose nothing else. From Altana, also within the wallet's limits.",
+    connectReason: "so agents can bridge and swap",
+    permissions: [
+      { key: "quote", label: "See prices", description: "What a bridge or swap would get, and the fees" },
+      { key: "bridge", label: "Bridge funds", description: "Each one after you approve", requires: ["quote"] },
+      { key: "trade", label: "Swap tokens", description: "Each one after you approve", requires: ["quote"] },
+    ],
+  },
+  {
+    key: "jupiter",
+    runsOn: "wallet",
+    dapp: true,
+    name: "Jupiter",
+    description:
+      "Swap tokens on Solana at the best price across its exchanges, from your Privy wallet. Comes with the Privy wallet: nothing else to set up.",
+    category: "trading",
+    capabilities: [
+      "Swap SOL, USDC and other Solana tokens, such as SOL for USDC or USDC for JUP",
+      "Find tokens by name and see whether Jupiter has verified them",
+      "See what you'd get, the least, the price impact and the fees before anything moves",
+    ],
+    safeguard:
+      "Every swap waits for your approval, with the quote on the card. It's made at Jupiter's price then, never under the minimum you approved, and what it buys stays in your wallet. Tokens Jupiter hasn't verified are named on the card, and ones it flags as suspicious are never swapped.",
+    connectReason: "so agents can swap tokens on Solana",
+    permissions: [
+      { key: "quote", label: "Get prices", description: "Find tokens, and what a swap would get" },
+      { key: "trade", label: "Swap tokens", description: "Each one after you approve", requires: ["quote"] },
+    ],
+  },
+  {
+    key: "zerox",
+    wallets: ["wallet", "altana"],
+    dapp: true,
+    name: "0x",
+    description:
+      "Swap tokens on Ethereum and Base at the best price across their exchanges (Uniswap, Aerodrome, Curve and more), from your Privy or Altana wallet. Comes with your wallets: nothing else to set up.",
+    category: "trading",
+    capabilities: [
+      "Swap tokens on Ethereum and Base from your Privy wallet, or on Ethereum from your Altana wallet",
+      "Any token by its contract address, including newer ones on Base",
+      "See what you'd get, the least, 0x's fee, the network fee and any token tax before anything moves",
+    ],
+    safeguard:
+      "Every swap waits for your approval, with the quote on the card. makbots checks 0x's transaction before it's sent, approves exactly the amount sold, and runs each swap without sending it first: the wallet must give exactly what you approved, get at least the minimum, and lose nothing else. From Altana, also within the wallet's limits.",
+    connectReason: "so agents can swap tokens",
+    permissions: [
+      { key: "quote", label: "Get prices", description: "What a swap would get, and the fees" },
+      { key: "trade", label: "Swap tokens", description: "Each one after you approve", requires: ["quote"] },
+    ],
+  },
+  {
+    key: "cow",
+    runsOn: "wallet",
+    dapp: true,
+    name: "CoW Protocol",
+    description:
+      "Market and limit orders from your Privy wallet on Ethereum, Base, Arbitrum and Polygon: sell a token when it reaches your price, protected from front-running, with no gas to place or cancel an order. Comes with the Privy wallet: nothing else to set up.",
+    category: "trading",
+    capabilities: [
+      "Limit orders that wait for your price, such as selling WETH at 4,000 USDC, open for up to 90 days",
+      "Market orders that fill within minutes at the price now or better",
+      "See your orders, what has filled, and cancel open ones",
+    ],
+    safeguard:
+      "Every order waits for your approval, with the least you get and when it expires on the card. It sells exactly what you approved, for at least the price you approved, into your own wallet. CoW may take only what your open orders need, and cancelling costs nothing.",
+    connectReason: "so agents can place orders",
+    permissions: [
+      { key: "quote", label: "See prices and orders", description: "What an order would get, and your orders" },
+      { key: "trade", label: "Place and cancel orders", description: "Each order after you approve", requires: ["quote"] },
+    ],
+  },
+  {
+    key: "slack",
+    name: "Slack",
+    description: "Your own Slack app, made in a few minutes: agents read channels and post updates, and you message an agent right from Slack.",
+    category: "social",
+    capabilities: [
+      "Make your own Slack app from Makbots' setup file, and paste its two keys",
+      "Agents read channels and threads, and post in them or in direct messages",
+      "Message your agent or @mention it in a channel: it answers there",
+    ],
+    safeguard: "The app and its keys stay yours: makbots holds no Slack app of its own. Every post asks you first, unless you choose Always allow, and only your own Slack account reaches your agent.",
+    connectReason: "so agents can work in your Slack",
+    permissions: [
+      { key: "read", label: "See channels and messages", description: "Public channels, and private ones the app is added to" },
+      { key: "send", label: "Post messages", description: "Each one after you approve" },
     ],
   },
   {
@@ -221,28 +399,54 @@ export const APPS: AppInfo[] = [
  * scope; one Google account serves several apps, each asked for on its own).
  * Same as the backend's integration definitions.
  */
-export const LIVE_APPS: Record<string, { provider: ConnectionProvider; scope?: string }> = {
+export const LIVE_APPS: Record<string, { provider: ConnectionProvider; alsoVia?: ConnectionProvider[]; scope?: string }> = {
   google_calendar: { provider: "google", scope: "https://www.googleapis.com/auth/calendar.events" },
   gmail: { provider: "google", scope: "https://www.googleapis.com/auth/gmail.send" },
   // A GitHub App's permissions are set on the app: no scopes.
   github: { provider: "github" },
-  // The Privy wallet ("wallet", provider "privy") is paused: Altana is the wallet for now.
+  // The makbots app in Linear: its scopes are asked for when connecting.
+  linear: { provider: "linear" },
+  // The user's own Slack app: they enter its keys on the app's page.
+  slack: { provider: "slack" },
+  // In the user's own Privy app: they enter its keys on the app's page.
+  wallet: { provider: "privy" },
+  // Comes with the Privy wallet: nothing of its own to connect.
+  privy_bridge: { provider: "privy" },
   // Made with the user's passkey in their browser: nothing to sign in to.
   altana: { provider: "altana" },
   // Runs on the Altana wallet: nothing of its own to connect.
-  uniswap: { provider: "altana" },
-  aave: { provider: "altana" },
-  textile: { provider: "altana" },
+  uniswap: { provider: "altana", alsoVia: ["privy"] },
+  aave: { provider: "altana", alsoVia: ["privy"] },
+  textile: { provider: "altana", alsoVia: ["privy"] },
+  // Comes with either wallet: connected through whichever the user has.
+  relay: { provider: "altana", alsoVia: ["privy"] },
+  // Comes with the Privy wallet (its Solana address): nothing of its own to connect.
+  jupiter: { provider: "privy" },
+  // Comes with either wallet: connected through whichever the user has.
+  zerox: { provider: "privy", alsoVia: ["altana"] },
+  // Comes with the Privy wallet: nothing of its own to connect.
+  cow: { provider: "privy" },
 }
 
 /** What each account is called ("your Google account"). */
-export const PROVIDER_NAMES: Record<ConnectionProvider, string> = { google: "Google", github: "GitHub", privy: "wallet", altana: "Altana" }
+export const PROVIDER_NAMES: Record<ConnectionProvider, string> = {
+  google: "Google",
+  github: "GitHub",
+  privy: "Privy",
+  altana: "Altana",
+  linear: "Linear",
+  slack: "Slack",
+}
 
 /** The user's connection an app goes through, if it's been granted what the app needs. */
 export function connectionOf(appKey: string, connections: Connection[] | undefined): Connection | undefined {
   const live = LIVE_APPS[appKey]
   return live
-    ? connections?.find((c) => c.provider === live.provider && (!live.scope || c.scopes.includes(live.scope)))
+    ? connections?.find(
+        (c) =>
+          (c.provider === live.provider || live.alsoVia?.includes(c.provider)) &&
+          (!live.scope || c.scopes.includes(live.scope)),
+      )
     : undefined
 }
 
@@ -251,6 +455,8 @@ const ICONS: Record<string, { color: string } & ({ Icon: IconType; className: st
   google_calendar: { Icon: SiGooglecalendar, className: "text-[#4285F4]", color: "#4285F4" },
   gmail: { Icon: SiGmail, className: "text-[#EA4335]", color: "#EA4335" },
   github: { Icon: SiGithub, className: "text-g-1", color: "#24292F" },
+  linear: { Icon: SiLinear, className: "text-[#5E6AD2]", color: "#5E6AD2" },
+  slack: { Icon: FaSlack, className: "text-[#4A154B] dark:text-[#E01E5A]", color: "#4A154B" },
   // Multicolour: shown as is, on a dark tile where a brand colour goes.
   altana: { src: "/assets/altana.png", color: "#1E293B" },
   uniswap: { src: "/assets/uniswap.svg", color: "#F50DB4" },
@@ -258,6 +464,24 @@ const ICONS: Record<string, { color: string } & ({ Icon: IconType; className: st
   textile: { src: "/assets/textile.svg", color: "#5272FF" },
   telegram: { Icon: SiTelegram, className: "text-[#26A5E4]", color: "#26A5E4" },
   schedules: { Icon: LuCalendarClock, className: "text-primary", color: "#8639AC" },
+  wallet: { src: "/assets/privy.svg", color: "#010110" },
+  privy_bridge: { src: "/assets/privy.svg", color: "#010110" },
+  relay: { src: "/assets/relay.svg", color: "#4615C8" },
+  jupiter: { src: "/assets/jupiter.svg", color: "#19232D" },
+  zerox: { src: "/assets/zerox.svg", color: "#26272B" },
+  cow: { src: "/assets/cow.svg", color: "#052B65" },
+}
+
+/**
+ * The wallet a card spends from or deposits into, from its integration's
+ * key (`walletApp` on the card): its short name ("Privy", "Altana") and its
+ * key for AppMark. Cards made before it was sent are Altana's.
+ */
+export function walletBrand(walletApp?: string): { appKey: string; name: string } {
+  const appKey = walletApp ?? "altana"
+  const app = APPS.find((a) => a.key === appKey)
+  const name = app ? app.name.replace(/\s*\(.*\)$/, "").replace(/\s+wallet$/i, "") : appKey
+  return { appKey, name }
 }
 
 /** An app's brand colour (for a tile or button in it), if it has one. */

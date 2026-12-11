@@ -1,5 +1,6 @@
 import { ToolInputError } from '../integration-tools.js';
-import { fromUnits, parseUnits, toUnits } from './wallet.client.js';
+import { walletNetworkNamed } from './wallet-network.js';
+import { feeRefusal, fromUnits, parseUnits, toUnits } from './wallet.client.js';
 
 describe('wallet amounts', () => {
   it('turns amounts into base units and back, exactly', () => {
@@ -15,5 +16,26 @@ describe('wallet amounts', () => {
   it('refuses what is not a positive amount it can send', () => {
     for (const bad of ['0', '-1', '1e3', '1,5', '', '0.0000001'])
       expect(() => toUnits(bad, 6)).toThrow(ToolInputError);
+  });
+});
+
+describe('network fees', () => {
+  const base = walletNetworkNamed('base')!;
+  const sepolia = walletNetworkNamed('base_sepolia')!;
+
+  it("says what to turn on in Privy when a send can't pay its fee", () => {
+    expect(feeRefusal('Sponsorship is not enabled', base)).toContain(
+      'Custom gas payment tokens',
+    );
+    expect(feeRefusal('Wallet has insufficient funds', base)).toContain(
+      'Sponsor gas fees',
+    );
+    expect(feeRefusal('Insufficient gas credits balance', base)).toContain(
+      'Billing',
+    );
+    expect(
+      feeRefusal('Wallet has insufficient funds', sepolia),
+    ).toBeUndefined();
+    expect(feeRefusal('Policy denied', base)).toBeUndefined();
   });
 });

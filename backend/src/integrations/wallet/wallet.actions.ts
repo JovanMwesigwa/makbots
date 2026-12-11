@@ -31,10 +31,10 @@ export class WalletActions implements OnModuleInit {
           throw new Error(
             'The agent may no longer send from this wallet, so nothing was sent. Calling it again asks the user for access.',
           );
-        const sent = await this.wallets.send(
-          row.requestedForId,
-          row.input as unknown as Payment,
-        );
+        // The card's details aren't part of the payment.
+        const { checkout: _checkout, ...payment } =
+          row.input as unknown as Payment & { checkout?: unknown };
+        const sent = await this.wallets.send(row.requestedForId, payment);
         return { sent };
       },
       { atMostOnce: true },

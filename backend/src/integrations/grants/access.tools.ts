@@ -10,6 +10,7 @@ import { objectSchema } from '../../tools/tool-schema.js';
 import {
   type Integration,
   isConnected,
+  providersOf,
   toolsFor,
   withRequired,
 } from '../integration.js';
@@ -19,6 +20,10 @@ import {
   integrationOf,
 } from '../registry.js';
 import { GrantsService } from './grants.service.js';
+import {
+  findIntegrations,
+  INTEGRATION_CATEGORIES,
+} from './find-integrations.js';
 
 /** A repeat request while the first is still waiting: no new card, the agent waits. */
 export interface AlreadyAsked {
@@ -132,6 +137,50 @@ export class AccessTools implements OnModuleInit {
   }
 
   @AgentFunction({
+    name: 'find_integrations',
+    description:
+      'Looks up the apps there are for what the user asks (their wallets, dapps, email, calendar…), including ones you have no functions for yet: whether each is connected, what it covers (networks, tokens) and which permissions you have. Search by words ("solana", "swap", "send email") or a category, or neither to see every app. Call it before saying you can\'t do something or that a network, token or app isn\'t supported.',
+    inputSchema: objectSchema<{ query?: string; category?: string }>(
+      {
+        query: {
+          type: 'string',
+          description: 'Words for what the user wants, e.g. "solana balance"',
+          maxLength: 100,
+        },
+        category: {
+          type: 'string',
+          description: 'Only apps of this kind',
+          enum: INTEGRATION_CATEGORIES,
+        },
+      },
+      [],
+    ),
+  })
+  async findIntegrations(input: { query?: string; category?: string }) {
+    const done = handedOver();
+    if (done) return done;
+    const reply = currentReply();
+    const state = await this.grants.accessState(reply.userId, reply.agentId);
+    const found = findIntegrations(input, state);
+    if (found.length) return { found };
+    // Nothing matched the words: every app there is, so it can still tell.
+    const all = findIntegrations({}, state);
+    return {
+      found: [],
+      note: all.length
+        ? 'No app matches that. These are all the apps there are; if none of them fits, say so.'
+        : 'There are no apps to connect.',
+      apps: all.map(({ integration, name, category, about, status }) => ({
+        integration,
+        name,
+        category,
+        ...(about ? { about } : {}),
+        status,
+      })),
+    };
+  }
+
+  @AgentFunction({
     name: 'request_connect',
     description:
       'Asks the user to connect an app they haven\'t connected yet (e.g. Gmail), right here in the chat, and to let you use it. Use it when a request needs that app, saying why and which permissions you need. It answers "pending": once they\'ve connected it you will be told, and then you carry on with the request.',
@@ -149,7 +198,7 @@ export class AccessTools implements OnModuleInit {
         permissions: {
           type: 'array',
           description:
-            'The permission keys you need (from your instructions), e.g. ["send"]',
+            'The permission keys you need (find_integrations lists them), e.g. ["send"]',
           items: { type: 'string', maxLength: 40 },
           minItems: 1,
           maxItems: 20,
@@ -194,7 +243,7 @@ export class AccessTools implements OnModuleInit {
         permissions: {
           type: 'array',
           description:
-            'The permission keys you need (from your instructions), e.g. ["create"]',
+            'The permission keys you need (find_integrations lists them), e.g. ["create"]',
           items: { type: 'string', maxLength: 40 },
           minItems: 1,
           maxItems: 20,
@@ -265,16 +314,14 @@ export class AccessTools implements OnModuleInit {
       await this.grants.requestable(reply.userId, reply.agentId)
     ).find((r) => r.integration === integration.key);
     if (!open) {
-      const connection = await this.prisma.connection.findUnique({
+      const connections = await this.prisma.connection.findMany({
         where: {
-          userId_provider: {
-            userId: reply.userId,
-            provider: integration.provider,
-          },
+          userId: reply.userId,
+          provider: { in: [...providersOf(integration)] },
         },
         select: { scopes: true },
       });
-      if (connection && isConnected(integration, connection.scopes))
+      if (connections.some((c) => isConnected(integration, c.scopes)))
         return {
           error: `You already have every permission on ${integration.name}.`,
         };

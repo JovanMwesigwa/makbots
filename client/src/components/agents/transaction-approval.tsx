@@ -2,7 +2,9 @@
 
 import {
   ArrowLeftRightIcon,
+  ArrowRightIcon,
   CirclePlusIcon,
+  ClockIcon,
   DropletIcon,
   FuelIcon,
   HandCoinsIcon,
@@ -10,12 +12,13 @@ import {
   PercentIcon,
   PiggyBankIcon,
   ShieldCheckIcon,
+  TargetIcon,
   TrendingDownIcon,
   TrendingUpIcon,
   WalletIcon,
 } from "lucide-react"
 
-import { AppMark } from "@/components/apps/apps-catalog"
+import { APPS, AppMark, walletBrand } from "@/components/apps/apps-catalog"
 import { AddressMark, ChainLogo, TokenLogo } from "@/components/apps/crypto-logos"
 import { AICheckout, type CheckoutLine, type CheckoutStatus } from "@/components/kokonutui/ai-checkout"
 import type { ApprovalOutput } from "@/lib/api/types"
@@ -36,10 +39,12 @@ export interface Network {
   mainnet: boolean
 }
 
-/** What uniswap_swap and textile_swap store to approve (the backend's SwapCheckout, FxCheckout). */
+/** What a swap tool stores to approve (uniswap_swap, textile_swap, relay_swap…): any approval with it gets the swap card. */
 export interface SwapCheckout {
-  /** The app it's made on: Uniswap unless it says. */
-  app?: "textile"
+  /** The wallet integration it's paid from (its name and logo on the card); Altana's when missing. */
+  walletApp?: string
+  /** The app it's made on (its name and logo on the card): Uniswap unless it says. */
+  app?: string
   chain: Network
   wallet: string
   sell: { symbol: string; amount: string }
@@ -49,20 +54,33 @@ export interface SwapCheckout {
   rate: string
   priceImpact?: string
   highImpact?: boolean
-  maxSlippage: string
+  /** A market swap's room under the price (a limit order has none). */
+  maxSlippage?: string
   /** Uniswap's pool fee. */
   poolFee?: string
-  /** Textile's fee, already in its price. */
+  /** The app's own fee, already in its price (Textile's, Relay's). */
   fee?: string
   networkFee?: string
   spendingLimit?: string
   /** Approving also sets up the wallet's key, with the passkey. */
   needsKey?: "new" | "renew"
   addToken?: TokenToAdd
+  /** Something to check before approving (a token its app hasn't verified). */
+  warning?: string
+  /** An order that fills later (CoW Protocol's), not a swap now: at least `buy`, or more if the price is better. */
+  order?: {
+    kind: "market" | "limit"
+    /** "in 7 days". */
+    expires: string
+    /** The price now, to compare with the order's. */
+    marketRate: string
+  }
 }
 
-/** What altana_send stores to approve (the backend's PaymentCheckout). */
+/** What a wallet's send tool stores to approve under `checkout` (altana_send, wallet_send…): any approval with it gets the card. */
 export interface PaymentCheckout {
+  /** The wallet integration it's paid from (its name and logo on the card); Altana's when missing. */
+  walletApp?: string
   chain: Network
   wallet: string
   token: { symbol: string; amount: string }
@@ -74,10 +92,47 @@ export interface PaymentCheckout {
   addToken?: TokenToAdd
 }
 
+/**
+ * What a bridge stores to approve under `checkout` (privy_bridge_send…):
+ * any approval with it gets the bridge card, whichever bridge made it.
+ */
+export interface BridgeCheckout {
+  /** The bridge integration (its name and logo on the card), e.g. "privy_bridge". */
+  app: string
+  walletApp?: string
+  from: Network
+  to: Network
+  /** The wallet it leaves from, and where it lands. */
+  wallet: string
+  recipient: string
+  send: { symbol: string; amount: string }
+  /** Estimated: the bridge's quote. */
+  receive: { symbol: string; amount: string }
+  /** The bridge's fees, in USD, e.g. "$0.10". */
+  fees?: string
+  /** The least that arrives, e.g. "24.75 USDC". */
+  minimumReceived?: string
+  /** About how long it takes, e.g. "about 2 seconds". */
+  arrives?: string
+  /** Swapped on the way out first: how, and what stays in the wallet from it. */
+  route?: string
+  leftOver?: string
+  spendingLimit?: string
+  /** From the Altana wallet: approving also sets up its key with the passkey. */
+  needsKey?: "new" | "renew"
+}
+
+export function bridgeOf(input: unknown): BridgeCheckout | null {
+  const c = (input as { checkout?: Partial<BridgeCheckout> } | null)?.checkout
+  return c && c.from && c.to && c.send && c.receive && typeof c.recipient === "string" ? (c as BridgeCheckout) : null
+}
+
 type LendingKind = "supply" | "withdraw" | "borrow" | "repay"
 
 /** What aave_supply, aave_withdraw, aave_borrow and aave_repay store to approve (the backend's LendingCheckout). */
 export interface LendingCheckout {
+  /** The wallet integration it's paid from (its name and logo on the card); Altana's when missing. */
+  walletApp?: string
   kind: LendingKind
   chain: Network
   wallet: string
@@ -166,26 +221,46 @@ function walletLines(c: {
   ]
 }
 
+/** Who pays, at the foot of a checkout: the wallet's address, and which wallet it is. */
+function walletPayer(c: { wallet: string; walletApp?: string }) {
+  const brand = walletBrand(c.walletApp)
+  return {
+    label: short(c.wallet),
+    icon: <AppMark appKey={brand.appKey} className="size-4" />,
+    note: `${brand.name} wallet`,
+  }
+}
+
 const approve = (onDecide: Decide, id: string) => async () => {
   if (!(await onDecide(id, true))) throw new Error("It wasn't approved. Try again.")
 }
 
 /**
- * An agent's swap waiting for the user (uniswap_swap, textile_swap), as a checkout in the
+ * An agent's swap waiting for the user (uniswap_swap, textile_swap, relay_swap…), as a checkout in the
  * chat: what the wallet pays and gets, the least it gets, the price impact
  * and fees, on which network. Approve makes it, from the wallet; "Not
  * now" turns it down. Then it folds to the receipt, with the transaction.
  */
 export function SwapApproval({ approval, swap, onDecide }: { approval: ApprovalOutput; swap: SwapCheckout; onDecide: Decide }) {
-  const swapped = (approval.result as { swapped?: { sold: string; bought: string; chain: string; link?: string; note?: string } } | undefined)
-    ?.swapped
-  const { status, error } = statusOf(approval, !!swapped)
+  const result = approval.result as
+    | {
+        swapped?: { sold: string; bought: string; chain: string; link?: string; note?: string }
+        placed?: { sell: string; atLeast: string; chain: string; link: string }
+      }
+    | undefined
+  const swapped = result?.swapped
+  const placed = result?.placed
+  const { status, error } = statusOf(approval, !!(swapped || placed))
+  const order = swap.order
+  const limit = order?.kind === "limit"
   const family = swap.chain.family
+  const appKey = swap.app ?? "uniswap"
+  const appName = APPS.find((a) => a.key === appKey)?.name ?? "Swap"
   return (
     <AICheckout
       checkout={{
-        merchant: swap.app === "textile" ? "Textile" : "Uniswap",
-        merchantIcon: <AppMark appKey={swap.app ?? "uniswap"} className="size-5" />,
+        merchant: appName,
+        merchantIcon: <AppMark appKey={appKey} className="size-5" />,
         badge: <NetworkBadge chain={swap.chain} />,
         pay: {
           label: "You pay",
@@ -195,13 +270,23 @@ export function SwapApproval({ approval, swap, onDecide }: { approval: ApprovalO
         },
         receive: {
           label: "You receive",
-          amount: `≈ ${swap.buy.amount}`,
+          amount: order ? swap.buy.amount : `≈ ${swap.buy.amount}`,
           symbol: swap.buy.symbol,
           icon: <TokenLogo symbol={swap.buy.symbol} family={family} />,
-          note: "Estimated",
+          note: order ? "At least, or more at a better price" : "Estimated",
         },
         lines: [
-          { label: "Rate", value: swap.rate, icon: <ArrowLeftRightIcon /> },
+          {
+            label: limit ? "Limit price" : order ? "Your price" : "Rate",
+            value: swap.rate,
+            icon: limit ? <TargetIcon /> : <ArrowLeftRightIcon />,
+          },
+          ...(order
+            ? [
+                { label: "Price now", value: order.marketRate, icon: <TrendingUpIcon /> },
+                { label: "Expires", value: order.expires, icon: <ClockIcon /> },
+              ]
+            : []),
           ...(swap.priceImpact
             ? [
                 {
@@ -212,25 +297,40 @@ export function SwapApproval({ approval, swap, onDecide }: { approval: ApprovalO
                 },
               ]
             : []),
-          { label: "Max slippage", value: swap.maxSlippage, icon: <PercentIcon /> },
+          ...(swap.maxSlippage ? [{ label: "Max slippage", value: swap.maxSlippage, icon: <PercentIcon /> }] : []),
           ...(swap.poolFee ? [{ label: "Pool fee", value: swap.poolFee, icon: <DropletIcon /> }] : []),
-          ...(swap.fee ? [{ label: "Textile fee", value: swap.fee, icon: <DropletIcon /> }] : []),
+          ...(swap.fee ? [{ label: `${appName} fee`, value: swap.fee, icon: <DropletIcon /> }] : []),
           ...walletLines(swap),
         ],
         total: { label: "Minimum received", value: swap.minimumReceived },
-        payer: { label: short(swap.wallet), icon: <AppMark appKey="altana" className="size-4" />, note: "Altana wallet" },
-        action: swap.needsKey ? "Approve with passkey" : swap.chain.mainnet ? "Approve swap" : "Approve test swap",
-        warning: swap.highImpact ? "High price impact: this pool is thin for that amount." : undefined,
+        payer: walletPayer(swap),
+        action: swap.needsKey
+          ? "Approve with passkey"
+          : order
+            ? limit
+              ? "Place limit order"
+              : "Place order"
+            : swap.chain.mainnet
+              ? "Approve swap"
+              : "Approve test swap",
+        warning: swap.warning ?? (swap.highImpact ? "High price impact: this pool is thin for that amount." : undefined),
       }}
       status={status}
       error={error}
       receipt={
-        swapped && {
-          title: `Swapped ${swapped.sold} for ${swapped.bought.replace(/^about /, "≈ ")}`,
-          subtitle: swapped.note ?? `On ${swapped.chain}`,
-          href: swapped.link,
-          linkLabel: "Transaction",
-        }
+        placed
+          ? {
+              title: `Order placed: ${placed.sell} for at least ${placed.atLeast}`,
+              subtitle: `On ${placed.chain}: it fills when the price is reached`,
+              href: placed.link,
+              linkLabel: "Order",
+            }
+          : swapped && {
+              title: `Swapped ${swapped.sold} for ${swapped.bought.replace(/^about /, "≈ ")}`,
+              subtitle: swapped.note ?? `On ${swapped.chain}`,
+              href: swapped.link,
+              linkLabel: "Transaction",
+            }
       }
       onPay={approve(onDecide, approval.approvalId)}
       onDecline={() => void onDecide(approval.approvalId, false)}
@@ -253,14 +353,19 @@ export function PaymentApproval({
   payment: PaymentCheckout
   onDecide: Decide
 }) {
-  const sent = (approval.result as { sent?: { amount: string; chain: string; link?: string; note?: string } } | undefined)?.sent
+  // Wallets name the network `chain` (Altana) or `network` (Privy).
+  const sent = (
+    approval.result as
+      | { sent?: { chain?: string; network?: string; link?: string; note?: string } }
+      | undefined
+  )?.sent
   const { status, error } = statusOf(approval, !!sent)
   const amount = `${payment.token.amount} ${payment.token.symbol}`
   return (
     <AICheckout
       checkout={{
-        merchant: "Altana",
-        merchantIcon: <AppMark appKey="altana" className="size-5" />,
+        merchant: walletBrand(payment.walletApp).name,
+        merchantIcon: <AppMark appKey={walletBrand(payment.walletApp).appKey} className="size-5" />,
         badge: <NetworkBadge chain={payment.chain} />,
         pay: {
           label: "You send",
@@ -278,7 +383,7 @@ export function PaymentApproval({
         },
         lines: walletLines(payment),
         total: { label: "Total", value: amount },
-        payer: { label: short(payment.wallet), icon: <AppMark appKey="altana" className="size-4" />, note: "Altana wallet" },
+        payer: walletPayer(payment),
         action: payment.needsKey
           ? "Approve with passkey"
           : payment.chain.mainnet
@@ -289,9 +394,90 @@ export function PaymentApproval({
       error={error}
       receipt={
         sent && {
-          title: `Sent ${sent.amount} to ${short(payment.to)}`,
-          subtitle: sent.note ?? `On ${sent.chain}`,
+          title: `Sent ${amount} to ${short(payment.to)}`,
+          subtitle: sent.note ?? `On ${sent.chain ?? sent.network ?? payment.chain.name}`,
           href: sent.link,
+          linkLabel: "Transaction",
+        }
+      }
+      onPay={approve(onDecide, approval.approvalId)}
+      onDecline={() => void onDecide(approval.approvalId, false)}
+    />
+  )
+}
+
+/**
+ * Moving money across chains waiting for the user (any bridge), as a
+ * checkout in the chat: what leaves, from which chain, what arrives
+ * (estimated) and where, the fees. Approve makes it; "Not now" turns it
+ * down. Then it folds to the receipt, with the source transaction.
+ */
+export function BridgeApproval({
+  approval,
+  bridge,
+  onDecide,
+}: {
+  approval: ApprovalOutput
+  bridge: BridgeCheckout
+  onDecide: Decide
+}) {
+  const bridged = (
+    approval.result as { bridged?: { link?: string; note?: string } } | undefined
+  )?.bridged
+  const { status, error } = statusOf(approval, !!bridged)
+  const app = APPS.find((a) => a.key === bridge.app)
+  const sent = `${bridge.send.amount} ${bridge.send.symbol}`
+  return (
+    <AICheckout
+      checkout={{
+        merchant: app?.name ?? "Bridge",
+        merchantIcon: <AppMark appKey={bridge.app} className="size-5" />,
+        badge: (
+          <span className="flex items-center gap-1.5">
+            <NetworkBadge chain={bridge.from} />
+            <ArrowRightIcon aria-hidden="true" className="size-3 text-g-3" />
+            <NetworkBadge chain={bridge.to} />
+          </span>
+        ),
+        pay: {
+          label: `You send on ${bridge.from.name}`,
+          amount: bridge.send.amount,
+          symbol: bridge.send.symbol,
+          icon: <TokenLogo symbol={bridge.send.symbol} family={bridge.from.family} />,
+        },
+        receive: {
+          label: `Arrives on ${bridge.to.name}`,
+          amount: `≈ ${bridge.receive.amount}`,
+          symbol: bridge.receive.symbol,
+          icon: <TokenLogo symbol={bridge.receive.symbol} family={bridge.to.family} />,
+          note: "Estimated",
+        },
+        lines: [
+          {
+            label: "To",
+            value: short(bridge.recipient),
+            icon: <AddressMark address={bridge.recipient} className="size-4" />,
+          },
+          ...(bridge.minimumReceived
+            ? [{ label: "At least", value: bridge.minimumReceived, icon: <TrendingDownIcon /> }]
+            : []),
+          ...(bridge.arrives ? [{ label: "Arrives in", value: bridge.arrives, icon: <ArrowRightIcon /> }] : []),
+          ...(bridge.route ? [{ label: "Route", value: bridge.route, icon: <ArrowLeftRightIcon /> }] : []),
+          ...(bridge.leftOver ? [{ label: "Stays in wallet", value: bridge.leftOver, icon: <WalletIcon /> }] : []),
+          ...(bridge.fees ? [{ label: "Bridge fees", value: bridge.fees, icon: <FuelIcon /> }] : []),
+          ...walletLines({ spendingLimit: bridge.spendingLimit }),
+        ],
+        total: { label: "You send", value: sent },
+        payer: walletPayer(bridge),
+        action: bridge.needsKey ? "Approve with passkey" : "Approve bridge",
+      }}
+      status={status}
+      error={error}
+      receipt={
+        bridged && {
+          title: `Bridged ${sent} to ${bridge.to.name}`,
+          subtitle: bridged.note,
+          href: bridged.link,
           linkLabel: "Transaction",
         }
       }
@@ -359,7 +545,7 @@ export function LendingApproval({
           ...walletLines(lending),
         ],
         total: { label: words.total, value: amount },
-        payer: { label: short(lending.wallet), icon: <AppMark appKey="altana" className="size-4" />, note: "Altana wallet" },
+        payer: walletPayer(lending),
         action: lending.needsKey
           ? "Approve with passkey"
           : `Approve ${lending.chain.mainnet ? "" : "test "}${words.action}`,

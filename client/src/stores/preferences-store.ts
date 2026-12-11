@@ -24,6 +24,9 @@ interface PreferencesState {
   rememberReturn: (returnTo: string) => void
   /** The remembered page, once (none if it's old). */
   takeReturn: () => string | undefined
+  /** How wide the panel beside an agent's chat (memory, playbooks) is, in pixels; null: as it comes. */
+  panelWidth: number | null
+  setPanelWidth: (width: number | null) => void
 }
 
 export const usePreferences = create<PreferencesState>()(
@@ -39,13 +42,15 @@ export const usePreferences = create<PreferencesState>()(
         if (!saved || Date.now() - saved.at > RETURN_MS || !saved.returnTo.startsWith("/")) return undefined
         return saved.returnTo
       },
+      panelWidth: null,
+      setPanelWidth: (panelWidth) => set({ panelWidth }),
     }),
     {
       name: "makbots:preferences",
       version: 1,
       // Unavailable (private mode, blocked): it just isn't remembered.
       storage: createJSONStorage(() => localStorage),
-      partialize: ({ lastConversation, connectReturn }) => ({ lastConversation, connectReturn }),
+      partialize: ({ lastConversation, connectReturn, panelWidth }) => ({ lastConversation, connectReturn, panelWidth }),
     },
   ),
 )

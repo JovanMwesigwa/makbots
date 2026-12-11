@@ -307,6 +307,7 @@ describe('GitHub (e2e)', () => {
       .useValue({
         publish: async () => undefined,
         publishRun: async () => undefined,
+        replyStarted: () => undefined,
         token: async () => ({}),
       })
       .compile();
@@ -632,16 +633,23 @@ describe('GitHub (e2e)', () => {
   });
 
   it("doesn't offer GitHub when this server has no GitHub App", async () => {
+    const findGithub: FakeAnswer = {
+      toolCalls: [
+        { id: 'find-1', name: 'find_integrations', input: { query: 'github' } },
+      ],
+    };
     const me = await account('unset');
     const slug = process.env.GITHUB_APP_SLUG;
     delete process.env.GITHUB_APP_SLUG;
     try {
       const c = chat(me.token, me.orgId, me.agentId);
       const id = randomUUID();
-      answers = ['No GitHub.'];
+      answers = [findGithub, 'No GitHub.'];
       await c.send(id, 'Which repos?');
-      await c.settled(id, 2);
-      expect(model.lastCall?.instructions).not.toContain('GitHub (github)');
+      const [, reply] = await c.settled(id, 2);
+      expect(output(reply, 'find_integrations')).toMatchObject({
+        found: [],
+      });
       await http()
         .post('/integrations/github/start')
         .auth(me.token, { type: 'bearer' })
@@ -652,9 +660,11 @@ describe('GitHub (e2e)', () => {
     // Set up: it's offered.
     const c = chat(me.token, me.orgId, me.agentId);
     const id = randomUUID();
-    answers = ['Connect GitHub.'];
+    answers = [findGithub, 'Connect GitHub.'];
     await c.send(id, 'Which repos?');
-    await c.settled(id, 2);
-    expect(model.lastCall?.instructions).toContain('GitHub (github)');
+    const [, reply] = await c.settled(id, 2);
+    expect(output(reply, 'find_integrations')).toMatchObject({
+      found: [{ integration: 'github', status: 'not_connected' }],
+    });
   });
 });

@@ -12,6 +12,7 @@ import {
   createPublicClient,
   encodeFunctionData,
   erc20Abi,
+  getAddress,
   http,
   parseAbi,
   type Address,
@@ -29,78 +30,10 @@ export const ALTANA_APP_CODE = () =>
 import { IntegrationApiError, ToolInputError } from '../integration-tools.js';
 import {
   ALTANA_CHAINS,
+  NATIVE_ADDRESS,
   type AltanaChainInfo,
   type Token,
 } from './altana-network.js';
-import {
-  FEE_TIERS,
-  type UniswapDeployment,
-} from '../uniswap/uniswap-network.js';
-import type { AaveDeployment } from '../aave/aave-network.js';
-
-/** A Uniswap price: what comes out, the pool's fee tier, and the swap's gas. */
-export interface Quote {
-  amountOut: bigint;
-  fee: number;
-  gasEstimate: bigint;
-}
-
-const QUOTER_ABI = parseAbi([
-  'function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160 sqrtPriceX96After,uint32 initializedTicksCrossed,uint256 gasEstimate)',
-]);
-const ROUTER_ABI = parseAbi([
-  'function exactInputSingle((address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96)) payable returns (uint256 amountOut)',
-]);
-
-const POOL_ABI = parseAbi([
-  'function getReserveData(address asset) view returns ((uint256 configuration,uint128 liquidityIndex,uint128 currentLiquidityRate,uint128 variableBorrowIndex,uint128 currentVariableBorrowRate,uint128 currentStableBorrowRate,uint40 lastUpdateTimestamp,uint16 id,address aTokenAddress,address stableDebtTokenAddress,address variableDebtTokenAddress,address interestRateStrategyAddress,uint128 accruedToTreasury,uint128 unbacked,uint128 isolationModeTotalDebt))',
-  'function supply(address asset,uint256 amount,address onBehalfOf,uint16 referralCode)',
-  'function withdraw(address asset,uint256 amount,address to) returns (uint256)',
-  'function borrow(address asset,uint256 amount,uint256 interestRateMode,uint16 referralCode,address onBehalfOf)',
-  'function repay(address asset,uint256 amount,uint256 interestRateMode,address onBehalfOf) returns (uint256)',
-  'function getUserAccountData(address user) view returns (uint256 totalCollateralBase,uint256 totalDebtBase,uint256 availableBorrowsBase,uint256 currentLiquidationThreshold,uint256 ltv,uint256 healthFactor)',
-  'function ADDRESSES_PROVIDER() view returns (address)',
-]);
-const ORACLE_ABI = parseAbi([
-  'function getPriceOracle() view returns (address)',
-  'function getAssetPrice(address asset) view returns (uint256)',
-]);
-/** Aave's variable rate: the only one it has left. */
-const VARIABLE_RATE = 2n;
-
-/** An Aave market for one token: its aToken (what the wallet holds once it supplies), its rate, and its state. */
-export interface AaveReserve {
-  aToken: Address;
-  /** What the wallet owes of the token: its variable debt token. */
-  debtToken: Address;
-  /** The supply rate a year, in ray (1e27 = 100%), compounded each second. */
-  liquidityRate: bigint;
-  /** The borrow rate a year, in ray. */
-  borrowRate: bigint;
-  /** How much of its value can be borrowed against, in basis points (0: not collateral). */
-  ltv: bigint;
-  /** Where a loan against it can be liquidated, in basis points. */
-  liquidationThreshold: bigint;
-  borrowingEnabled: boolean;
-  active: boolean;
-  frozen: boolean;
-  paused: boolean;
-}
-
-/**
- * The wallet's whole Aave position, in the market's base currency (US
- * dollars, 8 decimals): what's supplied as collateral, owed, and can still
- * be borrowed, and how safe it is.
- */
-export interface AaveAccount {
-  collateral: bigint;
-  debt: bigint;
-  availableBorrows: bigint;
-  /** The collateral's average liquidation threshold, in basis points. */
-  liquidationThreshold: bigint;
-  /** Collateral × threshold ÷ debt, 18 decimals: below 1 it can be liquidated. Huge with no debt. */
-  healthFactor: bigint;
-}
 
 /** The ERC-8004 identity registry's owner lookup (agents are ERC-721 tokens). */
 const IDENTITY_ABI = parseAbi([
@@ -110,7 +43,7 @@ const AGENT_READS = 4;
 const AGENT_READ_GAP_MS = 1_500;
 
 /** A call in a batch the wallet's key signs. */
-type Call = { to: Address; data: Hex; value: bigint };
+export type Call = { to: Address; data: Hex; value: bigint };
 
 /** A new session key: its secret, and what goes on-chain. */
 export interface NewSessionKey {
@@ -261,275 +194,36 @@ export class AltanaChain {
     ]);
   }
 
-  /**
-   * The best Uniswap price for selling `amountIn` of one token for another,
-   * across the pool fee tiers: what comes out, the pool's fee, and the gas
-   * the swap itself takes. Null if no pool has the pair.
-   */
-  async quote(
-    chain: AltanaChainInfo,
-    uniswap: UniswapDeployment,
-    tokenIn: Token,
-    tokenOut: Token,
-    amountIn: bigint,
-  ): Promise<Quote | null> {
-    const quotes = await Promise.all(
-      FEE_TIERS.map((fee) =>
-        this.quoteAt(chain, uniswap, tokenIn, tokenOut, amountIn, fee),
-      ),
-    );
-    return quotes.reduce<Quote | null>(
-      (best, q) => (q && (!best || q.amountOut > best.amountOut) ? q : best),
-      null,
-    );
-  }
-
-  /** Uniswap's price in one pool (fee tier): null if there's no such pool. */
-  async quoteAt(
-    chain: AltanaChainInfo,
-    uniswap: UniswapDeployment,
-    tokenIn: Token,
-    tokenOut: Token,
-    amountIn: bigint,
-    fee: number,
-  ): Promise<Quote | null> {
-    try {
-      const { result } = await this.publicClient(chain).simulateContract({
-        address: uniswap.quoter,
-        abi: QUOTER_ABI,
-        functionName: 'quoteExactInputSingle',
-        args: [
-          {
-            tokenIn: tokenIn.address,
-            tokenOut: tokenOut.address,
-            amountIn,
-            fee,
-            sqrtPriceLimitX96: 0n,
-          },
-        ],
-      });
-      return { amountOut: result[0], fee, gasEstimate: result[3] };
-    } catch {
-      // No pool at this fee.
-      return null;
-    }
-  }
-
-  /** Aave's market for a token: null if the Pool has none. */
-  async aaveReserve(
-    chain: AltanaChainInfo,
-    aave: AaveDeployment,
-    asset: Address,
-  ): Promise<AaveReserve | null> {
-    const data = await this.publicClient(chain).readContract({
-      address: aave.pool,
-      abi: POOL_ABI,
-      functionName: 'getReserveData',
-      args: [asset],
-    });
-    if (/^0x0{40}$/i.test(data.aTokenAddress)) return null;
-    // ReserveConfiguration: bits 0-15 LTV, 16-31 liquidation threshold,
-    // 56 active, 57 frozen, 58 borrowing enabled, 60 paused.
-    const bits = (from: bigint, size = 1n) =>
-      (data.configuration >> from) & ((1n << size) - 1n);
-    const bit = (n: bigint) => bits(n) === 1n;
-    return {
-      aToken: data.aTokenAddress,
-      debtToken: data.variableDebtTokenAddress,
-      liquidityRate: data.currentLiquidityRate,
-      borrowRate: data.currentVariableBorrowRate,
-      ltv: bits(0n, 16n),
-      liquidationThreshold: bits(16n, 16n),
-      borrowingEnabled: bit(58n),
-      active: bit(56n),
-      frozen: bit(57n),
-      paused: bit(60n),
-    };
-  }
-
-  /**
-   * Supplies to Aave with the session's key, in one batch: the Pool may
-   * take exactly `amount` (counted against the token's cap, the approval
-   * taken back after the batch), then the supply, to the wallet's own
-   * position.
-   */
-  async aaveSupply(
-    chain: AltanaChainInfo,
-    stored: SerializedSession,
-    privateKey: Hex,
-    aave: AaveDeployment,
-    supply: { token: Token; amount: bigint; onBehalfOf: Address },
-  ): Promise<ExecuteResult> {
-    return this.run(chain, stored, privateKey, [
-      {
-        to: supply.token.address,
-        data: encodeFunctionData({
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [aave.pool, supply.amount],
-        }),
-        value: 0n,
-      },
-      {
-        to: aave.pool,
-        data: encodeFunctionData({
-          abi: POOL_ABI,
-          functionName: 'supply',
-          args: [supply.token.address, supply.amount, supply.onBehalfOf, 0],
-        }),
-        value: 0n,
-      },
-    ]);
-  }
-
-  /** Withdraws from Aave with the session's key, back to `to` (the wallet). The largest uint256 withdraws it all. */
-  async aaveWithdraw(
-    chain: AltanaChainInfo,
-    stored: SerializedSession,
-    privateKey: Hex,
-    aave: AaveDeployment,
-    withdrawal: { token: Token; amount: bigint; to: Address },
-  ): Promise<ExecuteResult> {
-    return this.run(chain, stored, privateKey, [
-      {
-        to: aave.pool,
-        data: encodeFunctionData({
-          abi: POOL_ABI,
-          functionName: 'withdraw',
-          args: [withdrawal.token.address, withdrawal.amount, withdrawal.to],
-        }),
-        value: 0n,
-      },
-    ]);
-  }
-
-  /** The wallet's Aave position. */
-  async aaveAccount(
-    chain: AltanaChainInfo,
-    aave: AaveDeployment,
-    wallet: Address,
-  ): Promise<AaveAccount> {
-    const [
-      collateral,
-      debt,
-      availableBorrows,
-      liquidationThreshold,
-      ,
-      healthFactor,
-    ] = await this.publicClient(chain).readContract({
-      address: aave.pool,
-      abi: POOL_ABI,
-      functionName: 'getUserAccountData',
-      args: [wallet],
-    });
-    return {
-      collateral,
-      debt,
-      availableBorrows,
-      liquidationThreshold,
-      healthFactor,
-    };
-  }
-
-  /** A token's price in the market's base currency (US dollars, 8 decimals), from Aave's own oracle. */
-  async aavePrice(
-    chain: AltanaChainInfo,
-    aave: AaveDeployment,
-    asset: Address,
-  ): Promise<bigint> {
-    const client = this.publicClient(chain);
-    const provider = await client.readContract({
-      address: aave.pool,
-      abi: POOL_ABI,
-      functionName: 'ADDRESSES_PROVIDER',
-    });
-    const oracle = await client.readContract({
-      address: provider,
-      abi: ORACLE_ABI,
-      functionName: 'getPriceOracle',
-    });
-    return client.readContract({
-      address: oracle,
-      abi: ORACLE_ABI,
-      functionName: 'getAssetPrice',
-      args: [asset],
-    });
-  }
-
-  /** Borrows from Aave with the session's key, at the variable rate, against the wallet's own collateral, into the wallet. */
-  async aaveBorrow(
-    chain: AltanaChainInfo,
-    stored: SerializedSession,
-    privateKey: Hex,
-    aave: AaveDeployment,
-    loan: { token: Token; amount: bigint; onBehalfOf: Address },
-  ): Promise<ExecuteResult> {
-    return this.run(chain, stored, privateKey, [
-      {
-        to: aave.pool,
-        data: encodeFunctionData({
-          abi: POOL_ABI,
-          functionName: 'borrow',
-          args: [
-            loan.token.address,
-            loan.amount,
-            VARIABLE_RATE,
-            0,
-            loan.onBehalfOf,
-          ],
-        }),
-        value: 0n,
-      },
-    ]);
-  }
-
-  /**
-   * Repays the wallet's Aave loan with the session's key, in one batch: the
-   * Pool may take up to `allowance`, then the repayment (the largest
-   * uint256 repays it all, what's owed when it runs).
-   */
-  async aaveRepay(
-    chain: AltanaChainInfo,
-    stored: SerializedSession,
-    privateKey: Hex,
-    aave: AaveDeployment,
-    repayment: {
-      token: Token;
-      amount: bigint;
-      allowance: bigint;
-      onBehalfOf: Address;
-    },
-  ): Promise<ExecuteResult> {
-    return this.run(chain, stored, privateKey, [
-      {
-        to: repayment.token.address,
-        data: encodeFunctionData({
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [aave.pool, repayment.allowance],
-        }),
-        value: 0n,
-      },
-      {
-        to: aave.pool,
-        data: encodeFunctionData({
-          abi: POOL_ABI,
-          functionName: 'repay',
-          args: [
-            repayment.token.address,
-            repayment.amount,
-            VARIABLE_RATE,
-            repayment.onBehalfOf,
-          ],
-        }),
-        value: 0n,
-      },
-    ]);
-  }
-
   /** The network's gas price now, in wei. */
   gasPrice(chain: AltanaChainInfo): Promise<bigint> {
     return this.publicClient(chain).getGasPrice();
+  }
+
+  /**
+   * Runs calls as the wallet without sending them (eth_simulateV1, at the
+   * latest block): whether each would go through, and how much of each
+   * token the wallet would gain or lose (by lowercase address; the
+   * network's coin is 0xeeee…). Nothing is signed.
+   */
+  async simulate(
+    chain: AltanaChainInfo,
+    wallet: Address,
+    calls: { to: Address; data: Hex }[],
+  ): Promise<{ ok: boolean; changes: Record<string, bigint> }> {
+    const result = await this.publicClient(chain).simulateCalls({
+      account: wallet,
+      calls,
+      traceAssetChanges: true,
+    });
+    return {
+      ok: result.results.every((r) => r.status === 'success'),
+      changes: Object.fromEntries(
+        result.assetChanges.map((a) => [
+          a.token.address.toLowerCase(),
+          a.value.diff,
+        ]),
+      ),
+    };
   }
 
   private publicClient(chain: AltanaChainInfo) {
@@ -537,58 +231,6 @@ export class AltanaChain {
       chain: chain.sdk.chain,
       transport: http(chain.sdk.publicRpcUrl),
     });
-  }
-
-  /**
-   * Swaps on Uniswap with the session's key, in one batch: the router may
-   * take exactly `amountIn` (the account counts it against the token's
-   * cap, and takes any approval back after the batch), then the swap,
-   * which reverts below `minOut`.
-   */
-  async swap(
-    chain: AltanaChainInfo,
-    stored: SerializedSession,
-    privateKey: Hex,
-    uniswap: UniswapDeployment,
-    trade: {
-      tokenIn: Token;
-      tokenOut: Token;
-      fee: number;
-      amountIn: bigint;
-      minOut: bigint;
-      recipient: Address;
-    },
-  ): Promise<ExecuteResult> {
-    return this.run(chain, stored, privateKey, [
-      {
-        to: trade.tokenIn.address,
-        data: encodeFunctionData({
-          abi: erc20Abi,
-          functionName: 'approve',
-          args: [uniswap.router, trade.amountIn],
-        }),
-        value: 0n,
-      },
-      {
-        to: uniswap.router,
-        data: encodeFunctionData({
-          abi: ROUTER_ABI,
-          functionName: 'exactInputSingle',
-          args: [
-            {
-              tokenIn: trade.tokenIn.address,
-              tokenOut: trade.tokenOut.address,
-              fee: trade.fee,
-              recipient: trade.recipient,
-              amountIn: trade.amountIn,
-              amountOutMinimum: trade.minOut,
-              sqrtPriceLimitX96: 0n,
-            },
-          ],
-        }),
-        value: 0n,
-      },
-    ]);
   }
 
   /**
@@ -631,6 +273,7 @@ export class AltanaChain {
         session,
         chainId: chain.chainId,
         calls,
+        feeToken: feeTokensFor(stored, calls),
       });
     } catch (error) {
       if (isAltanaError(error))
@@ -649,6 +292,46 @@ export class AltanaChain {
   }
 }
 
+/** An ERC-20's approve and transfer: calls that spend the token they're made on. */
+const SPENDS = ['0x095ea7b3', '0xa9059cbb'];
+
+/**
+ * The tokens Altana's relay may take its fee in, best first: those the
+ * session caps (it can only pay in those) that these calls don't spend,
+ * the network's own coin first, then the ones they spend. Left to itself
+ * Altana charges whichever capped token is worth the most, which may be
+ * the one the calls spend all of: selling a whole USDT balance then fails
+ * for want of USDT for the fee, though the wallet holds CELO. Altana pays
+ * with the first of these the wallet holds. Undefined when the session
+ * caps nothing (Altana picks).
+ */
+export function feeTokensFor(
+  stored: SerializedSession,
+  calls: readonly Call[],
+): Address[] | undefined {
+  const capped = [
+    ...new Set(
+      (stored.permissions.spend ?? []).map((c) =>
+        (c.token ?? NATIVE_ADDRESS).toLowerCase(),
+      ),
+    ),
+  ];
+  if (!capped.length) return undefined;
+  const spent = new Set(
+    calls.flatMap((c) => [
+      ...(SPENDS.includes(c.data.slice(0, 10).toLowerCase())
+        ? [c.to.toLowerCase()]
+        : []),
+      ...(c.value > 0n ? [NATIVE_ADDRESS] : []),
+    ]),
+  );
+  const rank = (t: string) => (spent.has(t) ? 2 : t === NATIVE_ADDRESS ? 0 : 1);
+  return capped
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => rank(a.t) - rank(b.t) || a.i - b.i)
+    .map(({ t }) => getAddress(t));
+}
+
 /** Why Altana refused, for the agent to tell the user. */
 function refusal(code: string, message: string, chain: AltanaChainInfo) {
   switch (code) {
@@ -659,7 +342,8 @@ function refusal(code: string, message: string, chain: AltanaChainInfo) {
     case 'call_not_permitted':
       return "Your access to this wallet doesn't cover that token or chain. Nothing was sent: the user can renew the wallet's key to include it (show them altana_show_limits).";
     case 'insufficient_funds':
-      return `The wallet doesn't have enough on ${chain.name} to pay this and the network fee (in ${chain.native.symbol}). Nothing was sent. ${message}`;
+      // Altana's fee comes out of a token the wallet holds (feeTokensFor).
+      return `The wallet doesn't hold enough on ${chain.name} for this and Altana's network fee, which it pays in ${chain.native.symbol} when the wallet has some, otherwise in one of its tokens (spending a whole token balance leaves none of it for the fee). Nothing was sent. Altana said: ${message}`;
     default:
       return `The payment didn't go through: ${message}`;
   }

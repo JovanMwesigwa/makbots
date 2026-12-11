@@ -75,8 +75,18 @@ export class ChatRealtime {
     );
   }
 
+  /**
+   * A reply has started (or a run has started or ended): the sidebar shows
+   * the agent working from now, while it's still thinking, not only once
+   * its first words or tool call arrive.
+   */
+  replyStarted(conversationId: string): void {
+    this.activity.changed(conversationId);
+  }
+
   /** Tells the chat a run has started, or is over. */
   async publishRun(conversationId: string, running: boolean): Promise<void> {
+    this.activity.changed(conversationId);
     await inngest.realtime.publish(
       conversationChannel({ conversationId }).run,
       { running },

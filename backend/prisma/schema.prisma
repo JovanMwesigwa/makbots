@@ -41,7 +41,10 @@ model User {
   agentTasks           AgentTask[]
   approvalPreferences  ApprovalPreference[]
   schedules            Schedule[]
+  playbooks            Playbook[]
+  customPlaybooks      CustomPlaybook[]
   telegramBots         TelegramBot[]
+  slackChat            SlackChat?
   teamChats            TeamChat[]
 
   @@map("users")
@@ -71,16 +74,19 @@ model Organisation {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  members        Membership[]
-  agents         Agent[]
-  settings       OrganisationSettings?
-  aiProviderKeys AiProviderKey[]
-  conversations  Conversation[]
-  toolApprovals  ToolApproval[]
-  agentTasks     AgentTask[]
-  schedules      Schedule[]
-  telegramBots   TelegramBot[]
-  teamChats      TeamChat[]
+  members         Membership[]
+  agents          Agent[]
+  settings        OrganisationSettings?
+  aiProviderKeys  AiProviderKey[]
+  conversations   Conversation[]
+  toolApprovals   ToolApproval[]
+  agentTasks      AgentTask[]
+  schedules       Schedule[]
+  playbooks       Playbook[]
+  customPlaybooks CustomPlaybook[]
+  telegramBots    TelegramBot[]
+  slackChats      SlackChat[]
+  teamChats       TeamChat[]
 
   @@map("organisations")
 }
@@ -165,7 +171,9 @@ model Agent {
   tasksTaken          AgentTask[]          @relation("TaskTo")
   approvalPreferences ApprovalPreference[]
   schedules           Schedule[]
+  playbooks           Playbook[]
   telegramBots        TelegramBot[]
+  slackChats          SlackChat[]
 
   @@unique([organisationId, name])
   @@map("agents")
@@ -601,6 +609,92 @@ model ScheduleRun {
   @@map("schedule_runs")
 }
 
+enum PlaybookMode {
+  /// Pretend trades at real prices: nothing is sent.
+  PRACTICE
+  LIVE
+}
+
+/// A playbook (a ready-made strategy from the catalog in code, e.g. a weekly
+/// buy) given to one of the user's agents, with the user's settings. Deterministic
+/// code runs it on its timetable; it reports in its own conversation.
+model Playbook {
+  id             String       @id @default(uuid()) @db.Uuid
+  organisationId String       @map("organisation_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  agentId        String       @map("agent_id") @db.Uuid
+  /// Where it reports; the conversation is made by its first report.
+  conversationId String       @unique @default(uuid()) @map("conversation_id") @db.Uuid
+  /// The catalog key, e.g. "weekly_buy", or "custom" (the user's own: its
+  /// definition is copied into settings, so editing that changes only new ones).
+  template       String
+  /// The user's own playbook it was started from (custom).
+  customId       String?      @map("custom_id") @db.Uuid
+  /// The fill-in sentence's values, checked against the template.
+  settings       Json
+  mode           PlaybookMode @default(PRACTICE)
+  /// The name the user gave it; null: the playbook's own ("Price check").
+  title          String?
+  /// What happens after each report, in order: each an app of the user's
+  /// and what to do with it, [{ app, instruction }] (playbook-steps.ts).
+  steps          Json         @default("[]")
+  paused         Boolean      @default(false)
+  /// What it keeps between runs: practice holdings, the price it watches from…
+  state          Json         @default("{}")
+  /// Goes up with every change: the Inngest run waiting for the old one is
+  /// cancelled, and one that slips through sees it's stale.
+  version        Int          @default(0)
+  nextRunAt      DateTime?    @map("next_run_at") @db.Timestamptz(3)
+  lastRunAt      DateTime?    @map("last_run_at") @db.Timestamptz(3)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent        Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  custom       CustomPlaybook? @relation(fields: [customId], references: [id], onDelete: SetNull)
+  events       PlaybookEvent[]
+
+  @@index([userId, organisationId])
+  @@map("playbooks")
+}
+
+/// A playbook the user built (When → only if → do → then), to give their
+/// agents like one from the catalog. Private to the user, in one organisation.
+model CustomPlaybook {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  name           String
+  summary        String?
+  /// Its blocks: see CustomDefinition (custom-playbook.ts).
+  definition     Json
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  playbooks    Playbook[]
+
+  @@index([userId, organisationId])
+  @@map("custom_playbooks")
+}
+
+/// Something a playbook did or noticed: a (practice) buy, an alert, a brief, a skip.
+model PlaybookEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  playbookId String   @map("playbook_id") @db.Uuid
+  /// bought | alert | brief | skipped | failed
+  kind       String
+  detail     Json
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  playbook Playbook @relation(fields: [playbookId], references: [id], onDelete: Cascade)
+
+  @@index([playbookId, createdAt(sort: Desc)])
+  @@map("playbook_events")
+}
+
 /// A user's own Telegram bot (made with BotFather), answered by one of their
 /// organisation's agents: they message it on Telegram, as they would in the
 /// chat, and the agent's replies come back there. Only the Telegram account
@@ -639,6 +733,49 @@ model TelegramBot {
   @@unique([userId, organisationId])
   @@index([agentId])
   @@map("telegram_bots")
+}
+
+/// The user's own Slack app (made from the manifest makbots gives, with
+/// their keys), answered by one of their agents. Messages come in over
+/// Socket Mode with its app-level token; its bot token (on the user's Slack
+/// connection) reads and posts. Only the Slack account paired with the
+/// one-time code reaches the agent. One per user.
+model SlackChat {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @unique @map("user_id") @db.Uuid
+  organisationId    String   @map("organisation_id") @db.Uuid
+  /// The agent that answers.
+  agentId           String   @map("agent_id") @db.Uuid
+  /// Where its messages go, in the app too (a new one when the agent changes).
+  conversationId    String   @unique @default(uuid()) @map("conversation_id") @db.Uuid
+  /// The app-level token (xapp-…, connections:write) that opens its Socket
+  /// Mode connection (AES-256-GCM, SecretsService). Never returned.
+  encryptedAppToken String   @map("encrypted_app_token")
+  /// The app's id (A…), and its bot's member id (U…), as it's mentioned.
+  appId             String   @map("app_id")
+  botUserId         String   @map("bot_user_id")
+  botName           String   @map("bot_name")
+  /// The one-time code the user sends the app from their own account; null once paired.
+  pairCode          String?  @map("pair_code")
+  /// The paired Slack account (the user's own), and who it is.
+  pairedUserId      String?  @map("paired_user_id")
+  pairedName        String?  @map("paired_name")
+  /// The user's IANA time zone (their browser's, when they set it up).
+  timeZone          String   @map("time_zone")
+  /// Where the last message came from: the reply goes there (a channel or
+  /// direct message, and the thread when it was in one).
+  replyChannel      String?  @map("reply_channel")
+  replyThread       String?  @map("reply_thread")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent        Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([organisationId])
+  @@map("slack_chats")
 }
 
 /// A user's group chat with several of the organisation's agents ("Team

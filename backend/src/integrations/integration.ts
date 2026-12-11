@@ -1,11 +1,24 @@
-import type { AltanaChainInfo } from './altana/altana-network.js';
+import { chainNamed } from './altana/altana-network.js';
+import {
+  cardNetwork,
+  SOLANA,
+  walletNetworkNamed,
+} from './wallet/wallet-network.js';
 
 /**
- * What kind of app it is: a calendar, email, code hosting, a wallet, or a
- * dapp (an on-chain app that runs on the wallet, on some of its networks).
+ * What kind of app it is: a calendar, email, team chat, issue tracking,
+ * code hosting, a wallet, or a dapp (an on-chain app that runs on the
+ * wallet, on some of its networks).
  */
 export type IntegrationCategory =
-  'calendar' | 'email' | 'code' | 'wallet' | 'dapp';
+  | 'calendar'
+  | 'email'
+  | 'chat'
+  | 'tasks'
+  | 'code'
+  | 'wallet'
+  | 'bridge'
+  | 'dapp';
 
 /** One thing a person can let an agent do with their account, e.g. "add events". */
 export interface Permission {
@@ -36,9 +49,17 @@ interface IntegrationBase {
   name: string;
   /** The account it goes through (Connection.provider). */
   provider: string;
+  /**
+   * Other accounts it also works through (Relay: the Altana wallet, or the
+   * Privy one). It's connected when any of them is; an agent's access to it
+   * is kept on each of them that's connected.
+   */
+  alsoVia?: readonly string[];
   /** What the provider must grant for it (OAuth scopes), asked for when it's connected. */
   scopes: readonly string[];
   permissions: readonly Permission[];
+  /** For agents: what it covers, when that isn't plain from its name (a wallet's networks). */
+  about?: string;
 }
 
 /**
@@ -50,14 +71,39 @@ export type Integration =
   | (IntegrationBase & { category: Exclude<IntegrationCategory, 'dapp'> })
   | (IntegrationBase & {
       category: 'dapp';
-      chains: readonly AltanaChainInfo['key'][];
+      /** Network keys: Altana's (altana-network.ts) or the Privy wallet's (wallet-network.ts). */
+      chains: readonly string[];
     });
+
+/**
+ * A network a dapp runs on, as people read it: an Altana network, else the
+ * Privy wallet's (Ethereum is both: the same chain).
+ */
+export function dappNetwork(key: string) {
+  const altana = chainNamed(key);
+  if (altana)
+    return {
+      key,
+      name: altana.name,
+      family: altana.family,
+      mainnet: altana.mainnet,
+    };
+  if (key === SOLANA.key) return cardNetwork(key);
+  const privy = walletNetworkNamed(key);
+  return privy ? cardNetwork(privy.key) : undefined;
+}
 
 /** A dapp: an integration that runs on the wallet's networks. */
 export type Dapp = Extract<Integration, { category: 'dapp' }>;
 
 export const isDapp = (integration: Integration): integration is Dapp =>
   integration.category === 'dapp';
+
+/** Every account an integration works through: its own, then the others. */
+export const providersOf = (integration: Integration): readonly string[] => [
+  integration.provider,
+  ...(integration.alsoVia ?? []),
+];
 
 /** Has the user's connection been granted what the integration needs? */
 export const isConnected = (

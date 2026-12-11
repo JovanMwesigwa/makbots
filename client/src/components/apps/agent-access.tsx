@@ -18,7 +18,8 @@ import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 
 /** The integrations agents can be given access to (Google Calendar, Gmail…). */
-export type IntegrationKey = "google_calendar" | "gmail" | "github" | "wallet" | "altana" | "uniswap" | "aave" | "textile"
+/** An integration's key (the backend's registry), e.g. "google_calendar". */
+export type IntegrationKey = string
 
 const permissionsOfApp = (integration: string): AppPermission[] =>
   APPS.find((a) => a.key === integration)?.permissions ?? []
@@ -79,7 +80,10 @@ export function useGrants() {
     // Spending from the Altana wallet (payments, swaps, Aave) goes through
     // the wallet's key: set up with the passkey the first time it's needed
     // (or renewed, when it doesn't cover something new), once for everyone.
-    const keyed = (keys: string[]) => spendsFromWallet(integration, keys)
+    // A dapp used from the Privy wallet only needs no key.
+    const connections = await queryClient.fetchQuery(trpc.integrations.list.queryOptions())
+    const hasAltana = connections.some((c) => c.provider === "altana")
+    const keyed = (keys: string[]) => hasAltana && spendsFromWallet(integration, keys)
     setSaving((s) => ({ ...s, ...Object.fromEntries(changes.map((c) => [`${integration}:${c.agentId}`, c.next])) }))
     const results: PromiseSettledResult<unknown>[] = []
     try {

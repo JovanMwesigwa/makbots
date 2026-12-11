@@ -121,6 +121,7 @@ describe('Telegram (e2e)', () => {
       .useValue({
         publish: async () => undefined,
         publishRun: async () => undefined,
+        replyStarted: () => undefined,
         token: async () => ({}),
       })
       .overrideProvider(TelegramApi)

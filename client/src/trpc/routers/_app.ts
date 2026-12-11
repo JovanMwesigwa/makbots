@@ -7,8 +7,10 @@ import { authRouter } from "@/trpc/routers/auth"
 import { conversationsRouter } from "@/trpc/routers/conversations"
 import { integrationsRouter } from "@/trpc/routers/integrations"
 import { organisationsRouter } from "@/trpc/routers/organisations"
+import { playbooksRouter } from "@/trpc/routers/playbooks"
 import { schedulesRouter } from "@/trpc/routers/schedules"
 import { teamChatRouter } from "@/trpc/routers/team-chat"
+import { slackRouter } from "@/trpc/routers/slack"
 import { telegramRouter } from "@/trpc/routers/telegram"
 import { settingsRouter } from "@/trpc/routers/settings"
 import { workspaceRouter } from "@/trpc/routers/workspace"
@@ -28,6 +30,8 @@ export const appRouter = createTRPCRouter({
   activity: activityRouter,
   integrations: integrationsRouter,
   schedules: schedulesRouter,
+  playbooks: playbooksRouter,
+  slack: slackRouter,
   telegram: telegramRouter,
   teamChat: teamChatRouter,
   system: createTRPCRouter({

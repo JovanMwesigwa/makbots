@@ -14,7 +14,7 @@ export function TypingText({
   text,
   delay = 0,
   /** Letters a second. */
-  speed = 90,
+  speed = 40,
   onDone,
   className,
 }: {

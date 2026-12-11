@@ -139,6 +139,7 @@ describe('Chat (e2e)', () => {
           published.push({ conversationId, snapshot });
         },
         publishRun: async () => undefined,
+        replyStarted: () => undefined,
         token: async (conversationId: string) => ({
           key: 'test-key',
           channel: `conversation:${conversationId}`,

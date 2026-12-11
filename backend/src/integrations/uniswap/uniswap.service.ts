@@ -1,31 +1,29 @@
 import { Injectable } from '@nestjs/common';
-import { isAddress, type Address } from 'viem';
+import { getAddress, isAddress } from 'viem';
 import { fromUnits, parseUnits, significant } from '../amounts.js';
 import { ToolInputError } from '../integration-tools.js';
-import { SpendingService } from '../spending/spending.service.js';
-import { AltanaChain, type Quote } from '../altana/altana.chain.js';
+import type { SwapOffer } from '../swaps/swap-sources.js';
+import type { Token } from '../altana/altana-network.js';
+import type { TokenToAdd } from '../altana/altana-settings.js';
 import {
-  ALTANA_CHAINS,
-  chainNamed,
-  type AltanaChainInfo,
-  type Token,
-} from '../altana/altana-network.js';
-import { AltanaWallets } from '../altana/altana.service.js';
-import {
-  tokenToAdd,
-  tokensOn,
-  type AltanaSettings,
-  type TokenToAdd,
-} from '../altana/altana-settings.js';
+  DappWallets,
+  type DappWallet,
+  type WalletKind,
+} from '../wallets/dapp-wallets.js';
+import { swapCalls, UniswapChain, type Quote } from './uniswap.chain.js';
 import {
   DEFAULT_SLIPPAGE_BPS,
+  EXACT_INPUT_SINGLE,
   MAX_SLIPPAGE_BPS,
   UNISWAP,
+  UNISWAP_DAPP,
   type UniswapDeployment,
 } from './uniswap-network.js';
 
 export type Trade = {
   chain: string;
+  /** Which wallet, where both are on the network: "altana" or "privy". */
+  wallet?: WalletKind;
   /** The token sold: a symbol or contract address. */
   from: string;
   /** The token bought. */
@@ -38,6 +36,8 @@ export type Trade = {
 
 /** What the user's approval card shows for a swap (the approval's input). */
 export interface SwapCheckout {
+  /** The wallet integration it's paid from (the card shows its name and logo). */
+  walletApp: string;
   chain: { key: string; name: string; family: string; mainnet: boolean };
   /** The wallet it's paid from, and where what's bought goes. */
   wallet: string;
@@ -75,10 +75,8 @@ const HIGH_IMPACT_BPS = 300n;
 
 /** A swap worked out: the network, the tokens, the amount and Uniswap's best price. */
 interface Priced {
-  chain: AltanaChainInfo;
-  settings: AltanaSettings;
+  wallet: DappWallet;
   uniswap: UniswapDeployment;
-  wallet: Address;
   tokenIn: Token;
   tokenOut: Token;
   amountIn: bigint;
@@ -88,41 +86,36 @@ interface Priced {
 }
 
 /**
- * Swapping on Uniswap v3 with the user's Altana wallet. Before a swap the
- * agent can see the tokens it can trade and their balances, and a quote:
- * the price, its impact, the least it gets at its slippage, the network
- * fee, and whether it can make the swap at all. The swap runs the same
- * checks, then sells with the wallet's key, within its spending limit
- * and the wallet's caps. What's bought stays in the wallet.
+ * Swapping on Uniswap v3 from any of the user's wallets (Altana, Privy)
+ * on a network where both are. Before a swap the agent can see the tokens
+ * it can trade and their balances, and a quote: the price, its impact,
+ * the least it gets at its slippage, the network fee, and whether it can
+ * make the swap at all. The swap runs the same checks, then sells from
+ * the wallet (on Altana, within its spending limit and the wallet's
+ * caps). What's bought stays in the wallet.
  */
 @Injectable()
 export class UniswapService {
   constructor(
-    private readonly wallets: AltanaWallets,
-    private readonly chain: AltanaChain,
-    private readonly spending: SpendingService,
+    private readonly wallets: DappWallets,
+    private readonly chain: UniswapChain,
   ) {}
 
   /** The tokens on a network: the ones the agent may sell (with what the wallet holds), and others it can buy. */
-  async tokens(userId: string, agentId: string, chainKey: string) {
-    const { wallet, settings } = await this.wallets.walletOf(userId);
-    const { chain, uniswap } = this.network(chainKey, settings);
-    const known = this.known(chain, uniswap, settings);
-    const sellable = await this.wallets
-      .keyFor(userId, chain.key)
-      .then((key) => key.tokens)
-      .catch((error: unknown) => {
-        // No key yet: approving a swap makes one, for what the wallet allows.
-        if (error instanceof ToolInputError) return tokensOn(settings, chain);
-        throw error;
-      });
-    const held = await this.chain.balances(chain, wallet, known);
+  async tokens(userId: string, chainKey: string, wanted?: WalletKind) {
+    const { wallet } = await this.network(userId, chainKey, wanted);
+    const known = knownOf(wallet);
+    const [sellable, held] = await Promise.all([
+      wallet.usable(),
+      wallet.balances(known),
+    ]);
     const balance = (t: Token) =>
-      `${fromUnits(held.tokens[t.address.toLowerCase()] ?? 0n, t.decimals)} ${t.symbol}`;
+      `${fromUnits(held[t.address.toLowerCase()] ?? 0n, t.decimals)} ${t.symbol}`;
     const canSell = (t: Token) =>
       sellable.some((s) => same(s.address, t.address));
     return {
-      chain: chain.name,
+      chain: wallet.chain.name,
+      wallet: wallet.name,
       youCanSell: known.filter(canSell).map((t) => ({
         symbol: t.symbol,
         address: t.address,
@@ -140,12 +133,12 @@ export class UniswapService {
     const [impact, fee, ready] = await Promise.all([
       this.priceImpact(priced),
       this.networkFee(priced),
-      this.ready(userId, agentId, priced),
+      this.ready(agentId, priced),
     ]);
-    const { chain, tokenIn, tokenOut, amountIn, best, slippage, minOut } =
-      priced;
+    const { tokenIn, tokenOut, amountIn, best, slippage, minOut } = priced;
     return {
-      chain: chain.name,
+      chain: priced.wallet.chain.name,
+      wallet: priced.wallet.name,
       sell: amount(amountIn, tokenIn),
       get: `about ${amount(best.amountOut, tokenOut)}`,
       rate: rate(amountIn, tokenIn, best.amountOut, tokenOut),
@@ -171,6 +164,62 @@ export class UniswapService {
   }
 
   /**
+   * Its price for find_best_swap, to compare with other apps': from the
+   * user's wallet on the network, or the better of the two where both
+   * are, with which one to say when swapping.
+   */
+  async offer(
+    userId: string,
+    agentId: string,
+    trade: Trade,
+  ): Promise<SwapOffer> {
+    const kinds = await this.wallets.on(userId, trade.chain, UNISWAP_DAPP);
+    if (kinds.length < 2) return this.offerFrom(userId, agentId, trade);
+    const offers = await Promise.allSettled(
+      kinds.map((wallet) =>
+        this.offerFrom(userId, agentId, { ...trade, wallet }),
+      ),
+    );
+    const priced = offers.flatMap((o, i) =>
+      o.status === 'fulfilled'
+        ? [{ ...o.value, swapInput: { wallet: kinds[i] } }]
+        : [],
+    );
+    if (!priced.length) throw (offers[0] as PromiseRejectedResult).reason;
+    return priced.sort(
+      (a, b) =>
+        Number(b.canSwap) - Number(a.canSwap) ||
+        (b.amountOut > a.amountOut ? 1 : b.amountOut < a.amountOut ? -1 : 0),
+    )[0];
+  }
+
+  private async offerFrom(
+    userId: string,
+    agentId: string,
+    trade: Trade,
+  ): Promise<SwapOffer> {
+    const priced = await this.price(userId, trade);
+    const [impact, fee, ready] = await Promise.all([
+      this.priceImpact(priced),
+      this.networkFee(priced),
+      this.ready(agentId, priced),
+    ]);
+    const { tokenOut, best, minOut } = priced;
+    return {
+      wallet: priced.wallet.name,
+      amountOut: best.amountOut,
+      tokenOut,
+      get: `about ${amount(best.amountOut, tokenOut)}`,
+      minimumReceived: amount(minOut, tokenOut),
+      fees: `${best.fee / 10_000}% pool fee, included`,
+      ...(fee && { networkFee: fee }),
+      ...(impact !== undefined && { priceImpact: percent(impact) }),
+      canSwap: ready.problems.length === 0,
+      ...(ready.problems.length && { whyNot: ready.problems }),
+    };
+  }
+
+  /**
    * A swap to approve: every check a quote makes (refused with the reasons
    * if it can't be made), and what the user's card shows. The least to
    * receive is kept, so the swap never takes less than what was approved.
@@ -178,24 +227,26 @@ export class UniswapService {
   async review(userId: string, agentId: string, trade: Trade) {
     const priced = await this.price(userId, trade);
     const [ready, impact, fee, limit] = await Promise.all([
-      this.ready(userId, agentId, priced),
+      this.ready(agentId, priced),
       this.priceImpact(priced),
       this.networkFee(priced),
-      this.spending.limitOf(userId, agentId, 'altana'),
+      priced.wallet.limit(agentId),
     ]);
     if (ready.problems.length)
       throw new ToolInputError(
         `${ready.problems.join(' ')} Nothing was swapped.`,
       );
-    const { chain, wallet, tokenIn, tokenOut, amountIn, best, minOut } = priced;
+    const { wallet, tokenIn, tokenOut, amountIn, best, minOut } = priced;
+    const { chain } = wallet;
     const checkout: SwapCheckout = {
+      walletApp: wallet.walletApp,
       chain: {
         key: chain.key,
         name: chain.name,
         family: chain.family,
         mainnet: chain.mainnet,
       },
-      wallet,
+      wallet: wallet.address,
       sell: {
         symbol: tokenIn.symbol,
         amount: fromUnits(amountIn, tokenIn.decimals),
@@ -214,26 +265,32 @@ export class UniswapService {
       maxSlippage: percent(BigInt(priced.slippage)),
       poolFee: `${best.fee / 10_000}%`,
       ...(fee && { networkFee: fee }),
-      ...(limit && { spendingLimit: `${limit} a payment` }),
+      ...(limit && { spendingLimit: limit }),
       ...(ready.needsKey && { needsKey: ready.needsKey }),
       ...(ready.addToken && { addToken: ready.addToken }),
     };
     return {
-      input: { trade, minOut: minOut.toString(), checkout },
+      // The wallet it was checked with, swapped from the same one.
+      input: {
+        trade: { ...trade, wallet: wallet.kind },
+        minOut: minOut.toString(),
+        checkout,
+      },
       title: `Swap ${checkout.sell.amount} ${tokenIn.symbol} for ${tokenOut.symbol}`,
       detail: [
         `Sell: ${amount(amountIn, tokenIn)}`,
         `Get: about ${amount(best.amountOut, tokenOut)}`,
         `At least: ${checkout.minimumReceived}`,
         `On: ${chain.name}`,
+        `From: the ${wallet.name} wallet`,
       ].join('\n'),
     };
   }
 
   /**
-   * Swaps with the wallet's key, after the same checks as a quote, at the
-   * price now: never for less than `approvedMinOut` (what the user approved),
-   * or nothing is swapped.
+   * Swaps from the wallet, after the same checks as a quote, at the price
+   * now: never for less than `approvedMinOut` (what the user approved), or
+   * nothing is swapped.
    */
   async swap(
     userId: string,
@@ -242,14 +299,10 @@ export class UniswapService {
     approvedMinOut?: bigint,
   ) {
     const priced = await this.price(userId, trade);
-    const { key, problems } = await this.ready(userId, agentId, priced);
-    if (!key && !problems.length)
-      problems.push(
-        "You can't spend from this wallet yet: the user lets you when they approve a swap with their passkey.",
-      );
-    if (!key || problems.length)
+    const { problems } = await this.ready(agentId, priced);
+    if (problems.length)
       throw new ToolInputError(`${problems.join(' ')} Nothing was swapped.`);
-    const { chain, uniswap, tokenIn, tokenOut, amountIn, best } = priced;
+    const { wallet, uniswap, tokenIn, tokenOut, amountIn, best } = priced;
     if (approvedMinOut !== undefined && best.amountOut < approvedMinOut)
       throw new ToolInputError(
         `The price moved: it would now get about ${amount(best.amountOut, tokenOut)}, under the ${amount(approvedMinOut, tokenOut)} approved. Nothing was swapped. Ask again for a new price.`,
@@ -259,42 +312,45 @@ export class UniswapService {
         ? approvedMinOut
         : priced.minOut;
     const impact = await this.priceImpact(priced);
-    const result = await this.chain.swap(
-      chain,
-      key.session,
-      key.privateKey,
-      uniswap,
-      {
-        tokenIn,
-        tokenOut,
-        fee: best.fee,
-        amountIn,
-        minOut,
-        recipient: key.wallet,
-      },
+    const result = await wallet.send(
+      agentId,
+      swapCalls(
+        uniswap,
+        {
+          tokenIn,
+          tokenOut,
+          fee: best.fee,
+          amountIn,
+          minOut,
+          recipient: wallet.address,
+        },
+        amount(amountIn, tokenIn),
+      ),
+      [{ to: uniswap.router, signature: EXACT_INPUT_SINGLE }],
     );
     return {
-      chain: chain.name,
+      chain: wallet.chain.name,
       sold: amount(amountIn, tokenIn),
       bought: `about ${amount(best.amountOut, tokenOut)}`,
       atLeast: amount(minOut, tokenOut),
       ...(impact !== undefined && { priceImpact: percent(impact) }),
-      ...(result.transactionHash && {
-        link: `${chain.explorer}/tx/${result.transactionHash}`,
+      ...(result.hash && {
+        link: `${wallet.chain.explorer}/tx/${result.hash}`,
       }),
-      ...(result.status === 'PENDING' && {
-        note: 'Sent, still being confirmed.',
-      }),
+      ...(result.pending && { note: 'Sent, still being confirmed.' }),
     };
   }
 
   /** The tokens, the amount, Uniswap's best price, and the least to accept. */
   private async price(userId: string, trade: Trade): Promise<Priced> {
-    const { wallet, settings } = await this.wallets.walletOf(userId);
-    const { chain, uniswap } = this.network(trade.chain, settings);
+    const { wallet, uniswap } = await this.network(
+      userId,
+      trade.chain,
+      trade.wallet,
+    );
     const [tokenIn, tokenOut] = await Promise.all([
-      this.token(chain, uniswap, settings, trade.from),
-      this.token(chain, uniswap, settings, trade.to),
+      this.token(wallet, uniswap, trade.from),
+      this.token(wallet, uniswap, trade.to),
     ]);
     if (same(tokenIn.address, tokenOut.address))
       throw new ToolInputError('That swaps a token for itself.');
@@ -303,7 +359,7 @@ export class UniswapService {
       throw new ToolInputError('The amount must be above 0.');
     const slippage = slippageBps(trade.maxSlippagePercent);
     const best = await this.chain.quote(
-      chain,
+      wallet.client,
       uniswap,
       tokenIn,
       tokenOut,
@@ -311,14 +367,12 @@ export class UniswapService {
     );
     if (!best || best.amountOut === 0n)
       throw new ToolInputError(
-        `Uniswap has no pool for ${tokenIn.symbol} and ${tokenOut.symbol} on ${chain.name}.`,
+        `Uniswap has no pool for ${tokenIn.symbol} and ${tokenOut.symbol} on ${wallet.chain.name}.`,
       );
     const minOut = (best.amountOut * BigInt(10_000 - slippage)) / 10_000n;
     return {
-      chain,
-      settings,
-      uniswap,
       wallet,
+      uniswap,
       tokenIn,
       tokenOut,
       amountIn,
@@ -329,60 +383,31 @@ export class UniswapService {
   }
 
   /**
-   * Whether this agent can make the swap: a key on the network that may
-   * call Uniswap and sell the token, enough of it in the wallet, and within
-   * its spending limit. Every reason it can't, in words.
+   * Whether this agent can make the swap: the wallet's say (on Altana, a
+   * key that may call Uniswap and sell the token, within its spending
+   * limit), and enough of it in the wallet. Every reason it can't, in words.
    */
-  private async ready(userId: string, agentId: string, p: Priced) {
-    const problems: string[] = [];
-    // No key yet, or one that can't swap here (expired, made before swaps,
-    // or for other networks): approving the swap makes it, with the
-    // user's passkey. What it may sell is then what the wallet allows.
-    let needsKey: 'new' | 'renew' | undefined;
-    const key = await this.wallets
-      .keyFor(userId, p.chain.key)
-      .catch(async (error: unknown) => {
-        if (!(error instanceof ToolInputError)) throw error;
-        needsKey = (await this.wallets.hasKey(userId)) ? 'renew' : 'new';
-        return undefined;
-      });
-    if (key && !key.canCall(p.uniswap.router)) needsKey = 'renew';
-    // A token not added to the wallet yet (by its contract address): approving
-    // adds it. One added after the key was made: renewing covers it.
-    const addToken = tokenToAdd(p.settings, p.chain, p.tokenIn);
-    if (
-      key &&
-      (addToken || !key.tokens.some((t) => same(t.address, p.tokenIn.address)))
-    )
-      needsKey = 'renew';
-    const sellable =
-      key && !needsKey ? key.tokens : tokensOn(p.settings, p.chain);
-    if (!addToken && !sellable.some((t) => same(t.address, p.tokenIn.address)))
-      problems.push(
-        `On ${p.chain.name} you can sell: ${sellable.map((t) => t.symbol).join(', ') || 'nothing yet'}.`,
-      );
-    const [held, overLimit] = await Promise.all([
-      this.chain.balances(p.chain, p.wallet, [p.tokenIn]),
-      this.spending
-        .check(userId, agentId, 'altana', p.tokenIn, p.amountIn)
-        .then(() => undefined)
-        .catch((error: unknown) => {
-          if (!(error instanceof ToolInputError)) throw error;
-          return error.message.replace(' Nothing was sent.', '');
-        }),
+  private async ready(agentId: string, p: Priced) {
+    const [wallet, has] = await Promise.all([
+      p.wallet.ready(agentId, {
+        spends: { token: p.tokenIn, units: p.amountIn },
+        tokens: [p.tokenIn],
+        contracts: [{ to: p.uniswap.router, signature: EXACT_INPUT_SINGLE }],
+        addable: true,
+      }),
+      p.wallet.balance(p.tokenIn),
     ]);
-    const has = held.tokens[p.tokenIn.address.toLowerCase()] ?? 0n;
+    const problems: string[] = [];
     if (has < p.amountIn)
       problems.push(
-        `The wallet has only ${amount(has, p.tokenIn)} on ${p.chain.name}.`,
+        `The wallet has only ${amount(has, p.tokenIn)} on ${p.wallet.chain.name}.`,
       );
-    if (overLimit) problems.push(overLimit);
+    problems.push(...wallet.problems);
     return {
-      key: needsKey ? undefined : key,
       problems,
       has,
-      needsKey,
-      addToken,
+      needsKey: wallet.needsKey,
+      addToken: wallet.addToken as TokenToAdd | undefined,
     };
   }
 
@@ -395,7 +420,7 @@ export class UniswapService {
     const small = p.amountIn / 1000n;
     if (small === 0n) return undefined;
     const spot = await this.chain.quoteAt(
-      p.chain,
+      p.wallet.client,
       p.uniswap,
       p.tokenIn,
       p.tokenOut,
@@ -409,70 +434,51 @@ export class UniswapService {
     return bps > 0n ? bps : 0n;
   }
 
-  /** About what the swap costs in the network's coin, paid from the agent's fee allowance. */
-  private async networkFee(p: Priced): Promise<string | undefined> {
-    try {
-      const gasPrice = await this.chain.gasPrice(p.chain);
-      const wei = (p.best.gasEstimate + WALLET_GAS) * gasPrice;
-      return `about ${significant(wei, p.chain.native.decimals)} ${p.chain.native.symbol}`;
-    } catch {
-      return undefined;
-    }
+  /** About what the swap costs in the network's coin. */
+  private networkFee(p: Priced): Promise<string | undefined> {
+    return p.wallet.networkFee(p.best.gasEstimate + WALLET_GAS);
   }
 
-  /** A network the user turned on, where Uniswap runs. */
-  private network(chainKey: string, settings: AltanaSettings) {
-    const chain = chainNamed(chainKey);
-    const uniswap = chain && UNISWAP[chain.key];
-    const where = ALTANA_CHAINS.filter(
-      (c) => UNISWAP[c.key] && settings.chains.includes(c.key),
+  /** The user's wallet on a network where Uniswap runs, and Uniswap there. */
+  private async network(userId: string, chainKey: string, wanted?: WalletKind) {
+    const wallet = await this.wallets.pick(
+      userId,
+      chainKey,
+      UNISWAP_DAPP,
+      wanted,
     );
-    if (!chain || !uniswap || !settings.chains.includes(chain.key))
-      throw new ToolInputError(
-        where.length
-          ? `Uniswap runs on: ${where.map((c) => `${c.key} (${c.name})`).join(', ')}.`
-          : 'Uniswap runs on Ethereum, Celo, BNB Chain and Base Sepolia, and none of them is turned on for this wallet. The user can turn one on in the Altana app.',
-      );
-    return { chain, uniswap };
-  }
-
-  /** USDC and USDT, the user's own tokens on the network, and its wrapped coin. */
-  private known(
-    chain: AltanaChainInfo,
-    uniswap: UniswapDeployment,
-    settings: AltanaSettings,
-  ): Token[] {
-    return [
-      ...Object.values(chain.tokens).filter((t): t is Token => !!t),
-      ...settings.customTokens.filter((t) => t.chain === chain.key),
-      uniswap.wrappedNative,
-    ];
+    return { wallet, uniswap: UNISWAP[wallet.chain.key]! };
   }
 
   /** A token on the network by symbol or address ("ETH" is the wrapped coin), or any token by address. */
   private async token(
-    chain: AltanaChainInfo,
+    wallet: DappWallet,
     uniswap: UniswapDeployment,
-    settings: AltanaSettings,
     wanted: string,
   ): Promise<Token> {
     const w = wanted.trim().toLowerCase();
-    const known = this.known(chain, uniswap, settings);
+    const known = knownOf(wallet);
     const found = known.find(
       (t) =>
         t.symbol.toLowerCase() === w ||
         t.address.toLowerCase() === w ||
-        (t === uniswap.wrappedNative &&
-          chain.native.symbol.toLowerCase() === w),
+        (same(t.address, uniswap.wrappedNative.address) &&
+          wallet.chain.native.toLowerCase() === w),
     );
     if (found) return found;
     if (isAddress(wanted.trim(), { strict: false }))
-      return this.chain.tokenInfo(chain, wanted.trim() as Address);
+      return wallet.tokenInfo(getAddress(wanted.trim()));
     throw new ToolInputError(
       `"${wanted}" isn't a token Uniswap knows here. Use ${known.map((t) => t.symbol).join(', ')}, or a token's contract address.`,
     );
   }
 }
+
+/** The wallet's known tokens on the network, each once (USDC, USDT, its own, the wrapped coin). */
+const knownOf = (wallet: DappWallet) =>
+  wallet.known.filter(
+    (t, i) => wallet.known.findIndex((k) => same(k.address, t.address)) === i,
+  );
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 

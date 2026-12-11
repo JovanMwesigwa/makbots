@@ -19,8 +19,7 @@ import {
 } from './connections/connections.service.js';
 import { SetGrantDto } from './grants/dto/set-grant.dto.js';
 import { GrantsService } from './grants/grants.service.js';
-import { chainNamed } from './altana/altana-network.js';
-import { isDapp } from './integration.js';
+import { dappNetwork, isDapp } from './integration.js';
 import { INTEGRATIONS, INTEGRATION_KEYS } from './registry.js';
 
 /**
@@ -54,17 +53,8 @@ export class IntegrationsController {
       category: i.category,
       ...(isDapp(i) && {
         chains: i.chains.flatMap((key) => {
-          const chain = chainNamed(key);
-          return chain
-            ? [
-                {
-                  key,
-                  name: chain.name,
-                  family: chain.family,
-                  mainnet: chain.mainnet,
-                },
-              ]
-            : [];
+          const network = dappNetwork(key);
+          return network ? [network] : [];
         }),
       }),
     }));

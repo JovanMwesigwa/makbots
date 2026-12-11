@@ -13,6 +13,7 @@ import { AuthorizationService } from '@nestjs/authorization';
 import { SecretsService } from '../common/secrets/secrets.service.js';
 import { ChatService } from '../conversations/chat.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import { Notifiers } from '../conversations/notifiers.js';
 import {
   ReplyOutlets,
   type WrittenTo,
@@ -77,8 +78,29 @@ export class TelegramService
     private readonly chat: ChatService,
     private readonly users: UsersService,
     outlets: ReplyOutlets,
+    notifiers: Notifiers,
   ) {
     outlets.register((reply) => this.sendOn(reply));
+    // Told things outside a reply (a playbook's reports), in the paired chat.
+    notifiers.register('telegram', {
+      name: 'Telegram',
+      ready: async (userId, organisationId) =>
+        !!(await this.paired(userId, organisationId)),
+      send: async (userId, organisationId, text) => {
+        const bot = await this.paired(userId, organisationId);
+        if (!bot?.chatId) return;
+        const token = this.secrets.decrypt(bot.encryptedToken);
+        for (const part of chunks(plainText(text)))
+          await this.api.sendMessage(token, bot.chatId, part);
+      },
+    });
+  }
+
+  /** The user's bot in the organisation, once paired with their Telegram. */
+  private paired(userId: string, organisationId: string) {
+    return this.prisma.telegramBot.findFirst({
+      where: { userId, organisationId, chatId: { not: null } },
+    });
   }
 
   // ---------- Setting it up (the Telegram app's page) ----------

@@ -10,6 +10,7 @@ import {
   type AgentSpending,
   type AppInfo,
   type Connection,
+  type PrivyWallet,
   type Grant,
 } from "@/lib/api/types"
 import { backend } from "@/server/backend"
@@ -61,6 +62,22 @@ export const integrationsRouter = createTRPCRouter({
       }),
     ),
 
+  /** POST /integrations/linear/start: Linear's sign-in page for the makbots app there, to send the browser to. */
+  startLinear: protectedProcedure
+    .input(
+      z.object({
+        /** The page to come back to (a path in the app); the Apps page otherwise. */
+        returnTo: z.string().max(300).optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      backend<{ url: string }>("/integrations/linear/start", {
+        method: "POST",
+        body: { returnTo: input.returnTo },
+        token: ctx.accessToken,
+      }),
+    ),
+
   /** POST /integrations/github/repositories: GitHub's page to choose which repositories makbots may see. */
   chooseGitHubRepos: protectedProcedure
     .input(z.object({ returnTo: z.string().max(300).optional() }))
@@ -72,16 +89,22 @@ export const integrationsRouter = createTRPCRouter({
       }),
     ),
 
-  /** POST /integrations/wallet/start: makes the user's wallet (or finds it again); answers the page to go back to, connected. */
-  startWallet: protectedProcedure
-    .input(z.object({ returnTo: z.string().max(300).optional() }))
+  /** GET /integrations/wallet: the user's Privy wallet (in their own Privy app): address, app ID, secret hint, networks. */
+  privyWallet: protectedProcedure.query(({ ctx }) =>
+    backend<PrivyWallet>("/integrations/wallet", { token: ctx.accessToken }),
+  ),
+
+  /** PUT /integrations/wallet/keys: connects the user's own Privy app (its app ID and secret), finding or making the wallet in it. */
+  connectPrivy: protectedProcedure
+    .input(z.object({ appId: z.string().trim().min(1).max(64), appSecret: z.string().trim().min(1).max(300) }))
     .mutation(({ ctx, input }) =>
-      backend<{ url: string }>("/integrations/wallet/start", {
-        method: "POST",
-        body: { returnTo: input.returnTo },
-        token: ctx.accessToken,
-      }),
+      backend<PrivyWallet>("/integrations/wallet/keys", { method: "PUT", body: input, token: ctx.accessToken }),
     ),
+
+  /** POST /integrations/wallet/sync: makes the wallets missing from the user's Privy app (chains added since they connected). */
+  syncPrivy: protectedProcedure.mutation(({ ctx }) =>
+    backend<PrivyWallet & { made: string[] }>("/integrations/wallet/sync", { method: "POST", token: ctx.accessToken }),
+  ),
 
   /** POST /integrations/altana/wallet: the passkey wallet the user just made in this browser. */
   connectAltana: protectedProcedure
@@ -218,7 +241,8 @@ export const integrationsRouter = createTRPCRouter({
   setGrant: protectedProcedure
     .input(
       z.object({
-        integration: z.enum(["google_calendar", "gmail", "github", "wallet", "altana", "uniswap", "aave", "textile"]),
+        // Any integration's key: the backend knows which exist.
+        integration: z.string().regex(/^[a-z][a-z_]{1,39}$/),
         agentId: z.uuid(),
         permissions: z.array(z.string().regex(/^[a-z_]{1,40}$/)).max(20),
       }),

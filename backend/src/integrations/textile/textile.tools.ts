@@ -1,16 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { AgentFunction, type AgentFunctionContext } from '@nestjs/ai';
 import { Can } from '@nestjs/authorization';
 import { ApprovalsService } from '../../tools/approvals.service.js';
 import { currentReply } from '../../tools/reply-context.js';
 import { objectSchema } from '../../tools/tool-schema.js';
 import { IntegrationTools } from '../integration-tools.js';
-import { CHAIN_KEYS } from '../altana/altana-network.js';
-import { TEXTILE } from './textile-network.js';
+import { SwapSources } from '../swaps/swap-sources.js';
+import { TEXTILE_APP } from './textile.integration.js';
+import { networksOf, WALLET_INPUT, type WalletKind } from '../wallets/dapp.js';
+import { TEXTILE_DAPP } from './textile-network.js';
 import { TextileService, type FxTrade } from './textile.service.js';
 
-/** The networks Textile settles on, as the agent names them. */
-const TEXTILE_CHAINS = CHAIN_KEYS.filter((k) => TEXTILE[k]);
+/** The networks Textile settles on, with any of the user's wallets, as the agent names them. */
+const TEXTILE_CHAINS = networksOf(TEXTILE_DAPP);
 
 const CHAIN = {
   type: 'string',
@@ -44,6 +46,7 @@ const TRADE_SCHEMA = objectSchema<FxTrade>(
       description:
         'How far the price when it runs may come in under the quote, in percent, from 0.01 to 5. 1 if not given.',
     },
+    wallet: WALLET_INPUT,
   },
   ['chain', 'from', 'to', 'amount'],
 );
@@ -57,23 +60,42 @@ const TRADE_SCHEMA = objectSchema<FxTrade>(
  */
 @Injectable()
 @Can.Anyone()
-export class TextileTools {
+export class TextileTools implements OnModuleInit {
   constructor(
     private readonly textile: TextileService,
     private readonly approvals: ApprovalsService,
     private readonly runner: IntegrationTools,
+    private readonly swaps: SwapSources,
   ) {}
+
+  /** Compared with the other swap apps by find_best_swap. */
+  onModuleInit() {
+    this.swaps.register({
+      app: 'textile',
+      name: 'Textile',
+      chains: TEXTILE_APP.chains,
+      quoteTool: 'textile_get_quote',
+      swapTool: 'textile_swap',
+      offer: (userId, agentId, ask) => this.textile.offer(userId, agentId, ask),
+    });
+  }
 
   @AgentFunction({
     name: 'textile_list_pairs',
     description:
-      "The currency pairs Textile FX trades on a network (local stablecoins like cNGN, IDRX, wBRL, wARS, wCOP for USDT or USDC, and back), with the least and most each takes, and what the user's Altana wallet holds of them.",
-    inputSchema: objectSchema<{ chain: string }>({ chain: CHAIN }, ['chain']),
+      "The currency pairs Textile FX trades on a network (local stablecoins like cNGN, IDRX, wBRL, wARS, wCOP for USDT or USDC, and back), with the least and most each takes, and what the user's wallet there (Altana or Privy) holds of them.",
+    inputSchema: objectSchema<{ chain: string; wallet?: WalletKind }>(
+      { chain: CHAIN, wallet: WALLET_INPUT },
+      ['chain'],
+    ),
   })
-  listPairs(input: { chain: string }, ctx: AgentFunctionContext) {
+  listPairs(
+    input: { chain: string; wallet?: WalletKind },
+    ctx: AgentFunctionContext,
+  ) {
     return this.runner.run('textile_list_pairs', ctx, () => {
-      const { userId, agentId } = currentReply();
-      return this.textile.pairs(userId, agentId, input.chain);
+      const { userId } = currentReply();
+      return this.textile.pairs(userId, input.chain, input.wallet);
     });
   }
 
@@ -93,7 +115,7 @@ export class TextileTools {
   @AgentFunction({
     name: 'textile_swap',
     description:
-      'Asks the user to approve a currency swap on Textile FX from their Altana wallet: they see a card with the quote (what they pay and get, the least they\'d get, the fees). Only what the user asked for. It answers "pending": once they approve, the makers\' firm price then is taken, never under the least shown, from the wallet, and you will be told the outcome. Sell only the tokens you may send, or another the wallet holds by its contract address (approving adds it), within your spending limit; what you buy stays in the wallet.',
+      'Asks the user to approve a currency swap on Textile FX from their wallet: they see a card with the quote (what they pay and get, the least they\'d get, the fees). Only what the user asked for. It answers "pending": once they approve, the makers\' firm price then is taken, never under the least shown, from the wallet, and you will be told the outcome. Sell only the tokens you may send, or another the wallet holds by its contract address (approving adds it), within your spending limit; what you buy stays in the wallet.',
     inputSchema: TRADE_SCHEMA,
   })
   swap(input: FxTrade, ctx: AgentFunctionContext) {

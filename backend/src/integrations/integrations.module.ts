@@ -11,25 +11,38 @@ import { GoogleController } from './google/google.controller.js';
 import { GoogleOAuth } from './google/google-oauth.js';
 import { GitHubController } from './github/github.controller.js';
 import { GitHubOAuth } from './github/github-oauth.js';
+import { LinearOAuth } from './linear/linear-oauth.js';
+import { LinearController } from './connections/oauth-apps.controller.js';
 import { IntegrationsController } from './integrations.controller.js';
+import { BestSwapTools } from './swaps/best-swap.tools.js';
+import { SwapSources } from './swaps/swap-sources.js';
 
 /**
  * What every integration shares: users' connected accounts (connections/),
  * which agents may use them (grants/), and connecting each provider
- * (google/, github/), and agents asking for access (grants/access.tools.ts). Each integration has its own folder and module beside this one
+ * (google/, github/, connections/oauth-apps.controller.ts), and agents asking for access (grants/access.tools.ts). Each integration has its own folder and module beside this one
  * (google-calendar/), with its API client and its agent functions.
  */
 @Module({
   imports: [ToolsModule],
-  controllers: [IntegrationsController, GoogleController, GitHubController],
+  controllers: [
+    IntegrationsController,
+    GoogleController,
+    GitHubController,
+    LinearController,
+  ],
   providers: [
     ConnectionsService,
     GrantsService,
     GoogleOAuth,
     GitHubOAuth,
+    LinearOAuth,
     AccessTools,
     IntegrationTools,
     SpendingService,
+    // Every swap app, compared by find_best_swap.
+    SwapSources,
+    BestSwapTools,
     // The layer every agent function call goes through first (tools/tool-permissions.ts).
     { provide: APP_INTERCEPTOR, useClass: ToolPermissions },
   ],
@@ -39,6 +52,7 @@ import { IntegrationsController } from './integrations.controller.js';
     AccessTools,
     IntegrationTools,
     SpendingService,
+    SwapSources,
   ],
 })
 export class IntegrationsModule {}

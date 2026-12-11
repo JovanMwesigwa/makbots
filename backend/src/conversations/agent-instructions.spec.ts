@@ -21,30 +21,14 @@ describe('instructionsFor', () => {
     expect(text).toContain("don't start one in this chat unless Jo asks");
     expect(text).toContain('Every Monday at 08:00 write the brief.');
   });
-  it('tells the agent which networks each dapp runs on, to pick one by network', () => {
+  it('has the agent look apps up instead of listing them', () => {
     const text = instructionsFor(agent, {
       userName: 'Jo',
       now,
-      tools: {
-        available: ['textile_get_quote'],
-        notConnected: [],
-        dapps: [
-          {
-            integration: 'textile',
-            name: 'Textile',
-            chains: [
-              { key: 'celo', name: 'Celo' },
-              { key: 'bnb_testnet', name: 'BNB Smart Chain testnet' },
-            ],
-          },
-        ],
-      },
+      tools: { available: ['find_integrations'], notConnected: [] },
     });
     expect(text).toContain(
-      'Textile (textile): Celo (celo), BNB Smart Chain testnet (bnb_testnet).',
-    );
-    expect(text).toContain(
-      'pick a dapp that runs on the network the user wants',
+      "Before saying you can't do something, or that a network, token or app isn't supported, call find_integrations",
     );
   });
 });

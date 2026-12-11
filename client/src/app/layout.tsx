@@ -12,8 +12,9 @@ const inter = Inter({ variable: "--font-inter", subsets: ["latin"] })
 const bricolage = Bricolage_Grotesque({ variable: "--font-bricolage", subsets: ["latin"] })
 
 export const metadata: Metadata = {
-  title: "Makbots",
-  description: "Your operations team of AI agents.",
+  title: "Makbots · AI agents for Web3 teams",
+  description:
+    "AI agents for Web3 companies: they run your ops and work onchain, paying, swapping, lending and bridging across dApps like Uniswap, Aave and Relay, from wallets you control, each move approved by you.",
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

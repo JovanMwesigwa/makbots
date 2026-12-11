@@ -11,20 +11,36 @@ import {
   GoogleOAuth,
 } from '../google/google-oauth.js';
 import { isConnected } from '../integration.js';
-import { privyConfigured, walletNetwork } from '../wallet/wallet-network.js';
+import {
+  LinearGrantRevokedError,
+  LinearOAuth,
+  linearConfigured,
+} from '../linear/linear-oauth.js';
 import { networksText } from '../altana/altana-settings.js';
 import { INTEGRATIONS, integrationNamed } from '../registry.js';
 import { signState, verifyState } from './oauth-state.js';
 
-export const PROVIDERS = ['google', 'github', 'privy', 'altana'] as const;
+export const PROVIDERS = [
+  'google',
+  'github',
+  'privy',
+  'altana',
+  'linear',
+  'slack',
+] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 const PROVIDER_NAMES: Record<Provider, string> = {
   google: 'Google',
   github: 'GitHub',
-  privy: 'The wallet',
+  privy: 'The Privy wallet',
   altana: 'The Altana wallet',
+  linear: 'Linear',
+  slack: 'Slack',
 };
+
+/** Providers whose access token, stored without an expiry, never runs out. */
+const LASTING_TOKENS = new Set<string>(['github', 'linear', 'slack']);
 
 /** Is connecting this provider set up on this server (its app's keys)? Agents aren't offered what can't be connected. */
 export function providerConfigured(provider: string): boolean {
@@ -33,7 +49,11 @@ export function providerConfigured(provider: string): boolean {
       process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET,
     );
   if (provider === 'github') return githubConfigured();
-  if (provider === 'privy') return privyConfigured();
+  if (provider === 'linear') return linearConfigured();
+  // Users bring their own Slack app's keys: nothing to set up here.
+  if (provider === 'slack') return true;
+  // Users bring their own Privy app's keys: nothing to set up here.
+  if (provider === 'privy') return true;
   // Nothing to set up: the wallet is the user's passkey, on Altana's public relay.
   if (provider === 'altana') return true;
   return false;
@@ -79,6 +99,7 @@ export class ConnectionsService {
     private readonly secrets: SecretsService,
     private readonly google: GoogleOAuth,
     private readonly github: GitHubOAuth,
+    private readonly linear: LinearOAuth,
   ) {}
 
   async list(userId: string): Promise<ConnectionInfo[]> {
@@ -93,7 +114,6 @@ export class ConnectionsService {
       connectedAt: row.createdAt,
       ...(row.provider === 'github' &&
         this.github.configured && { manageUrl: this.github.installUrl() }),
-      ...(row.provider === 'privy' && { network: walletNetwork().name }),
       ...(row.provider === 'altana' && { network: networksText(row.settings) }),
     }));
   }
@@ -234,6 +254,43 @@ export class ConnectionsService {
     };
   }
 
+  /** Linear's sign-in page, for the makbots app there. */
+  startLinear(userId: string, returnTo?: string): { url: string } {
+    const state = signState(
+      { userId, provider: 'linear', integration: 'linear', returnTo },
+      this.stateSecret(),
+    );
+    return { url: this.linear.authorizeUrl(state) };
+  }
+
+  /** Back from Linear: stores the account for the user who started. */
+  async finishLinear(code: string, state: string): Promise<string> {
+    const started = verifyState(state, this.stateSecret());
+    if (!started || started.provider !== 'linear')
+      throw new BadRequestException('That sign-in link expired. Try again.');
+    const tokens = await this.linear.exchange(code);
+    const who = await this.linear.viewer(tokens.accessToken);
+    const data = {
+      accountEmail: who.email,
+      scopes: tokens.scopes,
+      // Older Linear apps' tokens last 10 years and have no refresh token.
+      encryptedRefreshToken: tokens.refreshToken
+        ? this.secrets.encrypt(tokens.refreshToken)
+        : null,
+      encryptedAccessToken: this.secrets.encrypt(tokens.accessToken),
+      accessTokenExpiresAt: tokens.expiresAt ?? null,
+      settings: { workspace: who.org },
+    };
+    await this.prisma.connection.upsert({
+      where: {
+        userId_provider: { userId: started.userId, provider: 'linear' },
+      },
+      create: { userId: started.userId, provider: 'linear', ...data },
+      update: data,
+    });
+    return 'linear';
+  }
+
   /** Where the user who started connecting asked to come back to, if the state is good. */
   returnToOf(state: string | undefined): string | undefined {
     return state ? verifyState(state, this.stateSecret())?.returnTo : undefined;
@@ -248,7 +305,21 @@ export class ConnectionsService {
     await this.prisma.connection.delete({ where: { id: row.id } });
     // The wallet stays at Privy with what's in it: connecting again brings it back.
     // A wallet has nothing to revoke at a provider (Altana: its agents' keys go with the row).
-    if (provider === 'privy' || !row.encryptedRefreshToken) return;
+    if (provider === 'privy' || provider === 'altana') return;
+    const access = row.encryptedAccessToken
+      ? this.secrets.decrypt(row.encryptedAccessToken)
+      : null;
+    if (provider === 'slack') {
+      // Their own Slack app stays theirs: makbots only forgets its keys, and
+      // talking to an agent in Slack goes with them.
+      await this.prisma.slackChat.deleteMany({ where: { userId } });
+      return;
+    }
+    if (provider === 'linear') {
+      if (access) await this.linear.revoke(access);
+      return;
+    }
+    if (!row.encryptedRefreshToken) return;
     if (provider === 'github') {
       if (row.encryptedAccessToken)
         await this.github.revoke(
@@ -283,21 +354,24 @@ export class ConnectionsService {
     const row = await this.prisma.connection.findUnique({
       where: { userId_provider: { userId, provider } },
     });
-    if (!row?.encryptedRefreshToken) throw new NotConnectedError(provider);
-    // GitHub tokens that don't expire have no expiry.
+    if (!row) throw new NotConnectedError(provider);
+    // Tokens that don't expire (GitHub's, the user's Slack bot token) have no expiry.
     const fresh =
       row.accessTokenExpiresAt === null
-        ? provider === 'github'
+        ? LASTING_TOKENS.has(provider)
         : row.accessTokenExpiresAt > new Date();
     if (row.encryptedAccessToken && fresh) {
       return this.secrets.decrypt(row.encryptedAccessToken);
     }
+    if (!row.encryptedRefreshToken) throw new NotConnectedError(provider);
     try {
       const refreshToken = this.secrets.decrypt(row.encryptedRefreshToken);
       const tokens =
         provider === 'github'
           ? await this.github.refresh(refreshToken)
-          : await this.google.refresh(refreshToken);
+          : provider === 'linear'
+            ? await this.linear.refresh(refreshToken)
+            : await this.google.refresh(refreshToken);
       await this.prisma.connection.update({
         where: { id: row.id },
         data: {
@@ -313,7 +387,8 @@ export class ConnectionsService {
     } catch (error) {
       if (
         error instanceof GoogleGrantRevokedError ||
-        error instanceof GitHubGrantRevokedError
+        error instanceof GitHubGrantRevokedError ||
+        error instanceof LinearGrantRevokedError
       ) {
         this.logger.warn(
           `${PROVIDER_NAMES[provider]} access was revoked for user ${userId}`,

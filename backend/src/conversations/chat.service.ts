@@ -48,7 +48,7 @@ export class ChatService {
     conversationId: string,
     text: string,
     timeZone?: string,
-    /** Sent from outside the app (Telegram): the reply goes back there. */
+    /** Sent from outside the app (Telegram, Slack): the reply goes back there. */
     via?: MessageSource,
   ): Promise<StartedTurn> {
     const agent = await this.conversations.agentFor(
