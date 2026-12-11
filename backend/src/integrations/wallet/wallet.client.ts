@@ -848,7 +848,8 @@ async function policyIn(privy: PrivyClient) {
     // spelling of the address (in case Privy compares it as written).
     ...COW_CHAIN_IDS.flatMap((chainId) =>
       [COW_SETTLEMENT, COW_SETTLEMENT.toLowerCase()].map((contract, i) => ({
-        name: `Sign only CoW Protocol orders (chain ${chainId}${i ? ', lowercase' : ''})`,
+        // Privy takes rule names under 50 characters.
+        name: `CoW orders on chain ${chainId}${i ? ' (lowercase)' : ''}`,
         method: 'eth_signTypedData_v4' as const,
         action: 'ALLOW' as const,
         conditions: [
