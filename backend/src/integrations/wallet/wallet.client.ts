@@ -77,9 +77,10 @@ const USDC_PAYS = {
  * makbots' policy on the EVM wallet (policyIn), versioned: bump it when its
  * rules change, and connections on an older one get it brought up to date
  * on their own (the wallet page, a bridge), once. 2: Privy Bridge's rule.
- * 3: signing CoW Protocol orders.
+ * 3: signing CoW Protocol orders. 4: those as a rule per network (Privy
+ * takes only `eq` on the signing domain's chainId).
  */
-const POLICY_VERSION = 3;
+const POLICY_VERSION = 4;
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 export const USDC_DECIMALS = 6;
@@ -842,26 +843,30 @@ async function policyIn(privy: PrivyClient) {
       ],
     },
     // Typed data (EIP-712) only for CoW Protocol's settlement contract, on
-    // its networks: orders and their cancellations.
-    {
-      name: 'Sign only CoW Protocol orders',
-      method: 'eth_signTypedData_v4' as const,
-      action: 'ALLOW' as const,
-      conditions: [
-        {
-          field_source: 'ethereum_typed_data_domain' as const,
-          field: 'verifyingContract' as const,
-          operator: 'in' as const,
-          value: [COW_SETTLEMENT, COW_SETTLEMENT.toLowerCase()],
-        },
-        {
-          field_source: 'ethereum_typed_data_domain' as const,
-          field: 'chainId' as const,
-          operator: 'in' as const,
-          value: COW_CHAIN_IDS.map(String),
-        },
-      ],
-    },
+    // its networks: orders and their cancellations. Privy takes only `eq` on
+    // the domain's chainId (not `in`), so it's a rule per network, and per
+    // spelling of the address (in case Privy compares it as written).
+    ...COW_CHAIN_IDS.flatMap((chainId) =>
+      [COW_SETTLEMENT, COW_SETTLEMENT.toLowerCase()].map((contract, i) => ({
+        name: `Sign only CoW Protocol orders (chain ${chainId}${i ? ', lowercase' : ''})`,
+        method: 'eth_signTypedData_v4' as const,
+        action: 'ALLOW' as const,
+        conditions: [
+          {
+            field_source: 'ethereum_typed_data_domain' as const,
+            field: 'verifyingContract' as const,
+            operator: 'eq' as const,
+            value: contract,
+          },
+          {
+            field_source: 'ethereum_typed_data_domain' as const,
+            field: 'chainId' as const,
+            operator: 'eq' as const,
+            value: String(chainId),
+          },
+        ],
+      })),
+    ),
   ];
   for await (const found of privy.policies().list())
     if (found.name === POLICY_NAME && found.chain_type === 'ethereum')
