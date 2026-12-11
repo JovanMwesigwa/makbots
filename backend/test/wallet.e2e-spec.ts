@@ -996,6 +996,11 @@ describe('Privy wallet (e2e)', () => {
         ),
       ],
     });
+    // Privy refuses rule names of 50 characters or more.
+    const ruleNames = (policy.body as { rules: { name: string }[] }).rules.map(
+      (r) => r.name,
+    );
+    expect(ruleNames.filter((n) => n.length >= 50)).toEqual([]);
     const made = privy.find(
       (c) => c.url.pathname === '/v1/wallets' && c.method === 'POST',
     )!;
