@@ -89,6 +89,7 @@ describe('Team chat (e2e)', () => {
       .useValue({
         publish: async () => undefined,
         publishRun: async () => undefined,
+        replyStarted: () => undefined,
         token: async () => ({}),
       })
       .compile();

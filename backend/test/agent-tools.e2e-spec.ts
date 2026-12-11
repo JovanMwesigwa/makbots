@@ -44,6 +44,8 @@ describe('Agent tools (e2e)', () => {
   let prisma: PrismaService;
   const emails: string[] = [];
   let answers: FakeAnswer[] = [];
+  /** What the sidebar was told, in order: a reply starting, or growing. */
+  let live: { conversationId: string; event: 'started' | 'snapshot' }[] = [];
   const model = new FakeModel(() => answers.shift() ?? 'No answer queued.', {
     modelId: 'fake-model',
   });
@@ -162,8 +164,13 @@ describe('Agent tools (e2e)', () => {
       })
       .overrideProvider(ChatRealtime)
       .useValue({
-        publish: async () => undefined,
+        publish: async (conversationId: string) => {
+          live.push({ conversationId, event: 'snapshot' });
+        },
         publishRun: async () => undefined,
+        replyStarted: (conversationId: string) => {
+          live.push({ conversationId, event: 'started' });
+        },
         token: async () => ({}),
       })
       .overrideProvider(ScheduleQueue)
@@ -198,29 +205,58 @@ describe('Agent tools (e2e)', () => {
     const me = await account('unconnected-tools');
     await prisma.agent.update({
       where: { id: me.agentId },
-      data: { tools: ['gmail', 'slack'] },
+      data: { tools: ['gmail', 'notion'] },
     });
     const c = chat(me.token, me.orgId, me.agentId);
     const id = randomUUID();
-    answers = ["Gmail and Slack aren't connected yet."];
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'find-1',
+            name: 'find_integrations',
+            input: { query: 'email' },
+          },
+        ],
+      },
+      "Gmail isn't connected yet.",
+    ];
     await c.send(id, 'Check my email');
-    await c.settled(id, 2);
+    const [, reply] = await c.settled(id, 2);
     expect(model.lastCall?.tools).toEqual([
+      'find_integrations',
+      'find_best_swap',
       'remember',
       'schedule_create',
       'schedule_list',
       'schedule_pause',
       'schedule_resume',
       'schedule_delete',
+      'playbook_catalog',
+      'playbook_start',
+      'playbook_create',
+      'playbook_update',
+      'playbook_list',
+      'playbook_pause',
+      'playbook_resume',
       'request_connect',
       'hand_off',
     ]);
-    // Gmail can be connected from the chat; Slack doesn't exist.
+    // It looks the app up: Gmail can be connected from the chat.
+    expect(
+      reply.parts.find((p) => p.type === 'tool-find_integrations')?.output,
+    ).toMatchObject({
+      found: [
+        {
+          integration: 'gmail',
+          status: 'not_connected',
+          permissions: [{ key: 'send', label: 'Send email', granted: false }],
+        },
+      ],
+    });
+    // Notion doesn't exist.
     expect(model.lastCall?.instructions).toContain(
-      'Gmail (gmail): send = Send email',
-    );
-    expect(model.lastCall?.instructions).toContain(
-      "aren't connected yet, so you can't use them: slack",
+      "aren't connected yet, so you can't use them: notion",
     );
   });
 
@@ -284,6 +320,11 @@ describe('Agent tools (e2e)', () => {
     expect(model.lastCall?.instructions).toContain(
       '- Treasury reports go out on Fridays.',
     );
+    // Each reply (the first, the follow-up, the next) shows the agent
+    // working from its start, while it's thinking, before any words.
+    const here = live.filter((e) => e.conversationId === id);
+    expect(here.filter((e) => e.event === 'started')).toHaveLength(3);
+    expect(here[0].event).toBe('started');
   });
 
   it("doesn't save what's turned down, and tells the agent why", async () => {

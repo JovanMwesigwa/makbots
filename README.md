@@ -1,16 +1,17 @@
 # makbots
 
-**An AI team that runs your organisation, in Web2 apps and on Web3 protocols.**
+**AI agents for Web3 companies: a team that runs your ops and works onchain.**
 
-Today's AI assistants and agent platforms, like ChatGPT and Grok, stop at the browser and the inbox. They can draft an email or summarise a document, but they can't hold a wallet, pay someone or use a DeFi protocol for you. makbots is built to run an organisation: a team of agents, each with a role, that does the work in the apps you already use and moves money with Web3 protocols on Celo, from a wallet that stays yours.
+Most AI agents stop at the browser and the inbox. They can draft an email or summarise a document, but they can't hold a wallet, pay a contributor or use a dApp for you. makbots gives a Web3 team agents that do both: each has a role, works in the apps you already use, and moves money across dApps (Uniswap, Aave, Relay, Textile, Jupiter, 0x, CoW Protocol) on Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Celo and Solana, from wallets that stay yours. Nothing moves until you approve it.
 
-Built for [Agents Open for Business](https://www.loops.house/agents-open-for-business) on Celo.
+First built for [Agents Open for Business](https://www.loops.house/agents-open-for-business) on Celo.
 
 ## Why makbots
 
-- **One team for Web2 and Web3.** The same agents that plan your week in Google Calendar, write emails and read your GitHub also send stablecoins, swap on Uniswap, lend on Aave and convert currencies on Textile FX.
+- **One team for Web2 and Web3.** The same agents that plan your week in Google Calendar, write emails and read your GitHub also send stablecoins, swap on Uniswap, lend on Aave, bridge with Relay, convert currencies on Textile FX swap on Solana with Jupiter and on Ethereum and Base with 0x, and place limit orders on CoW Protocol.
+- **Any wallet, every dApp.** Each dApp works from any of your wallets on the chains they share: a [Privy](https://privy.io) wallet in your own Privy app (the most chains, Solana included) or an [Altana](https://altana.network) passkey wallet with limits enforced on-chain. Agents compare prices across apps and wallets and take the best one.
 - **Built to pay people.** Agents pay contributors, suppliers and staff in stablecoins, or convert USD₮ to the local stablecoin of the person being paid (cNGN, IDRX, wBRL and more). Each payment is approved by you.
-- **Protocols, not just a chat window.** Agents call [Uniswap](https://uniswap.org), [Aave](https://aave.com) and [Textile FX](https://app.textilecredit.com) directly, from your own [Altana](https://altana.network) smart agentic wallet.
+- **Protocols, not just a chat window.** Agents call [Uniswap](https://uniswap.org), [Aave](https://aave.com), [Relay](https://relay.link), [Textile FX](https://app.textilecredit.com), [Jupiter](https://jup.ag), [0x](https://0x.org) and [CoW Protocol](https://cow.fi) directly, and every transaction is checked (run without sending it first, where it can be) before it's signed.
 - **Safe by design.** Each agent acts through a key the wallet limits on-chain: which contracts it may call, a daily cap per token, and an expiry. You can revoke it at any time, and nothing is sent until you approve it.
 - **Works as a team.** Agents share a group chat, hand tasks to whoever suits them best, and run jobs on a schedule. You can reach them in the app or on Telegram.
 
@@ -61,7 +62,10 @@ The Textile app lets agents convert between USD₮ and local stablecoins (cNGN, 
   - Google Calendar
   - Gmail (each email sent only after you approve it)
   - GitHub (read-only)
-  - Altana, Uniswap, Aave and Textile
+  - Linear (find, file and update issues; projects and cycles)
+  - Slack, with your own Slack app (read channels, post after you approve, and message an agent from Slack)
+  - Wallets: Privy and Altana
+  - dApps: Uniswap, Aave, Relay, Textile, Jupiter, 0x and CoW Protocol
 - **Schedules:** once, every few hours, daily, on chosen days, or monthly.
 - **Telegram:** talk to an agent through your own bot.
 - **Any model:** bring your own key for Anthropic, OpenAI, Google, Mistral, xAI, DeepSeek, Groq, OpenRouter, Together or Cerebras.
@@ -101,7 +105,7 @@ pnpm install
 pnpm dev
 ```
 
-Open http://localhost:3001, sign up, add a model key in Settings, and create your first agent. Google, GitHub and Textile need their own keys in `backend/.env`; the example file says which.
+Open http://localhost:3001, sign up, add a model key in Settings, and create your first agent. Google, GitHub, Linear and Textile need their own keys in `backend/.env`; the example file says which.
 
 ## Tests
 

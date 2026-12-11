@@ -7,9 +7,8 @@ import {
   type ResolvedModel,
 } from '../ai/agent-models.service.js';
 import { GrantsService } from '../integrations/grants/grants.service.js';
-import { isDapp, toolsOf } from '../integrations/integration.js';
-import { INTEGRATIONS, integrationNamed } from '../integrations/registry.js';
-import { chainNamed } from '../integrations/altana/altana-network.js';
+import { toolsOf } from '../integrations/integration.js';
+import { integrationNamed } from '../integrations/registry.js';
 import { ApprovalsService } from '../tools/approvals.service.js';
 import { replyContext } from '../tools/reply-context.js';
 import { toolsFor } from '../tools/tool-catalog.js';
@@ -123,6 +122,8 @@ export class AgentReplyService {
       ...(ctx.agent.id !== ctx.ownerAgentId && { agentId: ctx.agent.id }),
       ...(ctx.handoff && { handoff: ctx.handoff }),
     });
+    // Working from the start (a follow-up, a teammate's turn): thinking counts.
+    this.realtime.replyStarted(conversationId);
 
     const finish = async (finished: FinishedReply): Promise<WrittenReply> => {
       // Any teammate mark the model copied into its own words is dropped.
@@ -247,23 +248,6 @@ export class AgentReplyService {
       ctx.organisationId,
       tools.names,
     );
-    // The dapps it can use or ask for, and the networks each runs on: so
-    // it picks one that runs where the user wants.
-    const dapps = INTEGRATIONS.filter(isDapp)
-      .filter(
-        (d) =>
-          toolsOf(d).some((t) => usable.includes(t)) ||
-          requestable.some((r) => r.integration === d.key) ||
-          connectable.some((c) => c.integration === d.key),
-      )
-      .map((d) => ({
-        integration: d.key,
-        name: d.name,
-        chains: d.chains.map((key) => ({
-          key,
-          name: chainNamed(key)?.name ?? key,
-        })),
-      }));
     // Replies a teammate wrote are marked as theirs, so the agent doesn't take them for its own.
     const names = new Map([
       [ctx.agent.id, ctx.agent.name],
@@ -333,7 +317,6 @@ export class AgentReplyService {
           notConnected,
           requestable,
           connectable,
-          dapps,
         },
         teammates,
         group: ctx.group ?? undefined,

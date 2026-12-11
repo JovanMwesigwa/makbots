@@ -99,7 +99,7 @@ export function TelegramSetup() {
 }
 
 /** One step: its number (a check once done), a line down to the next, and what it needs. */
-function Step({
+export function Step({
   n,
   state,
   title,

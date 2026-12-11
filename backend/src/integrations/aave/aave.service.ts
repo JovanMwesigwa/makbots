@@ -1,28 +1,26 @@
 import { Injectable } from '@nestjs/common';
-import { getAddress, isAddress, maxUint256, type Address } from 'viem';
+import { getAddress, isAddress, maxUint256 } from 'viem';
 import { fromUnits, significant, toUnits } from '../amounts.js';
 import { ToolInputError } from '../integration-tools.js';
-import { SpendingService } from '../spending/spending.service.js';
+import type { Token } from '../altana/altana-network.js';
+import type { TokenToAdd } from '../altana/altana-settings.js';
 import {
-  AltanaChain,
+  DappWallets,
+  type DappWallet,
+  type WalletCall,
+  type WalletKind,
+} from '../wallets/dapp-wallets.js';
+import {
+  AaveChain,
+  approveCall,
+  poolCall,
+  VARIABLE_RATE,
   type AaveAccount,
   type AaveReserve,
-} from '../altana/altana.chain.js';
-import {
-  ALTANA_CHAINS,
-  chainNamed,
-  type AltanaChainInfo,
-  type Token,
-} from '../altana/altana-network.js';
-import { AltanaWallets } from '../altana/altana.service.js';
-import {
-  tokenToAdd,
-  tokensOn,
-  type AltanaSettings,
-  type TokenToAdd,
-} from '../altana/altana-settings.js';
+} from './aave.chain.js';
 import {
   AAVE,
+  AAVE_DAPP,
   BORROW,
   MIN_HEALTH_FACTOR,
   REPAY,
@@ -36,6 +34,8 @@ export type LendingKind = 'supply' | 'withdraw' | 'borrow' | 'repay';
 
 export type Lending = {
   chain: string;
+  /** Which wallet, where both are on the network: "altana" or "privy". */
+  wallet?: WalletKind;
   /** The token: its symbol or contract address. */
   token: string;
   /** How much, or "all" (withdrawing everything supplied, repaying everything owed). */
@@ -44,6 +44,8 @@ export type Lending = {
 
 /** What the user's approval card shows (the approval's input). */
 export interface LendingCheckout {
+  /** The wallet integration it's paid from (the card shows its name and logo). */
+  walletApp: string;
   kind: LendingKind;
   chain: { key: string; name: string; family: string; mainnet: boolean };
   /** The wallet it's from and to: the position is always its own. */
@@ -97,13 +99,11 @@ const SECONDS_A_YEAR = 31_536_000;
 const RISKY_HEALTH = 2;
 const BPS = 10_000n;
 
-/** An Aave action worked out: the network, the token, its market and the amount. */
+/** An Aave action worked out: the wallet and network, the token, its market and the amount. */
 interface Prepared {
   kind: LendingKind;
-  chain: AltanaChainInfo;
-  settings: AltanaSettings;
+  wallet: DappWallet;
   aave: AaveDeployment;
-  wallet: Address;
   token: Token;
   reserve: AaveReserve;
   /** What the wallet has supplied of the token. */
@@ -118,7 +118,6 @@ interface Prepared {
 
 /** Whether it's ready, and where it leaves the wallet. */
 interface Ready {
-  key?: Awaited<ReturnType<AltanaWallets['keyFor']>>;
   problems: string[];
   needsKey?: 'new' | 'renew';
   addToken?: TokenToAdd;
@@ -132,41 +131,40 @@ interface Ready {
 }
 
 /**
- * Aave v3 with the user's Altana wallet: supplying tokens to earn
- * interest and withdrawing them, borrowing against them and repaying,
- * always the wallet's own position, to and from the wallet. Only the
- * tokens the agent may send; supplying, borrowing and repaying within its
- * spending limit; never a borrow or withdrawal that leaves the loan's
- * health factor under MIN_HEALTH_FACTOR. Each is checked when asked for,
- * and again when it's made, with the wallet's key.
+ * Aave v3 from any of the user's wallets (Altana, Privy) on a network
+ * where both are: supplying tokens to earn interest and withdrawing them,
+ * borrowing against them and repaying, always the wallet's own position,
+ * to and from the wallet. Only the tokens the agent may use; supplying,
+ * borrowing and repaying within its spending limit; never a borrow or
+ * withdrawal that leaves the loan's health factor under
+ * MIN_HEALTH_FACTOR. Each is checked when asked for, and again when the
+ * wallet makes it.
  */
 @Injectable()
 export class AaveService {
   constructor(
-    private readonly wallets: AltanaWallets,
-    private readonly chain: AltanaChain,
-    private readonly spending: SpendingService,
+    private readonly wallets: DappWallets,
+    private readonly chain: AaveChain,
   ) {}
 
   /** The wallet's Aave position on a network, and the markets for its tokens. */
-  async markets(userId: string, agentId: string, chainKey: string) {
-    const { wallet, settings } = await this.wallets.walletOf(userId);
-    const { chain, aave } = this.network(chainKey, settings);
-    const known = this.known(chain, settings);
+  async markets(userId: string, chainKey: string, wanted?: WalletKind) {
+    const { wallet, aave } = await this.network(userId, chainKey, wanted);
+    const { chain, known } = wallet;
     const [usable, found, account] = await Promise.all([
-      this.usable(userId, agentId, chain, settings),
+      wallet.usable(),
       Promise.all(
         known.map(async (token) => ({
           token,
-          reserve: await this.chain.aaveReserve(chain, aave, token.address),
+          reserve: await this.chain.reserve(wallet.client, aave, token.address),
         })),
       ),
-      this.chain.aaveAccount(chain, aave, wallet),
+      this.chain.account(wallet.client, aave, wallet.address),
     ]);
     const listed = found.filter(
       (f): f is { token: Token; reserve: AaveReserve } => !!f.reserve,
     );
-    const held = await this.chain.balances(chain, wallet, [
+    const held = await wallet.balances([
       ...listed.map((l) => l.token),
       ...listed.flatMap(({ token, reserve }) => [
         aTokenOf(token, reserve),
@@ -174,7 +172,7 @@ export class AaveService {
       ]),
     ]);
     const balance = (address: string, token: Token) =>
-      amount(held.tokens[address.toLowerCase()] ?? 0n, token);
+      amount(held[address.toLowerCase()] ?? 0n, token);
     // By symbol, or with its address when another of the tokens shares it.
     const named = (t: Token) =>
       known.filter((k) => k.symbol === t.symbol).length > 1
@@ -183,6 +181,7 @@ export class AaveService {
     const unlisted = found.filter((f) => !f.reserve).map((f) => named(f.token));
     return {
       chain: chain.name,
+      wallet: wallet.name,
       position: {
         supplied: usd(account.collateral),
         borrowed: usd(account.debt),
@@ -223,21 +222,23 @@ export class AaveService {
   ) {
     const p = await this.prepare(userId, kind, lending);
     const [ready, fee, limit] = await Promise.all([
-      this.ready(userId, agentId, p),
-      this.networkFee(p.chain),
+      this.ready(agentId, p),
+      p.wallet.networkFee(AAVE_GAS),
       kind === 'withdraw'
         ? Promise.resolve(undefined)
-        : this.spending.limitOf(userId, agentId, 'altana'),
+        : p.wallet.limit(agentId),
     ]);
     if (ready.problems.length)
       throw new ToolInputError(
         `${ready.problems.join(' ')} Nothing was ${DONE[kind]}.`,
       );
-    const { chain, token, reserve } = p;
+    const { token, reserve } = p;
+    const { chain } = p.wallet;
     const { units, has, supplied, owed } = ready;
     const inward = kind === 'withdraw' || kind === 'borrow';
     const lends = kind === 'supply' || kind === 'withdraw';
     const checkout: LendingCheckout = {
+      walletApp: p.wallet.walletApp,
       kind,
       chain: {
         key: chain.key,
@@ -245,7 +246,7 @@ export class AaveService {
         family: chain.family,
         mainnet: chain.mainnet,
       },
-      wallet: p.wallet,
+      wallet: p.wallet.address,
       token: { symbol: token.symbol, amount: fromUnits(units, token.decimals) },
       ...(p.all && { all: true as const }),
       apy: apy(lends ? reserve.liquidityRate : reserve.borrowRate),
@@ -265,7 +266,7 @@ export class AaveService {
       balanceAfter: amount(inward ? has + units : has - units, token),
       ...(ready.health && { health: ready.health }),
       ...(fee && { networkFee: fee }),
-      ...(limit && { spendingLimit: `${limit} a payment` }),
+      ...(limit && { spendingLimit: limit }),
       ...(ready.needsKey && { needsKey: ready.needsKey }),
       ...(ready.addToken && { addToken: ready.addToken }),
     };
@@ -283,7 +284,11 @@ export class AaveService {
       ],
     }[kind];
     return {
-      input: { lending, checkout } satisfies LendingApproval,
+      // The wallet it was checked with, made with the same one.
+      input: {
+        lending: { ...lending, wallet: p.wallet.kind },
+        checkout,
+      } satisfies LendingApproval,
       title,
       detail: [
         `${verb}: ${amount(units, token)}`,
@@ -295,11 +300,12 @@ export class AaveService {
           ? [`Health factor: ${ready.health.now} → ${ready.health.after}`]
           : []),
         `On: ${chain.name}`,
+        `From: the ${p.wallet.name} wallet`,
       ].join('\n'),
     };
   }
 
-  /** Makes it with the wallet's key, after the same checks. */
+  /** Makes it from the wallet, after the same checks. */
   async execute(
     userId: string,
     agentId: string,
@@ -307,54 +313,70 @@ export class AaveService {
     lending: Lending,
   ) {
     const p = await this.prepare(userId, kind, lending);
-    const { key, problems, units } = await this.ready(userId, agentId, p);
-    if (!key && !problems.length)
-      problems.push(
-        "You can't use this wallet yet: the user lets you when they approve it with their passkey.",
-      );
-    if (!key || problems.length)
+    const { problems, units } = await this.ready(agentId, p);
+    if (problems.length)
       throw new ToolInputError(
         `${problems.join(' ')} Nothing was ${DONE[kind]}.`,
       );
-    const { chain, aave, token } = p;
-    const using = [chain, key.session, key.privateKey, aave] as const;
-    const result =
+    const { wallet, aave, token } = p;
+    const own = wallet.address;
+    const what = amount(units, token);
+    const calls: WalletCall[] =
       kind === 'supply'
-        ? await this.chain.aaveSupply(...using, {
-            token,
-            amount: units,
-            onBehalfOf: key.wallet,
-          })
+        ? [
+            approveCall(aave, token, units, `approving ${what} for Aave`),
+            poolCall(aave, `supplying ${what}`, 'supply', [
+              token.address,
+              units,
+              own,
+              0,
+            ]),
+          ]
         : kind === 'withdraw'
-          ? await this.chain.aaveWithdraw(...using, {
-              token,
-              // All: what's there when it runs, interest included.
-              amount: p.all ? maxUint256 : units,
-              to: key.wallet,
-            })
+          ? [
+              poolCall(aave, `withdrawing ${what}`, 'withdraw', [
+                token.address,
+                // All: what's there when it runs, interest included.
+                p.all ? maxUint256 : units,
+                own,
+              ]),
+            ]
           : kind === 'borrow'
-            ? await this.chain.aaveBorrow(...using, {
-                token,
-                amount: units,
-                onBehalfOf: key.wallet,
-              })
-            : await this.chain.aaveRepay(...using, {
-                token,
+            ? [
+                poolCall(aave, `borrowing ${what}`, 'borrow', [
+                  token.address,
+                  units,
+                  VARIABLE_RATE,
+                  0,
+                  own,
+                ]),
+              ]
+            : [
                 // All: what's owed when it runs, so it may take a little
                 // more than now (a thousandth, for the interest since).
-                amount: p.all ? maxUint256 : units,
-                allowance: p.all ? units + units / 1000n + 1n : units,
-                onBehalfOf: key.wallet,
-              });
+                approveCall(
+                  aave,
+                  token,
+                  p.all ? units + units / 1000n + 1n : units,
+                  `approving ${what} for Aave`,
+                ),
+                poolCall(aave, `repaying ${what}`, 'repay', [
+                  token.address,
+                  p.all ? maxUint256 : units,
+                  VARIABLE_RATE,
+                  own,
+                ]),
+              ];
+    const result = await wallet.send(agentId, calls, [
+      { to: aave.pool, signature: SIGNATURE[kind] },
+    ]);
     return {
-      chain: chain.name,
-      amount: `${p.all ? 'about ' : ''}${amount(units, token)}`,
-      ...(result.transactionHash && {
-        link: `${chain.explorer}/tx/${result.transactionHash}`,
+      chain: wallet.chain.name,
+      amount: `${p.all ? 'about ' : ''}${what}`,
+      ...(result.hash && {
+        link: `${wallet.chain.explorer}/tx/${result.hash}`,
       }),
-      ...(result.status === 'PENDING' && {
-        note: 'Sent, still being confirmed.',
-      }),
+      ...(result.pending && { note: 'Sent, still being confirmed.' }),
     };
   }
 
@@ -364,13 +386,16 @@ export class AaveService {
     kind: LendingKind,
     lending: Lending,
   ): Promise<Prepared> {
-    const { wallet, settings } = await this.wallets.walletOf(userId);
-    const { chain, aave } = this.network(lending.chain, settings);
+    const { wallet, aave } = await this.network(
+      userId,
+      lending.chain,
+      lending.wallet,
+    );
     // Two of the wallet's tokens may share a symbol (Aave's test USDC and
     // Circle's): the one Aave has a market for.
-    const matches = await this.tokens(chain, settings, lending.token);
+    const matches = await this.tokens(wallet, lending.token);
     const reserves = await Promise.all(
-      matches.map((t) => this.chain.aaveReserve(chain, aave, t.address)),
+      matches.map((t) => this.chain.reserve(wallet.client, aave, t.address)),
     );
     const at = Math.max(
       reserves.findIndex((r) => r),
@@ -384,14 +409,12 @@ export class AaveService {
     const amount = all ? undefined : toUnits(lending.amount, token.decimals);
     if (!reserve)
       throw new ToolInputError(
-        `Aave has no ${token.symbol} market on ${chain.name}.${aave.note ? ` ${aave.note}` : ''}`,
+        `Aave has no ${token.symbol} market on ${wallet.chain.name}.${aave.note ? ` ${aave.note}` : ''}`,
       );
     return {
       kind,
-      chain,
-      settings,
-      aave,
       wallet,
+      aave,
       token,
       reserve,
       aToken: aTokenOf(token, reserve),
@@ -402,44 +425,16 @@ export class AaveService {
   }
 
   /**
-   * Whether this agent can make it: a key on the network that may do this
-   * on Aave and use the token, the market open for it, enough in the
-   * wallet (supplying, repaying), in Aave (withdrawing) or owed
-   * (repaying), within its spending limit, and the loan left healthy
+   * Whether this agent can make it: the wallet's say (a key that may do
+   * this on Aave and use the token, its spending limit), the market open
+   * for it, enough in the wallet (supplying, repaying), in Aave
+   * (withdrawing) or owed (repaying), and the loan left healthy
    * (borrowing, withdrawing). Every reason it can't, in words.
    */
-  private async ready(
-    userId: string,
-    agentId: string,
-    p: Prepared,
-  ): Promise<Ready> {
-    const { kind, chain, token, reserve } = p;
+  private async ready(agentId: string, p: Prepared): Promise<Ready> {
+    const { kind, token, reserve } = p;
+    const { chain } = p.wallet;
     const problems: string[] = [];
-    // No key yet, or one that can't do this on Aave (expired, made before
-    // Aave or borrowing, or for other networks): approving makes it, with
-    // the user's passkey.
-    let needsKey: 'new' | 'renew' | undefined;
-    const key = await this.wallets
-      .keyFor(userId, chain.key)
-      .catch(async (error: unknown) => {
-        if (!(error instanceof ToolInputError)) throw error;
-        needsKey = (await this.wallets.hasKey(userId)) ? 'renew' : 'new';
-        return undefined;
-      });
-    if (key && !key.canCall(p.aave.pool, SIGNATURE[kind])) needsKey = 'renew';
-    // A token not added to the wallet yet (by its contract address):
-    // approving adds it. One added after the key was made: renewing covers it.
-    const addToken = tokenToAdd(p.settings, chain, token);
-    if (
-      key &&
-      (addToken || !key.tokens.some((t) => same(t.address, token.address)))
-    )
-      needsKey = 'renew';
-    const usable = key && !needsKey ? key.tokens : tokensOn(p.settings, chain);
-    if (!addToken && !usable.some((t) => same(t.address, token.address)))
-      problems.push(
-        `On ${chain.name} you can use: ${usable.map((t) => t.symbol).join(', ') || 'nothing yet'}.`,
-      );
     const state = stateOf(reserve);
     const opening = kind === 'supply' || kind === 'borrow';
     if (state && (opening || state !== 'frozen'))
@@ -450,12 +445,8 @@ export class AaveService {
       problems.push(
         `${token.symbol} can't be borrowed on Aave on ${chain.name}.`,
       );
-    const held = await this.chain.balances(chain, p.wallet, [
-      token,
-      p.aToken,
-      p.debtToken,
-    ]);
-    const of = (t: Token) => held.tokens[t.address.toLowerCase()] ?? 0n;
+    const held = await p.wallet.balances([token, p.aToken, p.debtToken]);
+    const of = (t: Token) => held[t.address.toLowerCase()] ?? 0n;
     const has = of(token);
     const supplied = of(p.aToken);
     const owed = of(p.debtToken);
@@ -479,23 +470,19 @@ export class AaveService {
       problems.push(
         `The wallet has only ${amount(has, token)} ${where}, and this needs ${amount(units, token)}.`,
       );
-    if (kind !== 'withdraw' && units > 0n) {
-      const overLimit = await this.spending
-        .check(userId, agentId, 'altana', token, units)
-        .then(() => undefined)
-        .catch((error: unknown) => {
-          if (!(error instanceof ToolInputError)) throw error;
-          return error.message.replace(' Nothing was sent.', '');
-        });
-      if (overLimit) problems.push(overLimit);
-    }
+    const wallet = await p.wallet.ready(agentId, {
+      ...(kind !== 'withdraw' && { spends: { token, units } }),
+      tokens: [token],
+      contracts: [{ to: p.aave.pool, signature: SIGNATURE[kind] }],
+      addable: true,
+    });
+    problems.push(...wallet.problems);
     const health =
       units > 0n ? await this.health(p, units, problems) : undefined;
     return {
-      key: needsKey ? undefined : key,
       problems,
-      needsKey,
-      addToken,
+      needsKey: wallet.needsKey,
+      addToken: wallet.addToken,
       has,
       supplied,
       owed,
@@ -512,8 +499,8 @@ export class AaveService {
    */
   private async health(p: Prepared, units: bigint, problems: string[]) {
     const [account, price] = await Promise.all([
-      this.chain.aaveAccount(p.chain, p.aave, p.wallet),
-      this.chain.aavePrice(p.chain, p.aave, p.token.address),
+      this.chain.account(p.wallet.client, p.aave, p.wallet.address),
+      this.chain.price(p.wallet.client, p.aave, p.token.address),
     ]);
     // In the base currency (US dollars, 8 decimals).
     const value = (units * price) / 10n ** BigInt(p.token.decimals);
@@ -528,7 +515,7 @@ export class AaveService {
     const after = debt === 0n ? Infinity : Number(collateral) / Number(debt);
     if (p.kind === 'borrow' && value > account.availableBorrows)
       problems.push(
-        `The wallet can borrow only about ${usd(account.availableBorrows)} more on Aave on ${p.chain.name}${account.collateral === 0n ? ': nothing it has supplied counts as collateral' : ''}. Supplying a token that counts as collateral raises it: see aave_list_markets.`,
+        `The wallet can borrow only about ${usd(account.availableBorrows)} more on Aave on ${p.wallet.chain.name}${account.collateral === 0n ? ': nothing it has supplied counts as collateral' : ''}. Supplying a token that counts as collateral raises it: see aave_list_markets.`,
       );
     else if (
       (p.kind === 'borrow' || p.kind === 'withdraw') &&
@@ -545,79 +532,24 @@ export class AaveService {
     };
   }
 
-  /** About what it costs in the network's coin, paid from the agent's fee allowance. */
-  private async networkFee(chain: AltanaChainInfo) {
-    try {
-      const wei = AAVE_GAS * (await this.chain.gasPrice(chain));
-      return `about ${significant(wei, chain.native.decimals)} ${chain.native.symbol}`;
-    } catch {
-      return undefined;
-    }
+  /** The user's wallet on a network where Aave runs, and Aave there. */
+  private async network(userId: string, chainKey: string, wanted?: WalletKind) {
+    const wallet = await this.wallets.pick(userId, chainKey, AAVE_DAPP, wanted);
+    return { wallet, aave: AAVE[wallet.chain.key]! };
   }
 
-  /** The tokens the agent may use here: its key's, or (no key yet) what the wallet allows. */
-  private usable(
-    userId: string,
-    agentId: string,
-    chain: AltanaChainInfo,
-    settings: AltanaSettings,
-  ): Promise<Token[]> {
-    return this.wallets
-      .keyFor(userId, chain.key)
-      .then((key) => key.tokens)
-      .catch((error: unknown) => {
-        if (error instanceof ToolInputError) return tokensOn(settings, chain);
-        throw error;
-      });
-  }
-
-  /** A network the user turned on, where Aave runs. */
-  private network(chainKey: string, settings: AltanaSettings) {
-    const chain = chainNamed(chainKey);
-    const aave = chain && AAVE[chain.key];
-    const where = ALTANA_CHAINS.filter(
-      (c) => AAVE[c.key] && settings.chains.includes(c.key),
-    );
-    if (!chain || !aave || !settings.chains.includes(chain.key))
-      throw new ToolInputError(
-        where.length
-          ? `Aave runs on: ${where.map((c) => `${c.key} (${c.name})`).join(', ')}.`
-          : 'Aave runs on Ethereum, Celo, BNB Chain and Base Sepolia, and none of them is turned on for this wallet. The user can turn one on in the Altana app.',
-      );
-    return { chain, aave };
-  }
-
-  /** USDC and USDT, and the user's own tokens, on the network. */
-  private known(chain: AltanaChainInfo, settings: AltanaSettings): Token[] {
-    return [
-      ...Object.values(chain.tokens).filter((t): t is Token => !!t),
-      ...settings.customTokens
-        .filter((t) => t.chain === chain.key)
-        .map(({ symbol, address, decimals }) => ({
-          symbol,
-          address,
-          decimals,
-        })),
-    ];
-  }
-
-  /** Those tokens with this symbol or address (none: refused). */
-  private async tokens(
-    chain: AltanaChainInfo,
-    settings: AltanaSettings,
-    wanted: string,
-  ): Promise<Token[]> {
+  /** The wallet's tokens with this symbol or address (none: refused). */
+  private async tokens(wallet: DappWallet, wanted: string): Promise<Token[]> {
     const w = wanted.trim().toLowerCase();
-    const known = this.known(chain, settings);
-    const found = known.filter(
+    const found = wallet.known.filter(
       (t) => t.symbol.toLowerCase() === w || t.address.toLowerCase() === w,
     );
     if (found.length) return found;
-    // Any token by its contract address: approving adds it to the wallet's.
+    // Any token by its contract address (Altana: approving adds it to the wallet's).
     if (isAddress(wanted.trim(), { strict: false }))
-      return [await this.chain.tokenInfo(chain, getAddress(wanted.trim()))];
+      return [await wallet.tokenInfo(getAddress(wanted.trim()))];
     throw new ToolInputError(
-      `"${wanted}" isn't one of the wallet's tokens on ${chain.name}: use ${known.map((t) => t.symbol).join(', ')}, or any token by its contract address.`,
+      `"${wanted}" isn't one of the wallet's tokens on ${wallet.chain.name}: use ${wallet.known.map((t) => t.symbol).join(', ')}, or any token by its contract address.`,
     );
   }
 }

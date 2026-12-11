@@ -1,92 +1,157 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { APIError, PrivyClient } from '@privy-io/node';
+import type { Wallets as PrivyWallets } from '@privy-io/node/resources';
 export { fromUnits, parseUnits, toUnits } from '../amounts.js';
-import { fromUnits } from '../amounts.js';
+import { fromUnits, toUnits } from '../amounts.js';
+import { SecretsService } from '../../common/secrets/secrets.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { NotConnectedError } from '../connections/connections.service.js';
-import { toUnits } from '../amounts.js';
 import { IntegrationApiError } from '../integration-tools.js';
-import { privyConfigured, walletNetwork } from './wallet-network.js';
-
-export const ASSETS = ['ETH', 'USDC'] as const;
-export type Asset = (typeof ASSETS)[number];
-const DECIMALS: Record<Asset, number> = { ETH: 18, USDC: 6 };
+import { COW_CHAIN_IDS, COW_SETTLEMENT } from '../cow/cow-network.js';
+import {
+  cardNetwork,
+  type DepositNetworkKey,
+  SOLANA,
+  SOLANA_USDC,
+  TEST_FUNDS,
+  WALLET_NETWORKS,
+  type WalletNetwork,
+  type WalletNetworkKey,
+  walletNetworkNamed,
+} from './wallet-network.js';
 
 /** A payment out of the wallet, as the agent asked for it and the user approves it. */
 export type Payment = {
-  asset: Asset;
+  /** Where: a network's key (wallet-network.ts), or "solana". */
+  network: WalletNetworkKey;
+  /** The network's coin (ETH, POL, SOL) or USDC. */
+  asset: string;
   /** In the asset, as people write it: "0.01", "5". */
   amount: string;
   to: string;
 };
 
-const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+/** What's in the wallet on one network, by asset ("ETH", "USDC"). */
+export type NetworkBalances = {
+  network: WalletNetworkKey;
+  name: string;
+  balances: Record<string, string>;
+  testnet?: boolean;
+};
+
+/** The non-EVM chains each user gets a wallet on, alongside the EVM one. */
+const OTHER_CHAINS = ['solana', 'sui', 'tron'] as const;
+type OtherChain = (typeof OTHER_CHAINS)[number];
+type ChainWallet = { id: string; address: string };
+
+/** The user's Privy app, as kept on their connection (`settings`), and their non-EVM wallets in it. */
+type PrivySettings = {
+  appId: string;
+  secretHint: string;
+  /** The version of makbots' policy on its wallet (POLICY_VERSION when current). */
+  policyVersion?: number;
+} & Partial<Record<OtherChain, ChainWallet>>;
+
+/** The Privy dashboard page where fee sponsorship is turned on. */
+export const PRIVY_FEE_SETTINGS =
+  'https://dashboard.privy.io/apps?page=fee-sponsorship';
 
 /**
- * The user's wallet: one Ethereum wallet at Privy, made by this server and
- * signed for with its app secret (no one else holds a key), shared by the
- * agents the user lets use it. Its Privy policy only lets it send on the
- * network it was made for (wallet-network.ts). Configured by PRIVY_APP_ID
- * and PRIVY_APP_SECRET; without them it's not offered.
+ * Privy's fee sponsorship, as a send asks for it: the user's Privy app pays
+ * ("Sponsor gas fees"), or, when the app is set for wallets to pay in
+ * tokens, the wallet pays in USDC ("Custom gas payment tokens"). Which one is
+ * on is set in the Privy dashboard, which Privy's API can't read: a send
+ * finds out (Wallets.send).
+ */
+const APP_PAYS = { sponsor: true } as const;
+const USDC_PAYS = {
+  sponsor: true,
+  sponsor_options: { asset: 'usdc' },
+} as const;
+
+/**
+ * makbots' policy on the EVM wallet (policyIn), versioned: bump it when its
+ * rules change, and connections on an older one get it brought up to date
+ * on their own (the wallet page, a bridge), once. 2: Privy Bridge's rule.
+ * 3: signing CoW Protocol orders.
+ */
+const POLICY_VERSION = 3;
+
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+export const USDC_DECIMALS = 6;
+const NATIVE_DECIMALS = 18;
+
+/** The decimals of an asset on a network: its coin, or USDC. */
+export function decimalsOf(network: WalletNetwork, asset: string): number {
+  return asset === network.native.symbol ? NATIVE_DECIMALS : USDC_DECIMALS;
+}
+
+/**
+ * The user's wallet, in **their own** Privy app: they bring its app ID and
+ * secret (bring your own keys), kept encrypted on their connection (the
+ * secret in `encryptedAccessToken`, the app ID in `settings`). makbots holds
+ * no wallets of its own. Four wallets per user, shared by the agents the user
+ * lets use them: an Ethereum one (the same address on every network in
+ * wallet-network.ts; its Privy policy lets it send only on those, a guard
+ * against agents' mistakes, not against makbots, which holds the secret)
+ * and one each on Solana, Sui and Tron, made alongside it (or the first
+ * time they're needed, for wallets connected before them). Sending works on
+ * the EVM networks and Solana; Sui and Tron only hold an address so far.
+ * Every payment out waits for the user's approval in the chat.
  */
 @Injectable()
 export class Wallets {
-  private client?: PrivyClient;
-
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly secrets: SecretsService,
+  ) {}
 
   /**
-   * The user's wallet, made the first time; connecting again after
-   * disconnecting brings back the same one (Privy finds it by the user's
-   * id), with what's in it.
+   * Connects the user's Privy app: checks the keys work, then finds their
+   * wallet in it (connecting again, or after disconnecting, brings back the
+   * same one, with what's in it) or makes it, with its policy.
    */
-  async open(userId: string): Promise<{ address: string }> {
-    const network = walletNetwork();
-    const wallet = await this.call(async () => {
-      const externalId = `user-${userId}`;
-      for await (const found of this.privy()
+  async connect(userId: string, appId: string, appSecret: string) {
+    const privy = client(appId, appSecret);
+    const externalId = `makbots-${userId}`;
+    const wallet = await this.keysCall(async () => {
+      for await (const found of privy
         .wallets()
-        .list({ external_id: externalId, chain_type: 'ethereum' }))
+        .list({ external_id: externalId, chain_type: 'ethereum' })) {
+        await privy
+          .wallets()
+          .update(found.id, { policy_ids: [(await policyIn(privy)).id] });
         return found;
-      const policy = await this.privy()
-        .policies()
-        .create({
-          version: '1.0',
-          name: `makbots: ${network.name} only`,
-          chain_type: 'ethereum',
-          rules: [
-            {
-              name: `Send only on ${network.name}`,
-              method: 'eth_sendTransaction',
-              action: 'ALLOW',
-              conditions: [
-                {
-                  field_source: 'ethereum_transaction',
-                  field: 'chain_id',
-                  operator: 'eq',
-                  value: String(network.chainId),
-                },
-              ],
-            },
-          ],
-        });
-      return this.privy()
-        .wallets()
-        .create({
-          chain_type: 'ethereum',
-          external_id: externalId,
-          display_name: 'makbots wallet',
-          policy_ids: [policy.id],
-          // Two clicks on "Connect" make one wallet.
-          idempotency_key: `wallet-${userId}`,
-        });
+      }
+      return privy.wallets().create({
+        chain_type: 'ethereum',
+        external_id: externalId,
+        display_name: 'makbots',
+        policy_ids: [(await policyIn(privy)).id],
+        // Two clicks on "Connect" make one wallet.
+        idempotency_key: `makbots-wallet-${userId}`,
+      });
     });
+    const others = await this.keysCall(() =>
+      Promise.all(OTHER_CHAINS.map((chain) => walletIn(privy, userId, chain))),
+    );
+    const settings: PrivySettings = {
+      appId,
+      secretHint: appSecret.slice(-4),
+      policyVersion: POLICY_VERSION,
+      ...Object.fromEntries(OTHER_CHAINS.map((chain, i) => [chain, others[i]])),
+    };
     const data = {
       accountEmail: wallet.address,
       scopes: [],
       externalId: wallet.id,
+      settings,
+      encryptedAccessToken: this.secrets.encrypt(appSecret),
       encryptedRefreshToken: null,
-      encryptedAccessToken: null,
       accessTokenExpiresAt: null,
     };
     await this.prisma.connection.upsert({
@@ -94,94 +159,719 @@ export class Wallets {
       create: { userId, provider: 'privy', ...data },
       update: data,
     });
-    return { address: wallet.address };
+    return this.view(userId);
   }
 
-  /** Its address and what's in it, on the wallets' network. */
-  async balances(userId: string) {
-    const { id, address } = await this.walletOf(userId);
-    const network = walletNetwork();
-    const found = await this.call(() =>
-      this.privy()
-        .wallets()
-        .balance.get(id, { asset: ['eth', 'usdc'], chain: network.key }),
+  /** The connected wallet, as the Apps page shows it (never the secret). */
+  async view(userId: string) {
+    const row = await this.row(userId).catch((error: unknown) => {
+      if (error instanceof NotConnectedError)
+        throw new NotFoundException('No Privy wallet is connected.');
+      throw error;
+    });
+    // One connected before a chain was added gets its wallet there now
+    // (found again if it exists); if Privy can't be reached, it's shown as is.
+    const settings: PrivySettings = {
+      ...(row.settings as PrivySettings),
+      ...(await this.othersOf(userId).catch(() => ({}))),
+    };
+    // …and its policy, if it's older than makbots' (in turn: both save settings).
+    await this.policyCurrent(userId).catch(() => undefined);
+    return {
+      address: row.accountEmail,
+      solanaAddress: settings.solana?.address ?? null,
+      suiAddress: settings.sui?.address ?? null,
+      tronAddress: settings.tron?.address ?? null,
+      appId: settings.appId,
+      secretHint: settings.secretHint,
+      networks: [
+        ...WALLET_NETWORKS.map((n) => ({
+          key: n.key,
+          name: n.name,
+          testnet: !!n.testnet,
+        })),
+        { key: SOLANA.key, name: SOLANA.name, testnet: false },
+      ],
+    };
+  }
+
+  /**
+   * Makes the wallets the user doesn't have yet in their Privy app (a chain
+   * added since they connected), finding any that exist: the Apps page's
+   * Sync. Privy's refusals come back for the user to fix.
+   */
+  async sync(userId: string) {
+    const row = await this.row(userId);
+    const before = row.settings as PrivySettings;
+    await this.othersOf(userId, (run) => this.keysCall(run));
+    // Its policy applied again too, current or not.
+    await this.applyPolicy(userId, (run) => this.keysCall(run));
+    const made = OTHER_CHAINS.filter((chain) => !before[chain]).map(
+      (chain) => CHAIN_NAMES[chain],
     );
-    const balances = Object.fromEntries(
-      ASSETS.map((asset) => {
-        const row = found.balances.find((b) => b.asset === asset.toLowerCase());
-        return [
-          asset,
-          row ? fromUnits(BigInt(row.raw_value), row.raw_value_decimals) : '0',
-        ];
+    return { ...(await this.view(userId)), made };
+  }
+
+  /**
+   * The deposit card for the chat: the address to send to on a network
+   * (each chain type has its own), or the EVM address and its networks
+   * when none is named; the token's contract when it's USDC.
+   */
+  async deposit(
+    userId: string,
+    { network, token }: { network?: DepositNetworkKey; token?: string },
+  ) {
+    const row = await this.row(userId);
+    const others = await this.othersOf(userId);
+    const evm = network ? walletNetworkNamed(network) : undefined;
+    const address =
+      !network || evm
+        ? row.accountEmail
+        : others[network as OtherChain].address;
+    const symbol = token?.trim().toUpperCase();
+    const usdc =
+      symbol === 'USDC'
+        ? evm
+          ? evm.usdc
+          : network === SOLANA.key
+            ? SOLANA_USDC
+            : undefined
+        : undefined;
+    return {
+      shown:
+        "The deposit card is in the chat now: the wallet's address as a QR code, to copy or scan. Don't repeat the address.",
+      walletApp: 'wallet',
+      address,
+      ...(network
+        ? { chain: cardNetwork(network) }
+        : { networks: WALLET_NETWORKS.map((n) => cardNetwork(n.key)) }),
+      ...(symbol && { token: { symbol, ...(usdc && { address: usdc }) } }),
+      ...(evm?.testnet && { testFunds: TEST_FUNDS }),
+    };
+  }
+
+  /** Its addresses (EVM, Solana, Sui, Tron) and what's in it on each network it can send on. */
+  async balances(userId: string): Promise<{
+    address: string;
+    solanaAddress: string;
+    suiAddress: string;
+    tronAddress: string;
+    networks: NetworkBalances[];
+  }> {
+    const { privy, id, address } = await this.walletOf(userId);
+    const { solana, sui, tron } = await this.othersOf(userId);
+    const evm = await Promise.all(
+      WALLET_NETWORKS.map(async (network) => {
+        const found = await this.call(() =>
+          balancesOn(privy, id, network.key, [network.native.asset, 'usdc']),
+        );
+        const amount = (asset: string, decimals: number) => {
+          const row = found.balances.find((b) => b.asset === asset);
+          return row
+            ? fromUnits(BigInt(row.raw_value), row.raw_value_decimals)
+            : fromUnits(0n, decimals);
+        };
+        return {
+          network: network.key,
+          name: network.name,
+          balances: {
+            [network.native.symbol]: amount(
+              network.native.asset,
+              NATIVE_DECIMALS,
+            ),
+            USDC: amount('usdc', USDC_DECIMALS),
+          },
+          ...(network.testnet && { testnet: true }),
+        };
       }),
-    ) as Record<Asset, string>;
-    return { address, network: network.name, balances };
+    );
+    const onSolana = await this.call(() =>
+      balancesOn(privy, solana.id, SOLANA.key, [SOLANA.native.asset, 'usdc']),
+    );
+    const sol = (asset: string, decimals: number) => {
+      const row = onSolana.balances.find((b) => b.asset === asset);
+      return row
+        ? fromUnits(BigInt(row.raw_value), row.raw_value_decimals)
+        : fromUnits(0n, decimals);
+    };
+    return {
+      address,
+      solanaAddress: solana.address,
+      suiAddress: sui.address,
+      tronAddress: tron.address,
+      networks: [
+        ...evm,
+        {
+          network: SOLANA.key,
+          name: SOLANA.name,
+          balances: {
+            SOL: sol(SOLANA.native.asset, SOLANA.native.decimals),
+            USDC: sol('usdc', USDC_DECIMALS),
+          },
+        },
+      ],
+    };
   }
 
   /** Sends it, once approved: answers the transaction and where to see it. */
   async send(userId: string, payment: Payment) {
-    const { id } = await this.walletOf(userId);
-    const network = walletNetwork();
-    const units = toUnits(payment.amount, DECIMALS[payment.asset]);
-    const transaction =
-      payment.asset === 'ETH'
-        ? { to: payment.to, value: `0x${units.toString(16)}` }
-        : { to: network.usdc, data: transferData(payment.to, units) };
-    const sent = await this.call(() =>
-      this.privy()
-        .wallets()
-        .ethereum()
-        .sendTransaction(id, {
-          caip2: `eip155:${network.chainId}`,
-          params: {
-            transaction: { ...transaction, chain_id: network.chainId },
-          },
-        }),
+    if (payment.network === SOLANA.key)
+      return this.sendOnSolana(userId, payment);
+    const network = WALLET_NETWORKS.find((n) => n.key === payment.network);
+    if (!network) throw new Error(`No network "${payment.network}".`);
+    const units = toUnits(payment.amount, decimalsOf(network, payment.asset));
+    const hash = await this.sendCall(
+      userId,
+      network,
+      payment.asset === network.native.symbol
+        ? { to: payment.to, value: units }
+        : { to: network.usdc, data: transferData(payment.to, units) },
     );
     return {
       ...payment,
       network: network.name,
-      transaction: sent.hash,
-      link: `${network.explorer}/tx/${sent.hash}`,
+      transaction: hash,
+      ...(hash
+        ? { link: `${network.explorer}/tx/${hash}` }
+        : {
+            note: `Sent to ${network.name}; its transaction will show in the wallet shortly.`,
+          }),
     };
   }
 
-  private async walletOf(userId: string) {
+  /**
+   * Sends one transaction from the EVM wallet on a network: its hash, or
+   * null when Privy hasn't sent it yet after `waits` checks (sponsored, it
+   * answers first and sends a moment later). With too little of the coin
+   * for the fee, Privy's fee sponsorship, if the user turned it on in their
+   * Privy app: app-paid first; an app set for wallets to pay in tokens asks
+   * which, and the wallet pays in USDC. Refusals send nothing, so trying
+   * again is safe.
+   */
+  async sendCall(
+    userId: string,
+    network: WalletNetwork,
+    call: { to: string; data?: string; value?: bigint },
+    waits = ACTION_WAITS,
+  ): Promise<`0x${string}` | null> {
+    const { privy, id } = await this.walletOf(userId);
+    const transaction = {
+      to: call.to,
+      ...(call.data && { data: call.data }),
+      ...(call.value && { value: `0x${call.value.toString(16)}` }),
+      chain_id: network.chainId,
+    };
+    const rpc = (fee: object) =>
+      privy
+        .wallets()
+        .ethereum()
+        .sendTransaction(id, {
+          caip2: `eip155:${network.chainId}`,
+          params: { transaction },
+          ...fee,
+        });
+    const sent = await this.call(
+      async () => {
+        try {
+          return await rpc({});
+        } catch (error) {
+          if (network.testnet || !refused(error, /insufficient funds/i))
+            throw error;
+          try {
+            return await rpc(APP_PAYS);
+          } catch (again) {
+            if (!refused(again, /sponsor_options|user[- ]pays|payment token/i))
+              throw again;
+            return await rpc(USDC_PAYS);
+          }
+        }
+      },
+      (text) => feeRefusal(text, network),
+    );
+    const hash =
+      sent.hash ||
+      (sent.transaction_id
+        ? await this.hashOf(privy, sent.transaction_id, waits)
+        : null);
+    return (hash as `0x${string}` | null) || null;
+  }
+
+  /** A sponsored transaction's hash, once Privy has sent it (waited for up to about 15 seconds). */
+  private async hashOf(
+    privy: PrivyClient,
+    transactionId: string,
+    waits = ACTION_WAITS,
+  ) {
+    for (let i = 0; i < waits; i++) {
+      await new Promise((r) => setTimeout(r, ACTION_WAIT_MS));
+      const found = await privy
+        .transactions()
+        .get(transactionId)
+        .catch(() => undefined);
+      if (found?.transaction_hash) return found.transaction_hash;
+      if (
+        found &&
+        ['failed', 'execution_reverted', 'provider_error'].includes(
+          found.status,
+        )
+      )
+        throw new IntegrationApiError(
+          422,
+          `The wallet's transaction failed (${found.status}).`,
+        );
+    }
+    return null;
+  }
+
+  /**
+   * On Solana, with Privy's transfer action: it answers at once, still
+   * pending, so its transaction is waited for a little (it's sent either
+   * way; the link follows once Solana has it).
+   */
+  /**
+   * For apps that run on the Privy wallet (Privy Bridge): a client for the
+   * user's Privy app, and their EVM and Solana wallets in it.
+   */
+  async account(userId: string) {
+    const { solana } = await this.othersOf(userId);
+    // A bridge needs the policy's transfer rule: an older connection gets it now.
+    await this.policyCurrent(userId);
+    const { privy, id, address } = await this.walletOf(userId);
+    return { privy, evm: { id, address }, solana };
+  }
+
+  /**
+   * A Privy REST call the SDK has no method for yet (a transfer quote),
+   * with the user's keys; Privy's refusals as the SDK's would be.
+   */
+  async post<T>(userId: string, path: string, body: object): Promise<T> {
+    const row = await this.row(userId);
+    const { appId } = row.settings as PrivySettings;
+    const secret = this.secrets.decrypt(row.encryptedAccessToken!);
+    const response = await globalThis.fetch(`https://api.privy.io${path}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${Buffer.from(`${appId}:${secret}`).toString('base64')}`,
+        'privy-app-id': appId,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const json = (await response.json().catch(() => ({}))) as {
+      error?: unknown;
+      message?: unknown;
+    };
+    if (response.ok) return json as T;
+    if (response.status === 401 || response.status === 403)
+      throw new IntegrationApiError(
+        response.status,
+        "Privy no longer accepts the wallet's keys (the app secret may have been changed). The user can enter them again in Apps → Wallet.",
+      );
+    if (response.status < 500)
+      throw new IntegrationApiError(
+        response.status,
+        `The wallet couldn't do that: ${typeof json.error === 'string' ? json.error : typeof json.message === 'string' ? json.message : response.statusText}`,
+      );
+    throw new Error(`Privy answered ${response.status}.`);
+  }
+
+  /**
+   * Follows a Privy wallet action (a transfer, a bridge) until it settles
+   * or ACTION_WAITS run out: its status, and its first transaction's hash.
+   */
+  async followAction(
+    privy: PrivyClient,
+    walletId: string,
+    action: { id: string; status: string },
+  ): Promise<{ status: string; hash: string | null }> {
+    let status = action.status;
+    let hash: string | null = null;
+    for (let i = 0; i < ACTION_WAITS && !hash && status === 'pending'; i++) {
+      await new Promise((r) => setTimeout(r, ACTION_WAIT_MS));
+      const now = await this.call(() =>
+        privy
+          .wallets()
+          .actions.get(action.id, { wallet_id: walletId, include: 'steps' }),
+      );
+      status = now.status;
+      hash =
+        (now.steps ?? [])
+          .map((step) =>
+            'transaction_hash' in step ? step.transaction_hash : null,
+          )
+          .find(Boolean) ?? null;
+    }
+    return { status, hash };
+  }
+
+  private async sendOnSolana(userId: string, payment: Payment) {
+    const { privy } = await this.walletOf(userId);
+    const solana = await this.solanaOf(userId);
+    const action = await this.call(() =>
+      privy.wallets().transfer(solana.id, {
+        source: { asset: payment.asset.toLowerCase(), chain: SOLANA.key },
+        amount: payment.amount,
+        destination: { address: payment.to },
+      }),
+    );
+    const { status, hash } = await this.followAction(privy, solana.id, action);
+    if (status === 'failed' || status === 'rejected')
+      throw new IntegrationApiError(
+        422,
+        `The wallet couldn't send it on Solana (${status}).`,
+      );
+    return {
+      ...payment,
+      network: SOLANA.name,
+      transaction: hash,
+      ...(hash && { link: `${SOLANA.explorer}/tx/${hash}` }),
+      ...(!hash && {
+        note: 'Sent to Solana; its transaction will show in the wallet shortly.',
+      }),
+    };
+  }
+
+  /**
+   * The user's non-EVM wallets in their Privy app: made with the
+   * connection, or now, for one connected before them (found again if they
+   * exist), and kept.
+   */
+  private async othersOf(
+    userId: string,
+    call: <T>(run: () => Promise<T>) => Promise<T> = (run) => this.call(run),
+  ): Promise<Record<OtherChain, ChainWallet>> {
+    const row = await this.row(userId);
+    const settings = row.settings as PrivySettings;
+    const missing = OTHER_CHAINS.filter((chain) => !settings[chain]);
+    if (!missing.length) return settings as Record<OtherChain, ChainWallet>;
+    const privy = client(
+      settings.appId,
+      this.secrets.decrypt(row.encryptedAccessToken!),
+    );
+    const made = await call(() =>
+      Promise.all(missing.map((chain) => walletIn(privy, userId, chain))),
+    );
+    const all = {
+      ...settings,
+      ...Object.fromEntries(missing.map((chain, i) => [chain, made[i]])),
+    };
+    await this.prisma.connection.update({
+      where: { id: row.id },
+      data: { settings: all },
+    });
+    return all as Record<OtherChain, ChainWallet>;
+  }
+
+  private async solanaOf(userId: string): Promise<ChainWallet> {
+    return (await this.othersOf(userId)).solana;
+  }
+
+  /** For apps on Solana (Jupiter): the user's Solana wallet in their Privy app, made if it's missing. */
+  async solanaWallet(userId: string): Promise<ChainWallet> {
+    return this.solanaOf(userId);
+  }
+
+  /**
+   * Signs a Solana transaction (base64) with the user's Solana wallet, without
+   * sending it: the app that built it sends it (Jupiter's /execute). Other
+   * signatures it needs (a market maker's) are left for them.
+   */
+  async signSolana(userId: string, transaction: string): Promise<string> {
+    const { privy } = await this.walletOf(userId);
+    const solana = await this.solanaOf(userId);
+    const signed = await this.call(() =>
+      privy.wallets().solana().signTransaction(solana.id, { transaction }),
+    );
+    return signed.signed_transaction;
+  }
+
+  /**
+   * Signs EIP-712 typed data with the user's EVM wallet (a CoW order or
+   * its cancellation), without sending anything. The wallet's policy lets
+   * it sign only for CoW's settlement contract on CoW's networks: Privy
+   * refuses anything else.
+   */
+  async signTypedData(
+    userId: string,
+    typed: {
+      domain: Record<string, unknown>;
+      types: Record<string, readonly { name: string; type: string }[]>;
+      primaryType: string;
+      message: Record<string, unknown>;
+    },
+  ): Promise<`0x${string}`> {
+    await this.policyCurrent(userId);
+    const { privy, id } = await this.walletOf(userId);
+    const signed = await this.call(() =>
+      privy
+        .wallets()
+        .ethereum()
+        .signTypedData(id, {
+          params: {
+            typed_data: {
+              domain: typed.domain,
+              types: typed.types as Record<
+                string,
+                { name: string; type: string }[]
+              >,
+              primary_type: typed.primaryType,
+              message: typed.message,
+            },
+          },
+        }),
+    );
+    return signed.signature as `0x${string}`;
+  }
+
+  /** Brings the wallet's policy up to date if it's older than makbots' (POLICY_VERSION). */
+  private async policyCurrent(userId: string) {
+    const { policyVersion } = (await this.row(userId))
+      .settings as PrivySettings;
+    if (policyVersion === POLICY_VERSION) return;
+    await this.applyPolicy(userId);
+  }
+
+  /** Puts makbots' policy (as it is now) on the user's EVM wallet, and notes its version. */
+  private async applyPolicy(
+    userId: string,
+    call: <T>(run: () => Promise<T>) => Promise<T> = (run) => this.call(run),
+  ) {
+    const { privy, id } = await this.walletOf(userId);
+    await call(async () =>
+      privy.wallets().update(id, { policy_ids: [(await policyIn(privy)).id] }),
+    );
+    // Read again: what else is in settings may have changed meanwhile.
+    const row = await this.row(userId);
+    await this.prisma.connection.update({
+      where: { id: row.id },
+      data: {
+        settings: {
+          ...(row.settings as PrivySettings),
+          policyVersion: POLICY_VERSION,
+        },
+      },
+    });
+  }
+
+  /**
+   * The user's own addresses in their Privy app, from what's kept (no call
+   * to Privy): where money they move to themselves can land. None when the
+   * wallet isn't connected.
+   */
+  async addresses(
+    userId: string,
+  ): Promise<{ evm: string; solana?: string; tron?: string } | undefined> {
     const row = await this.prisma.connection.findUnique({
       where: { userId_provider: { userId, provider: 'privy' } },
-      select: { externalId: true, accountEmail: true },
     });
-    if (!row?.externalId) throw new NotConnectedError('privy');
-    return { id: row.externalId, address: row.accountEmail };
+    if (!row?.externalId || !row.encryptedAccessToken || !row.accountEmail)
+      return undefined;
+    const settings = row.settings as PrivySettings;
+    return {
+      evm: row.accountEmail,
+      solana: settings.solana?.address,
+      tron: settings.tron?.address,
+    };
   }
 
-  private privy(): PrivyClient {
-    if (!privyConfigured())
-      throw new ServiceUnavailableException(
-        "Wallets aren't set up on this server yet.",
-      );
-    return (this.client ??= new PrivyClient({
-      appId: process.env.PRIVY_APP_ID!,
-      appSecret: process.env.PRIVY_APP_SECRET!,
-      // Looked up on each call (tests stand in for Privy there).
-      fetch: (input, init) => globalThis.fetch(input, init),
-      timeout: 20_000,
-    }));
+  private async row(userId: string) {
+    const row = await this.prisma.connection.findUnique({
+      where: { userId_provider: { userId, provider: 'privy' } },
+    });
+    if (!row?.externalId || !row.encryptedAccessToken)
+      throw new NotConnectedError('privy');
+    return row;
   }
 
-  /** Privy's refusals (a policy, too little to pay the fee) go to the agent to explain. */
-  private async call<T>(run: () => Promise<T>): Promise<T> {
+  /** The user's wallet, and a client for their Privy app. */
+  private async walletOf(userId: string) {
+    const row = await this.row(userId);
+    const { appId } = row.settings as PrivySettings;
+    return {
+      privy: client(appId, this.secrets.decrypt(row.encryptedAccessToken!)),
+      id: row.externalId!,
+      address: row.accountEmail,
+    };
+  }
+
+  /** Connecting: keys Privy turns down are the user's to fix. */
+  private async keysCall<T>(run: () => Promise<T>): Promise<T> {
     try {
       return await run();
     } catch (error) {
-      if (error instanceof APIError && error.status && error.status < 500)
-        throw new IntegrationApiError(
-          error.status,
-          `The wallet couldn't do that: ${errorText(error)}`,
+      if (
+        error instanceof APIError &&
+        (error.status === 401 || error.status === 403)
+      )
+        throw new BadRequestException(
+          "Privy didn't accept that app ID and secret. Check both in your Privy dashboard.",
         );
+      if (error instanceof APIError && error.status && error.status < 500)
+        throw new BadRequestException(`Privy refused it: ${errorText(error)}`);
       throw error;
     }
   }
+
+  /** Privy's refusals (a policy, too little to pay the fee, keys revoked) go to the agent to explain. */
+  async call<T>(
+    run: () => Promise<T>,
+    /** A clearer message for a refusal, when there is one (a send's fees). */
+    explain?: (text: string) => string | undefined,
+  ): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (
+        error instanceof APIError &&
+        (error.status === 401 || error.status === 403)
+      )
+        throw new IntegrationApiError(
+          error.status,
+          "Privy no longer accepts the wallet's keys (the app secret may have been changed). The user can enter them again in Apps → Wallet.",
+        );
+      if (error instanceof APIError && error.status && error.status < 500) {
+        const text = errorText(error);
+        throw new IntegrationApiError(
+          error.status,
+          explain?.(text) ?? `The wallet couldn't do that: ${text}`,
+        );
+      }
+      throw error;
+    }
+  }
+}
+
+/**
+ * What a wallet holds of some assets on one chain: one call per asset. The
+ * SDK sends a list as "eth,usdc", which Privy's API turns down.
+ */
+async function balancesOn(
+  privy: PrivyClient,
+  walletId: string,
+  chain: string,
+  assets: string[],
+) {
+  const found = await Promise.all(
+    assets.map((asset) =>
+      privy.wallets().balance.get(walletId, {
+        asset: asset as PrivyWallets.WalletAsset,
+        chain,
+      }),
+    ),
+  );
+  return { balances: found.flatMap((f) => f.balances) };
+}
+
+/** A client for one user's Privy app. */
+function client(appId: string, appSecret: string): PrivyClient {
+  return new PrivyClient({
+    appId,
+    appSecret,
+    // Looked up on each call (tests stand in for Privy there).
+    fetch: (input, init) => globalThis.fetch(input, init),
+    timeout: 20_000,
+  });
+}
+
+/** How long a Privy action's transaction is waited for: up to about 15 seconds. */
+const ACTION_WAITS = 10;
+const ACTION_WAIT_MS = 1_500;
+
+const CHAIN_NAMES: Record<OtherChain, string> = {
+  solana: 'Solana',
+  sui: 'Sui',
+  tron: 'Tron',
+};
+
+/** The user's wallet on a non-EVM chain in their Privy app: found again, or made. */
+async function walletIn(
+  privy: PrivyClient,
+  userId: string,
+  chain: OtherChain,
+): Promise<ChainWallet> {
+  const externalId = `makbots-${userId}-${chain}`;
+  for await (const found of privy
+    .wallets()
+    .list({ external_id: externalId, chain_type: chain }))
+    return { id: found.id, address: found.address };
+  const made = await privy.wallets().create({
+    chain_type: chain,
+    external_id: externalId,
+    display_name: `makbots (${CHAIN_NAMES[chain]})`,
+    // Two clicks on "Connect" make one wallet.
+    idempotency_key: `makbots-${chain}-${userId}`,
+  });
+  return { id: made.id, address: made.address };
+}
+
+const POLICY_NAME = 'makbots: its networks only';
+
+/**
+ * The wallet's policy in the user's app: it may send only on makbots'
+ * networks. One per app, kept up to date: found again by its name and its
+ * networks updated (connecting again, or new keys), else made.
+ */
+async function policyIn(privy: PrivyClient) {
+  const rules = [
+    {
+      name: "Send only on makbots' networks",
+      method: 'eth_sendTransaction' as const,
+      action: 'ALLOW' as const,
+      conditions: [
+        {
+          field_source: 'ethereum_transaction' as const,
+          field: 'chain_id' as const,
+          operator: 'in' as const,
+          value: WALLET_NETWORKS.map((n) => String(n.chainId)),
+        },
+      ],
+    },
+    // Privy's transfer action (Privy Bridge) needs a rule of its own.
+    {
+      name: "Bridge only from makbots' networks",
+      method: 'transfer' as const,
+      action: 'ALLOW' as const,
+      conditions: [
+        {
+          field_source: 'action_request_body' as const,
+          field: 'source.chain',
+          operator: 'in' as const,
+          value: WALLET_NETWORKS.filter((n) => !n.testnet).map((n) => n.key),
+        },
+      ],
+    },
+    // Typed data (EIP-712) only for CoW Protocol's settlement contract, on
+    // its networks: orders and their cancellations.
+    {
+      name: 'Sign only CoW Protocol orders',
+      method: 'eth_signTypedData_v4' as const,
+      action: 'ALLOW' as const,
+      conditions: [
+        {
+          field_source: 'ethereum_typed_data_domain' as const,
+          field: 'verifyingContract' as const,
+          operator: 'in' as const,
+          value: [COW_SETTLEMENT, COW_SETTLEMENT.toLowerCase()],
+        },
+        {
+          field_source: 'ethereum_typed_data_domain' as const,
+          field: 'chainId' as const,
+          operator: 'in' as const,
+          value: COW_CHAIN_IDS.map(String),
+        },
+      ],
+    },
+  ];
+  for await (const found of privy.policies().list())
+    if (found.name === POLICY_NAME && found.chain_type === 'ethereum')
+      return privy.policies()._update(found.id, { rules });
+  return privy.policies().create({
+    version: '1.0',
+    name: POLICY_NAME,
+    chain_type: 'ethereum',
+    rules,
+  });
 }
 
 /** An ERC-20 transfer(to, amount) call. */
@@ -196,4 +886,39 @@ function errorText(error: APIError): string {
     { error?: unknown; message?: unknown } | undefined;
   const text = body?.error ?? body?.message;
   return typeof text === 'string' ? text : 'Privy refused the request.';
+}
+
+/** Privy turned the request down (a 4xx) for a reason matching `reason`. */
+function refused(error: unknown, reason: RegExp) {
+  return (
+    error instanceof APIError &&
+    !!error.status &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    reason.test(errorText(error))
+  );
+}
+
+/**
+ * Privy's refusal of a send, said so the user knows what to do: too little
+ * for the network fee, with fee sponsorship (set up in the Privy dashboard)
+ * not covering it, or the app out of gas credits. Undefined when it's about
+ * something else.
+ */
+export function feeRefusal(
+  text: string,
+  network: WalletNetwork,
+): string | undefined {
+  const said = ` (Privy said: ${text})`;
+  const coin = network.native.symbol;
+  const sponsorship = `turn on fee sponsorship in their Privy app (${PRIVY_FEE_SETTINGS}): "Sponsor gas fees" (the Privy app pays, from its gas credits) or "Custom gas payment tokens" with USDC on ${network.name} (the wallet pays in USDC)`;
+  if (/gas credits/i.test(text))
+    return `The user's Privy app is out of gas credits to pay network fees. They can add credits in the Privy dashboard under Billing, or send a little ${coin} to the wallet on ${network.name}. Nothing was sent.${said}`;
+  if (/insufficient funds/i.test(text))
+    return network.testnet
+      ? undefined
+      : `The wallet doesn't hold enough on ${network.name} for this and its network fee. The user can send a little ${coin} there, or ${sponsorship}. Nothing was sent.${said}`;
+  if (/sponsor|gas payment|paymaster/i.test(text))
+    return `The wallet has too little ${coin} on ${network.name} for the network fee, and the user's Privy app isn't set up to cover it there. The user can send a little ${coin} there, or ${sponsorship}. Nothing was sent.${said}`;
+  return undefined;
 }

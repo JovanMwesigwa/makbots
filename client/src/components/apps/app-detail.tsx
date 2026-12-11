@@ -8,10 +8,12 @@ import { CheckIcon, ChevronLeftIcon, CopyIcon, PlusIcon, SearchIcon, ShieldCheck
 
 import { PermissionsCard, useGrants, type IntegrationKey } from "@/components/apps/agent-access"
 import { AltanaSettingsPanel } from "@/components/apps/altana-settings"
-import { APPS, AppIcon, CATEGORIES, LIVE_APPS, PROVIDER_NAMES, connectionOf } from "@/components/apps/apps-catalog"
+import { PrivyKeysForm, PrivyWalletPanel } from "@/components/apps/privy-settings"
+import { APPS, AppIcon, CATEGORIES, LIVE_APPS, PROVIDER_NAMES, connectionOf, walletBrand } from "@/components/apps/apps-catalog"
 import { ChainLogo } from "@/components/apps/crypto-logos"
 import { useConnectApp } from "@/components/apps/use-connect-app"
 import { SchedulesCenter } from "@/components/apps/schedules-center"
+import { SlackSetup } from "@/components/apps/slack-setup"
 import { TelegramSetup } from "@/components/apps/telegram-setup"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useWorkspace } from "@/components/agents/use-workspace"
@@ -33,7 +35,7 @@ import { toast } from "@/components/ui/toast"
 import { useAnimation } from "@/hooks/use-animation"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
-import type { Agent, AppInfo } from "@/lib/api/types"
+import type { Agent, AppInfo, Connection } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 
@@ -64,8 +66,9 @@ export function AppDetail({ appKey }: { appKey: string }) {
   const providerName = provider ? PROVIDER_NAMES[provider] : "the"
   /** The wallet: made here, not signed in to; its account is an address. */
   const isWallet = provider === "privy" || provider === "altana"
-  /** An app that runs on the Altana wallet (Uniswap, Aave): the wallet is managed in Altana. */
-  const onAltana = provider === "altana" && appKey !== "altana"
+  /** An app that comes with another's account (Privy Bridge, Uniswap): set up and managed there. */
+  const host = app?.runsOn
+  const hostName = host ? walletBrand(host).name : ""
   const copyAddress = async () => {
     if (!connection) return
     try {
@@ -160,7 +163,9 @@ export function AppDetail({ appKey }: { appKey: string }) {
 
           <Networks appKey={app.key} />
 
-          {provider && (
+          {app.wallets ? (
+            <WalletsUsed app={app} connections={connections.data} />
+          ) : provider && appKey !== "slack" && (
             <section className="flex flex-col gap-3" aria-labelledby="account">
               <h2 id="account" className="t-label text-g-1">
                 Account
@@ -184,16 +189,16 @@ export function AppDetail({ appKey }: { appKey: string }) {
                   <span className="t-side text-g-3">
                     {isWallet
                       ? connection
-                        ? onAltana
-                          ? "Your Altana wallet"
+                        ? host
+                          ? `Uses your ${hostName} wallet: nothing else to set up.`
                           : provider === "altana"
                             ? "Same address on every network"
-                            : `Your wallet on ${connection.network ?? "Base"}. Send ETH or USDC to this address to fund it. Every agent you allow uses this same wallet.`
-                        : onAltana
-                          ? "Swaps use your Altana wallet. Create it first."
+                            : "Your wallet in your own Privy app. The same address on every network: send to it to fund it. Every agent you allow uses this same wallet."
+                        : host
+                          ? `${app.name} uses your ${hostName} wallet. Set that up first.`
                           : provider === "altana"
                             ? "One wallet for all your agents, secured by your passkey"
-                            : "Create your wallet so agents can hold and send money. One wallet, shared by the agents you allow."
+                            : "Connect your own Privy app so agents can hold and send money. The wallet stays in your Privy app, not with makbots."
                       : connection
                         ? "Your own account. Each person connects theirs: agents use the account of whoever they're working for."
                         : account
@@ -201,9 +206,13 @@ export function AppDetail({ appKey }: { appKey: string }) {
                           : `Connect your ${providerName} account ${app.connectReason ?? "so agents can use it"}.`}
                   </span>
                 </div>
-                {onAltana && connection ? (
-                  <Button variant="secondary" nativeButton={false} render={<Link href="/apps/altana" />}>
-                    Open Altana
+                {host && (connection || provider === "privy") ? (
+                  <Button
+                    variant={connection ? "secondary" : "default"}
+                    nativeButton={false}
+                    render={<Link href={`/apps/${host}`} />}
+                  >
+                    {connection ? `Open ${hostName} wallet` : `Set up ${hostName} wallet`}
                   </Button>
                 ) : isWallet && connection ? (
                   <Button variant="secondary" onClick={() => void copyAddress()}>
@@ -214,7 +223,7 @@ export function AppDetail({ appKey }: { appKey: string }) {
                   <Button variant="secondary" nativeButton={false} render={<a href={connection.manageUrl} />}>
                     Choose repositories
                   </Button>
-                ) : (
+                ) : provider === "privy" ? null : (
                   <Button
                     variant={connection ? "secondary" : "default"}
                     disabled={leaving || connectApp.isPending || connections.isPending}
@@ -230,6 +239,9 @@ export function AppDetail({ appKey }: { appKey: string }) {
                   <AltanaSettingsPanel />
                 </div>
               )}
+              {appKey === "wallet" && !connections.isPending && (
+                <div className="pt-3">{connection ? <PrivyWalletPanel /> : <PrivyKeysForm />}</div>
+              )}
             </section>
           )}
 
@@ -238,13 +250,18 @@ export function AppDetail({ appKey }: { appKey: string }) {
           ) : app.key === "telegram" ? (
             <TelegramSetup />
           ) : (
-            <GrantAccess
-              integration={app.key as IntegrationKey}
-              appName={app.name}
-              connected={!!connection}
-              agents={workspace.agents}
-            />
+            <>
+              {app.key === "slack" && <SlackSetup />}
+              <GrantAccess
+                integration={app.key as IntegrationKey}
+                appName={app.name}
+                connected={!!connection}
+                agents={workspace.agents}
+              />
+            </>
           )}
+
+
         </div>
       </div>
 
@@ -253,8 +270,9 @@ export function AppDetail({ appKey }: { appKey: string }) {
           <Button nativeButton={false} render={<Link href="/apps" />}>
             Done
           </Button>
-          {/* Altana's wallet is deleted under its settings. */}
-          {connection && provider !== "altana" && (
+          {/* Altana's wallet is deleted under its settings; an app on another's account goes with it. */}
+          {/* Slack is disconnected under its own setup. */}
+          {connection && provider !== "altana" && provider !== "slack" && !host && (
             <AlertDialog>
               <AlertDialogTrigger render={<Button variant="secondary" disabled={disconnect.isPending} />}>
                 {disconnect.isPending && <Spinner data-icon="inline-start" />}
@@ -264,7 +282,9 @@ export function AppDetail({ appKey }: { appKey: string }) {
                 <AlertDialogHeader>
                   <AlertDialogTitle>{isWallet ? "Disconnect the wallet?" : `Disconnect ${connection.accountEmail}?`}</AlertDialogTitle>
                   <AlertDialogDescription>
-                    {isWallet ? (
+                    {provider === "privy" ? (
+                      "Agents lose the wallet at once, and makbots deletes your Privy keys. The wallet and its money stay in your Privy app: connecting it again brings back the same one."
+                    ) : isWallet ? (
                       "Agents lose the wallet at once. The wallet and its money stay yours: connecting again brings back the same one."
                     ) : (
                       <>
@@ -391,6 +411,42 @@ function Networks({ appKey }: { appKey: string }) {
         {sorted.map((c) => (
           <NetworkChip key={c.key} chain={c} />
         ))}
+      </ul>
+    </section>
+  )
+}
+
+/**
+ * The wallets an app comes with, when it works with more than one (Relay:
+ * Altana's or Privy's): each one, set up or not, and where to open it.
+ */
+function WalletsUsed({ app, connections }: { app: { name: string; wallets?: string[] }; connections: Connection[] | undefined }) {
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby="wallets">
+      <h2 id="wallets" className="t-label text-g-1">
+        Wallets
+      </h2>
+      <p className="t-side text-g-3">
+        {app.name} works from whichever of these wallets is on the network: nothing else to set up.
+      </p>
+      <ul className="flex flex-col">
+        {(app.wallets ?? []).map((key) => {
+          const brand = walletBrand(key)
+          const live = LIVE_APPS[key]
+          const connected = live && connections?.some((c) => c.provider === live.provider)
+          return (
+            <li key={key} className="flex items-center gap-3 border-border/60 py-3 not-last:border-b">
+              <AppIcon appKey={brand.appKey} tile className="size-8 [&_svg]:size-4" />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="t-label text-g-1">{brand.name} wallet</span>
+                <span className="t-side text-g-3">{connected ? "Set up" : "Not set up yet"}</span>
+              </div>
+              <Button variant="secondary" size="sm" nativeButton={false} render={<Link href={`/apps/${key}`} />}>
+                {connected ? "Open" : "Set up"}
+              </Button>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

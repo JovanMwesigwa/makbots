@@ -9,6 +9,8 @@ import type { Integration } from '../integration.js';
 export const ALTANA = {
   key: 'altana',
   name: 'Altana',
+  about:
+    'a passkey smart wallet on the EVM networks the user turns on in the Altana app (such as Celo and BNB Chain); no Solana',
   category: 'wallet',
   provider: 'altana',
   // Nothing to sign in to: the wallet is the user's passkey.

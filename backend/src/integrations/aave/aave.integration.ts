@@ -1,19 +1,21 @@
-import { CHAIN_KEYS } from '../altana/altana-network.js';
 import type { Integration } from '../integration.js';
-import { AAVE } from './aave-network.js';
+import { networksOf } from '../wallets/dapp.js';
+import { AAVE_DAPP } from './aave-network.js';
 
 /**
  * Aave: agents lend the user's tokens to earn interest, and borrow against
- * them, from their Altana wallet. No account of its own: it goes through the wallet (provider
- * "altana"), and a supply spends from the same key and caps as a payment.
+ * them, from any of their wallets on a network Aave runs on. No account of
+ * its own: it goes through the wallet (provider "altana", or "privy"), and
+ * on Altana a supply spends from the same key and caps as a payment.
  */
 export const AAVE_APP = {
   key: 'aave',
   name: 'Aave',
   category: 'dapp',
-  // Where it's deployed, among the wallet's networks.
-  chains: CHAIN_KEYS.filter((k) => AAVE[k]),
+  // Where it's deployed, among the wallets' networks.
+  chains: networksOf(AAVE_DAPP),
   provider: 'altana',
+  alsoVia: ['privy'],
   scopes: [],
   permissions: [
     {

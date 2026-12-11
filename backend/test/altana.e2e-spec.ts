@@ -51,7 +51,23 @@ import {
   TEXTILE,
 } from '../src/integrations/textile/textile-network.js';
 import { TextileApi } from '../src/integrations/textile/textile.api.js';
-import { encodeFunctionData, erc20Abi, toFunctionSelector } from 'viem';
+import { AaveChain, POOL_ABI } from '../src/integrations/aave/aave.chain.js';
+import {
+  ROUTER_ABI,
+  UniswapChain,
+} from '../src/integrations/uniswap/uniswap.chain.js';
+import { RelayApi } from '../src/integrations/relay/relay.api.js';
+import {
+  RELAY_APPROVAL_PROXY,
+  RELAY_DEPOSITORY,
+} from '../src/integrations/relay/relay-network.js';
+import {
+  decodeFunctionData,
+  encodeFunctionData,
+  erc20Abi,
+  parseAbi,
+  toFunctionSelector,
+} from 'viem';
 
 /** A plain transfer of the network's coin (the account's empty-calldata selector). */
 const NATIVE_TRANSFER = '0xe0e0e0e0';
@@ -87,6 +103,14 @@ const AAVE_USDC = '0x6666666666666666666666666666666666666666';
 const BNB_USDT = '0x337610d27c682E347C9cD60BD4b3b107C9d34dDd';
 const CNGN = '0x8a078b182bA9649c03982c2a80CDcc81cdc99dA8';
 const REACTOR = TEXTILE.bnb_testnet!.reactor;
+const CELO_USDC = '0xcebA9300f2b948710d2653dD7B07f33A8B32118C';
+const CELO_USDT = '0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e';
+const PROXY_ABI = parseAbi([
+  'function transferAndMulticall(address[] tokens, uint256[] amounts, (address target, bool allowFailure, uint256 value, bytes callData)[] calls, address refundTo, address nftRecipient, bytes metadata)',
+]);
+const DEPOSIT_ABI = parseAbi([
+  'function depositErc20(address depositor, address token, uint256 amount, bytes32 id)',
+]);
 
 interface Lent {
   kind: 'supply' | 'withdraw' | 'borrow' | 'repay';
@@ -153,6 +177,12 @@ describe('Altana (e2e)', () => {
   /** Thousandths of the pool's price a USDC to WETH swap gets (a moved price is lower). */
   let priceFactor = 995n;
   const real = new AltanaChain();
+  const stable = (t: Token) => t.symbol === 'USDC' || t.symbol === 'USDT';
+  /** How a swap run before sending comes out: as quoted, short of the minimum, taking another token, or not run at all. */
+  let simulated: 'ok' | 'short' | 'drain' | 'down' = 'ok';
+  let simulations = 0;
+  /** The last same-chain swap Relay quoted: what goes in, and what comes out. */
+  let relaySwap = { tokenIn: '', tokenOut: '', units: 0n, out: 0n };
   const chain = {
     newSessionKey: () => real.newSessionKey(),
     balances: async (
@@ -207,35 +237,6 @@ describe('Altana (e2e)', () => {
       });
       return { callsId: TX, transactionHash: TX, status: 'CONFIRMED' as const };
     },
-    // 1 WETH for 2000 USDC (for USDC to WETH), in the 0.05% pool: a swap this size moves
-    // the price 0.5%, a tiny one not at all.
-    quote: async (
-      _c: AltanaChainInfo,
-      _u: UniswapDeployment,
-      tokenIn: Token,
-      tokenOut: Token,
-      amountIn: bigint,
-    ) =>
-      // No pool with MAK.
-      tokenIn.symbol !== 'MAK' && tokenOut.symbol !== 'MAK'
-        ? {
-            amountOut: (amountIn * 10n ** 12n * priceFactor) / 2000n / 1000n,
-            fee: 500,
-            gasEstimate: 100_000n,
-          }
-        : null,
-    quoteAt: async (
-      _c: AltanaChainInfo,
-      _u: UniswapDeployment,
-      _in: Token,
-      _out: Token,
-      amountIn: bigint,
-      fee: number,
-    ) => ({
-      amountOut: (amountIn * 10n ** 12n) / 2000n,
-      fee,
-      gasEstimate: 100_000n,
-    }),
     gasPrice: async () => 1_000_000_000n,
     // The wallet is agent 7 in each registry; agent 8 is someone else's.
     agentOwner: async (_c: AltanaChainInfo, _r: string, agentId: bigint) =>
@@ -244,32 +245,149 @@ describe('Altana (e2e)', () => {
         : agentId === 8n
           ? '0x2222222222222222222222222222222222222222'
           : null,
+    simulate: async (
+      _c: AltanaChainInfo,
+      _wallet: string,
+      calls: { to: string; data: `0x${string}` }[],
+    ) => {
+      simulations++;
+      if (simulated === 'down') throw new Error('eth_simulateV1 unsupported');
+      // What a deposit after the swap (a bridge swapping first) takes of what it got.
+      const deposited = calls
+        .filter((c) => c.to.toLowerCase() === RELAY_DEPOSITORY.toLowerCase())
+        .reduce(
+          (sum, c) =>
+            sum +
+            (decodeFunctionData({ abi: DEPOSIT_ABI, data: c.data })
+              .args[2] as bigint),
+          0n,
+        );
+      return {
+        ok: true,
+        changes: {
+          [relaySwap.tokenIn.toLowerCase()]: -relaySwap.units,
+          [relaySwap.tokenOut.toLowerCase()]:
+            (simulated === 'short' ? relaySwap.out / 2n : relaySwap.out) -
+            deposited,
+          ...(simulated === 'drain' && { [WETH.toLowerCase()]: -1n }),
+        },
+      };
+    },
     sendCalls: async (
       c: AltanaChainInfo,
       _stored: SerializedSession,
       _pk: `0x${string}`,
-      calls: { to: string; data: string }[],
+      calls: { to: string; data: `0x${string}` }[],
     ) => {
-      settled.push({ chain: c.key, calls });
+      // Uniswap's: the router's swap.
+      const router = UNISWAP[c.key]?.router.toLowerCase();
+      const swapCall = calls.find((x) => x.to.toLowerCase() === router);
+      if (swapCall) {
+        const [p] = decodeFunctionData({
+          abi: ROUTER_ABI,
+          data: swapCall.data,
+        }).args;
+        swaps.push({
+          chain: c.key,
+          tokenIn: { address: p.tokenIn } as Token,
+          tokenOut: { address: p.tokenOut } as Token,
+          fee: p.fee,
+          amountIn: p.amountIn,
+          minOut: p.amountOutMinimum,
+          recipient: p.recipient,
+        });
+        return {
+          callsId: TX,
+          transactionHash: TX,
+          status: 'CONFIRMED' as const,
+        };
+      }
+      // Aave's: what was lent or taken out, and what the Pool could take.
+      const pool = AAVE[c.key]?.pool.toLowerCase();
+      const call = calls.find((x) => x.to.toLowerCase() === pool);
+      if (!call) {
+        settled.push({ chain: c.key, calls });
+        return {
+          callsId: TX,
+          transactionHash: TX,
+          status: 'CONFIRMED' as const,
+        };
+      }
+      const { functionName, args } = decodeFunctionData({
+        abi: POOL_ABI,
+        data: call.data,
+      });
+      const approve = calls.find((x) => x !== call);
+      const allowance = approve
+        ? (decodeFunctionData({ abi: erc20Abi, data: approve.data })
+            .args[1] as bigint)
+        : undefined;
+      const [asset, units] = args as unknown as [string, bigint];
+      const to = (
+        functionName === 'withdraw'
+          ? args[2]
+          : functionName === 'borrow'
+            ? args[4]
+            : args[functionName === 'supply' ? 2 : 3]
+      ) as string;
+      lent.push({
+        kind: functionName as Lent['kind'],
+        chain: c.key,
+        token: { address: asset } as Token,
+        amount: units,
+        to,
+        ...(functionName === 'repay' && { allowance }),
+      });
       return { callsId: TX, transactionHash: TX, status: 'CONFIRMED' as const };
     },
-    swap: async (
-      c: AltanaChainInfo,
-      _stored: SerializedSession,
-      _pk: `0x${string}`,
+  };
+
+  const uniswapChain = {
+    // 1 WETH for 2000 USDC (for USDC to WETH), in the 0.05% pool: a swap this size moves
+    // the price 0.5%, a tiny one not at all.
+    quote: async (
+      _client: unknown,
       _u: UniswapDeployment,
-      trade: Omit<Swapped, 'chain'>,
-    ) => {
-      swaps.push({ chain: c.key, ...trade });
-      return { callsId: TX, transactionHash: TX, status: 'CONFIRMED' as const };
-    },
-    // Aave has a USDC market (3% a year to supply, 5% to borrow, 82.5% of
-    // it can be borrowed against), none for MAK.
-    aaveReserve: async (
-      _c: AltanaChainInfo,
-      _a: AaveDeployment,
-      asset: string,
+      tokenIn: Token,
+      tokenOut: Token,
+      amountIn: bigint,
     ) =>
+      // Stablecoins: 1 for 1, less 0.3%.
+      stable(tokenIn) && stable(tokenOut)
+        ? {
+            amountOut: (amountIn * 997n) / 1000n,
+            fee: 100,
+            gasEstimate: 100_000n,
+          }
+        : // No pool with MAK.
+          tokenIn.symbol !== 'MAK' && tokenOut.symbol !== 'MAK'
+          ? {
+              amountOut: (amountIn * 10n ** 12n * priceFactor) / 2000n / 1000n,
+              fee: 500,
+              gasEstimate: 100_000n,
+            }
+          : null,
+    quoteAt: async (
+      _client: unknown,
+      _u: UniswapDeployment,
+      _in: Token,
+      _out: Token,
+      amountIn: bigint,
+      fee: number,
+    ) => ({
+      amountOut:
+        stable(_in) && stable(_out)
+          ? amountIn
+          : (amountIn * 10n ** 12n) / 2000n,
+      fee,
+      gasEstimate: 100_000n,
+    }),
+  };
+
+  // Aave has a USDC market (3% a year to supply, 5% to borrow, 82.5% of
+  // it can be borrowed against), none for MAK.
+  const aaveChain = {
+    reserve: async (_client: unknown, _a: AaveDeployment, asset: string) =>
       aaveMarkets.some((m) => m.toLowerCase() === asset.toLowerCase())
         ? {
             aToken: A_USDC,
@@ -284,73 +402,9 @@ describe('Altana (e2e)', () => {
             paused: false,
           }
         : null,
-    aaveSupply: async (
-      c: AltanaChainInfo,
-      _stored: SerializedSession,
-      _pk: `0x${string}`,
-      _a: AaveDeployment,
-      supply: { token: Token; amount: bigint; onBehalfOf: string },
-    ) => {
-      lent.push({
-        kind: 'supply',
-        chain: c.key,
-        token: supply.token,
-        amount: supply.amount,
-        to: supply.onBehalfOf,
-      });
-      return { callsId: TX, transactionHash: TX, status: 'CONFIRMED' as const };
-    },
-    aaveAccount: async () => position,
+    account: async () => position,
     // A dollar a USDC.
-    aavePrice: async () => usd(1),
-    aaveBorrow: async (
-      c: AltanaChainInfo,
-      _stored: SerializedSession,
-      _pk: `0x${string}`,
-      _a: AaveDeployment,
-      loan: { token: Token; amount: bigint; onBehalfOf: string },
-    ) => {
-      lent.push({
-        kind: 'borrow',
-        chain: c.key,
-        token: loan.token,
-        amount: loan.amount,
-        to: loan.onBehalfOf,
-      });
-      return { callsId: TX, transactionHash: TX, status: 'CONFIRMED' as const };
-    },
-    aaveRepay: async (
-      c: AltanaChainInfo,
-      _stored: SerializedSession,
-      _pk: `0x${string}`,
-      _a: AaveDeployment,
-      r: {
-        token: Token;
-        amount: bigint;
-        allowance: bigint;
-        onBehalfOf: string;
-      },
-    ) => {
-      lent.push({
-        kind: 'repay',
-        chain: c.key,
-        token: r.token,
-        amount: r.amount,
-        to: r.onBehalfOf,
-        allowance: r.allowance,
-      });
-      return { callsId: TX, transactionHash: TX, status: 'CONFIRMED' as const };
-    },
-    aaveWithdraw: async (
-      c: AltanaChainInfo,
-      _stored: SerializedSession,
-      _pk: `0x${string}`,
-      _a: AaveDeployment,
-      withdrawal: { token: Token; amount: bigint; to: string },
-    ) => {
-      lent.push({ kind: 'withdraw', chain: c.key, ...withdrawal });
-      return { callsId: TX, transactionHash: TX, status: 'CONFIRMED' as const };
-    },
+    price: async () => usd(1),
   };
 
   const http = () => request(app.getHttpServer());
@@ -536,6 +590,123 @@ describe('Altana (e2e)', () => {
     },
   };
 
+  // Relay's API: 99.6% arrives, $0.041 in fees, in 2 seconds; `relayTamper`
+  // changes the deposit it hands back, `relayFactor` the price.
+  let relayFactor = 996n;
+  let relayTamper: 'depositor' | 'target' | 'swap' | undefined;
+  let relayQuotes: Record<string, unknown>[] = [];
+  const relay = {
+    configured: () => true,
+    quote: async (b: {
+      user: string;
+      originChainId: number;
+      destinationChainId: number;
+      originCurrency: string;
+      destinationCurrency: string;
+      amount: string;
+    }) => {
+      relayQuotes.push(b);
+      const units = BigInt(b.amount);
+      if (b.originChainId === b.destinationChainId) {
+        // A swap on one chain: 99.8% of it, through the approval proxy.
+        const out = (units * 998n) / 1000n;
+        relaySwap = {
+          tokenIn: b.originCurrency,
+          tokenOut: b.destinationCurrency,
+          units,
+          out,
+        };
+        const user = b.user as `0x${string}`;
+        return {
+          requestId: '0xswap',
+          steps: [
+            {
+              id: 'approve',
+              data: {
+                to: b.originCurrency,
+                data: encodeFunctionData({
+                  abi: erc20Abi,
+                  functionName: 'approve',
+                  args: [RELAY_APPROVAL_PROXY, units],
+                }),
+                value: '0',
+                chainId: b.originChainId,
+              },
+            },
+            {
+              id: 'swap',
+              data: {
+                to: RELAY_APPROVAL_PROXY,
+                data: encodeFunctionData({
+                  abi: PROXY_ABI,
+                  args: [
+                    [b.originCurrency as `0x${string}`],
+                    [units],
+                    [],
+                    relayTamper === 'depositor' ? FRIEND : user,
+                    user,
+                    '0x',
+                  ],
+                }),
+                value: '0',
+                chainId: b.originChainId,
+              },
+            },
+          ],
+          fees: { platform: { usd: '0.001' } },
+          details: { currencyOut: { amount: out.toString() } },
+        };
+      }
+      const deposit = {
+        to: relayTamper === 'target' ? FRIEND : RELAY_DEPOSITORY,
+        data:
+          relayTamper === 'swap' ||
+          b.originCurrency.toLowerCase() === CELO_USDT.toLowerCase()
+            ? `0xf9e4bab4${'00'.repeat(96)}`
+            : encodeFunctionData({
+                abi: DEPOSIT_ABI,
+                args: [
+                  (relayTamper === 'depositor'
+                    ? FRIEND
+                    : b.user) as `0x${string}`,
+                  b.originCurrency as `0x${string}`,
+                  units,
+                  `0x${'cd'.repeat(32)}`,
+                ],
+              }),
+        value: '0',
+        chainId: b.originChainId,
+      };
+      return {
+        requestId: '0xrequest',
+        steps: [
+          {
+            id: 'approve',
+            kind: 'transaction',
+            data: {
+              to: b.originCurrency,
+              data: encodeFunctionData({
+                abi: erc20Abi,
+                functionName: 'approve',
+                args: [RELAY_DEPOSITORY, units],
+              }),
+              value: '0',
+              chainId: b.originChainId,
+            },
+          },
+          { id: 'deposit', kind: 'transaction', data: deposit },
+        ],
+        fees: { platform: { usd: '0.04' }, app: { usd: '0' } },
+        originGas: { usd: '0.001' },
+        details: {
+          currencyOut: { amount: ((units * relayFactor) / 1000n).toString() },
+          timeEstimate: 2,
+        },
+      };
+    },
+    status: async () => ({ status: 'success' as const, txHashes: [TX] }),
+  };
+
   beforeAll(async () => {
     // Base Sepolia is where Uniswap, Aave and Textile have test deployments:
     // turned on here, though it's coming soon in the app.
@@ -573,12 +744,19 @@ describe('Altana (e2e)', () => {
           published.push({ conversationId, snapshot });
         },
         publishRun: async () => undefined,
+        replyStarted: () => undefined,
         token: async () => ({}),
       })
       .overrideProvider(AltanaChain)
       .useValue(chain)
+      .overrideProvider(AaveChain)
+      .useValue(aaveChain)
+      .overrideProvider(UniswapChain)
+      .useValue(uniswapChain)
       .overrideProvider(TextileApi)
       .useValue(textile)
+      .overrideProvider(RelayApi)
+      .useValue(relay)
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
@@ -590,6 +768,11 @@ describe('Altana (e2e)', () => {
     submitted = [];
     firmFactor = 1000n;
     tamper = undefined;
+    relayFactor = 996n;
+    relayTamper = undefined;
+    relayQuotes = [];
+    simulated = 'ok';
+    simulations = 0;
     sent = [];
     swaps = [];
     lent = [];
@@ -1579,6 +1762,7 @@ describe('Altana (e2e)', () => {
     const [, reply] = await c.settled(id, 2);
     expect(outputs(reply, 'uniswap_list_tokens')[0]).toEqual({
       chain: 'Base Sepolia',
+      wallet: 'Altana',
       youCanSell: [
         { symbol: 'USDC', address: BASE_USDC, walletHolds: '12.5 USDC' },
       ],
@@ -1591,6 +1775,7 @@ describe('Altana (e2e)', () => {
     const [quote, tooMuch] = outputs(reply, 'uniswap_get_quote');
     expect(quote).toEqual({
       chain: 'Base Sepolia',
+      wallet: 'Altana',
       sell: '4 USDC',
       get: 'about 0.00199 WETH',
       rate: '1 USDC ≈ 0.0004975 WETH',
@@ -1882,6 +2067,7 @@ describe('Altana (e2e)', () => {
     const [, reply] = await c.settled(id, 2);
     expect(outputs(reply, 'aave_list_markets')[0]).toEqual({
       chain: 'Base Sepolia',
+      wallet: 'Altana',
       position: {
         supplied: '$0',
         borrowed: '$0',
@@ -2340,6 +2526,465 @@ describe('Altana (e2e)', () => {
         ),
       });
     }
+    expect(settled).toHaveLength(1);
+  });
+
+  it('bridges USDC off Celo with Relay, approved first, its deposit checked before it is sent', async () => {
+    const me = await account('relay');
+    await prisma.agent.update({
+      where: { id: me.agentId },
+      data: { tools: ['altana', 'relay'] },
+    });
+    await connect(me, ['celo']);
+    await as(me.token)
+      .put(`/integrations/relay/grants/${me.agentId}`)
+      .send({ permissions: ['bridge'] })
+      .expect(200);
+    const { body: toGrant } = await as(me.token)
+      .post('/integrations/altana/key')
+      .send({})
+      .expect(201);
+    await as(me.token)
+      .post(`/integrations/altana/key/${toGrant.id as string}/granted`)
+      .send({})
+      .expect(200);
+    await as(me.token)
+      .put(`/integrations/altana/spending/${me.agentId}`)
+      .send({ limit: '5' })
+      .expect(200);
+
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    const move = (to: string, extra: object = {}) => ({
+      from: 'celo',
+      to,
+      asset: 'USDC',
+      amount: '2',
+      ...extra,
+    });
+    const call = (n: string, name: string, input: object) => ({
+      toolCalls: [{ id: n, name, input }],
+    });
+    answers = [
+      call('q-1', 'relay_bridge_quote', move('ethereum')),
+      // No Privy wallet: nowhere of the user's own on Solana.
+      call('q-2', 'relay_bridge_quote', move('solana')),
+      call('q-3', 'relay_bridge_quote', move('base', { recipient: 'nope' })),
+      call('q-4', 'relay_bridge_quote', move('ethereum', { amount: '6' })),
+      call('s-1', 'relay_bridge_send', move('base', { recipient: FRIEND })),
+      'Approve it and it goes.',
+      'Bridged.',
+    ];
+    await c.send(id, 'Move 2 USDC from Celo');
+    const [, reply] = await c.settled(id, 2);
+    const [toEthereum, toSolana, badAddress, overLimit] = outputs(
+      reply,
+      'relay_bridge_quote',
+    );
+    // To its own wallet, the same address on Ethereum.
+    expect(toEthereum).toEqual({
+      from: 'Celo',
+      wallet: 'Altana',
+      to: 'Ethereum',
+      send: '2 USDC',
+      arrives: 'about 1.992 USDC',
+      atLeast: '1.97208 USDC',
+      fees: '$0.04',
+      time: 'about 2 seconds',
+      recipient: WALLET,
+      canBridge: true,
+    });
+    expect(relayQuotes[0]).toMatchObject({
+      user: WALLET,
+      recipient: WALLET,
+      originChainId: 42220,
+      destinationChainId: 1,
+      originCurrency: CELO_USDC,
+      amount: '2000000',
+      slippageTolerance: '100',
+    });
+    expect(toSolana).toEqual({
+      error: expect.stringContaining('no wallet of their own on Solana'),
+    });
+    expect(badAddress).toEqual({ error: `"nope" isn't a Base address.` });
+    expect(overLimit).toMatchObject({
+      canBridge: false,
+      whyNot: [expect.stringContaining('spending limit of 5 USDC')],
+    });
+    const card = outputs(reply, 'relay_bridge_send')[0] as {
+      approvalId: string;
+    };
+    expect(card).toMatchObject({
+      status: 'pending',
+      title: 'Bridge 2 USDC to Base',
+      input: {
+        minOut: '1972080',
+        checkout: {
+          app: 'relay',
+          walletApp: 'altana',
+          from: { key: 'celo', name: 'Celo', family: 'celo', mainnet: true },
+          to: { key: 'base', name: 'Base', family: 'base' },
+          wallet: WALLET,
+          recipient: FRIEND,
+          send: { symbol: 'USDC', amount: '2' },
+          receive: { symbol: 'USDC', amount: '1.992' },
+          minimumReceived: '1.97208 USDC',
+          fees: '$0.04',
+          spendingLimit: '5 a payment',
+        },
+      },
+    });
+    expect(settled).toEqual([]);
+
+    // Approved: quoted again, makbots' own approval of exactly 2 USDC to the
+    // depository and Relay's deposit, as one batch; then it has arrived.
+    await c.decide(id, card.approvalId, { approved: true });
+    const thread = await c.settled(id, 3);
+    expect(settled).toEqual([
+      {
+        chain: 'celo',
+        calls: [
+          {
+            to: CELO_USDC,
+            data: encodeFunctionData({
+              abi: erc20Abi,
+              functionName: 'approve',
+              args: [RELAY_DEPOSITORY, 2_000_000n],
+            }),
+          },
+          expect.objectContaining({ to: RELAY_DEPOSITORY }),
+        ],
+      },
+    ]);
+    expect(outputs(thread[1], 'relay_bridge_send')[0]).toMatchObject({
+      status: 'approved',
+      result: {
+        bridged: {
+          from: 'Celo',
+          to: 'Base',
+          sent: '2 USDC',
+          status: 'arrived',
+          recipient: FRIEND,
+          link: `https://celoscan.io/tx/${TX}`,
+          tracking: 'https://relay.link/transaction/0xrequest',
+        },
+      },
+    });
+
+    // Relay hands back a deposit for someone else, to another contract, or a
+    // swap; then the price falls under the least approved: nothing is sent.
+    for (const [n, what] of [
+      [2, 'depositor'],
+      [3, 'target'],
+      [4, 'swap'],
+      [5, 'price'],
+    ] as const) {
+      await Promise.allSettled(runs.splice(0));
+      answers = [
+        call(
+          `s-${n}`,
+          'relay_bridge_send',
+          move('base', { recipient: FRIEND }),
+        ),
+        'Approve it.',
+        'OK.',
+      ];
+      await c.send(id, 'Again');
+      const turns = await c.settled(id, 3 * n - 1);
+      const again = outputs(turns.at(-1)!, 'relay_bridge_send')[0] as {
+        approvalId: string;
+      };
+      if (what === 'price') relayFactor = 980n;
+      else relayTamper = what;
+      await c.decide(id, again.approvalId, { approved: true });
+      const after = await c.settled(id, 3 * n);
+      relayTamper = undefined;
+      relayFactor = 996n;
+      expect(outputs(after.at(-2)!, 'relay_bridge_send')[0]).toMatchObject({
+        status: 'approved',
+        error: expect.stringContaining(
+          what === 'price' ? 'The price moved' : "isn't a plain deposit",
+        ),
+      });
+    }
+    expect(settled).toHaveLength(1);
+  });
+
+  it('finds the best swap across the apps, then swaps through Relay, checked and run before it is signed', async () => {
+    const me = await account('best-swap');
+    await prisma.agent.update({
+      where: { id: me.agentId },
+      data: { tools: ['altana', 'uniswap', 'relay', 'textile'] },
+    });
+    await connect(me, ['celo']);
+    for (const app of ['uniswap', 'relay'])
+      await as(me.token)
+        .put(`/integrations/${app}/grants/${me.agentId}`)
+        .send({ permissions: ['trade'] })
+        .expect(200);
+    const { body: toGrant } = await as(me.token)
+      .post('/integrations/altana/key')
+      .send({})
+      .expect(201);
+    await as(me.token)
+      .post(`/integrations/altana/key/${toGrant.id as string}/granted`)
+      .send({})
+      .expect(200);
+
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    const trade = { chain: 'celo', from: 'USDT', to: 'USDC', amount: '4' };
+    const call = (n: string, name: string, input: object) => ({
+      toolCalls: [{ id: n, name, input }],
+    });
+    answers = [
+      call('b-1', 'find_best_swap', trade),
+      call('b-2', 'find_best_swap', { ...trade, chain: 'sui' }),
+      call('s-1', 'relay_swap', trade),
+      'Relay gets you the most; approve it and it goes.',
+      'Swapped.',
+    ];
+    await c.send(id, 'Swap 4 USDT for USDC on Celo, the best way');
+    const [, reply] = await c.settled(id, 2);
+    const [best, nowhere] = outputs(reply, 'find_best_swap');
+    // Relay gets the most; Uniswap a little less; Textile has no such pair.
+    expect(best).toMatchObject({
+      best: 'Relay (Altana wallet)',
+      options: [
+        {
+          app: 'Relay',
+          get: 'about 3.992 USDC',
+          minimumReceived: '3.95208 USDC',
+          fees: '$0.001, included',
+          canSwap: true,
+          youHaveAccess: true,
+          swapWith: 'relay_swap',
+        },
+        {
+          app: 'Uniswap',
+          get: 'about 3.988 USDC',
+          comparedToBest: '0.10% less than the best',
+          canSwap: true,
+          youHaveAccess: true,
+          swapWith: 'uniswap_swap',
+        },
+      ],
+      unavailable: [{ app: 'Textile', why: expect.any(String) }],
+    });
+    expect(nowhere).toEqual({
+      error: expect.stringContaining('No swap app runs on "sui"'),
+    });
+    const card = outputs(reply, 'relay_swap')[0] as { approvalId: string };
+    expect(card).toMatchObject({
+      status: 'pending',
+      title: 'Swap 4 USDT for USDC',
+      input: {
+        minOut: '3952080',
+        checkout: {
+          app: 'relay',
+          walletApp: 'altana',
+          chain: { key: 'celo', name: 'Celo' },
+          sell: { symbol: 'USDT', amount: '4' },
+          buy: { symbol: 'USDC', amount: '3.992' },
+          minimumReceived: '3.95208 USDC',
+          balanceAfter: '8.5 USDT',
+          fee: '$0.001',
+        },
+      },
+    });
+    expect(settled).toEqual([]);
+
+    // Approved: Relay's call checked, run first, then sent with makbots' own
+    // approval of exactly 4 USDT to Relay's proxy.
+    await c.decide(id, card.approvalId, { approved: true });
+    const thread = await c.settled(id, 3);
+    expect(simulations).toBe(1);
+    expect(settled).toEqual([
+      {
+        chain: 'celo',
+        calls: [
+          {
+            to: CELO_USDT,
+            data: encodeFunctionData({
+              abi: erc20Abi,
+              functionName: 'approve',
+              args: [RELAY_APPROVAL_PROXY, 4_000_000n],
+            }),
+          },
+          expect.objectContaining({ to: RELAY_APPROVAL_PROXY }),
+        ],
+      },
+    ]);
+    expect(outputs(thread[1], 'relay_swap')[0]).toMatchObject({
+      status: 'approved',
+      result: {
+        swapped: {
+          chain: 'Celo',
+          sold: '4 USDT',
+          bought: 'about 3.992 USDC',
+          atLeast: '3.95208 USDC',
+          link: `https://celoscan.io/tx/${TX}`,
+        },
+      },
+    });
+
+    // Refunds to someone else; the run gets too little, or takes another
+    // token; it can't be run at all: nothing is sent.
+    for (const [n, what, says] of [
+      [2, 'refund', "isn't what was approved"],
+      [3, 'short', "didn't check out"],
+      [4, 'drain', "didn't check out"],
+      [5, 'down', "Couldn't check the swap"],
+    ] as const) {
+      await Promise.allSettled(runs.splice(0));
+      answers = [call(`s-${n}`, 'relay_swap', trade), 'Approve it.', 'OK.'];
+      await c.send(id, 'Again');
+      const turns = await c.settled(id, 3 * n - 1);
+      const again = outputs(turns.at(-1)!, 'relay_swap')[0] as {
+        approvalId: string;
+      };
+      if (what === 'refund') relayTamper = 'depositor';
+      else simulated = what;
+      await c.decide(id, again.approvalId, { approved: true });
+      const after = await c.settled(id, 3 * n);
+      relayTamper = undefined;
+      simulated = 'ok';
+      expect(outputs(after.at(-2)!, 'relay_swap')[0]).toMatchObject({
+        status: 'approved',
+        error: expect.stringContaining(says),
+      });
+    }
+    expect(settled).toHaveLength(1);
+  });
+
+  it("bridges Celo USDT to Base as USDC, swapping it first when Relay can't move it straight across, the whole batch run before it is signed", async () => {
+    const me = await account('hop');
+    await prisma.agent.update({
+      where: { id: me.agentId },
+      data: { tools: ['altana', 'relay'] },
+    });
+    await connect(me, ['celo']);
+    await as(me.token)
+      .put(`/integrations/relay/grants/${me.agentId}`)
+      .send({ permissions: ['bridge'] })
+      .expect(200);
+    const { body: toGrant } = await as(me.token)
+      .post('/integrations/altana/key')
+      .send({})
+      .expect(201);
+    await as(me.token)
+      .post(`/integrations/altana/key/${toGrant.id as string}/granted`)
+      .send({})
+      .expect(200);
+
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    const move = {
+      from: 'celo',
+      to: 'base',
+      asset: 'USDT',
+      amount: '4',
+      recipient: FRIEND,
+    };
+    const call = (n: string, name: string, input: object) => ({
+      toolCalls: [{ id: n, name, input }],
+    });
+    answers = [
+      call('q-1', 'relay_bridge_quote', move),
+      call('s-1', 'relay_bridge_send', move),
+      'It swaps to USDC on Celo first; approve it.',
+      'Bridged.',
+    ];
+    await c.send(id, 'Send 4 USDT from Celo to Base');
+    const [, reply] = await c.settled(id, 2);
+    // Relay would swap on the way: swapped on Celo first (99.8%, the least
+    // at 0.3% bridged), then 99.6% of that arrives.
+    const route =
+      'Swaps 4 USDT to USDC on Celo first, then bridges 3.98002 USDC';
+    const leftOver = 'about 0.011976 USDC stays in the wallet on Celo';
+    expect(outputs(reply, 'relay_bridge_quote')[0]).toEqual({
+      from: 'Celo',
+      wallet: 'Altana',
+      to: 'Base',
+      send: '4 USDT',
+      arrives: 'about 3.9641 USDC',
+      atLeast: '3.92446 USDC',
+      fees: '$0.04',
+      time: 'about 2 seconds',
+      route,
+      leftOver,
+      recipient: FRIEND,
+      canBridge: true,
+    });
+    const card = outputs(reply, 'relay_bridge_send')[0] as {
+      approvalId: string;
+    };
+    expect(card).toMatchObject({
+      status: 'pending',
+      title: 'Bridge 4 USDT to Base',
+      input: {
+        plan: { asset: 'USDT', receive: 'USDC' },
+        checkout: {
+          send: { symbol: 'USDT', amount: '4' },
+          receive: { symbol: 'USDC', amount: '3.9641' },
+          route,
+          leftOver,
+        },
+      },
+    });
+
+    // Approved: the swap and the deposit in one batch, after a run of it all.
+    await c.decide(id, card.approvalId, { approved: true });
+    const thread = await c.settled(id, 3);
+    expect(simulations).toBe(1);
+    expect(settled).toEqual([
+      {
+        chain: 'celo',
+        calls: [
+          {
+            to: CELO_USDT,
+            data: encodeFunctionData({
+              abi: erc20Abi,
+              functionName: 'approve',
+              args: [RELAY_APPROVAL_PROXY, 4_000_000n],
+            }),
+          },
+          expect.objectContaining({ to: RELAY_APPROVAL_PROXY }),
+          {
+            to: CELO_USDC,
+            data: encodeFunctionData({
+              abi: erc20Abi,
+              functionName: 'approve',
+              args: [RELAY_DEPOSITORY, 3_980_024n],
+            }),
+          },
+          expect.objectContaining({ to: RELAY_DEPOSITORY }),
+        ],
+      },
+    ]);
+    expect(outputs(thread[1], 'relay_bridge_send')[0]).toMatchObject({
+      status: 'approved',
+      result: {
+        bridged: { sent: '4 USDT', to: 'Base', status: 'arrived', leftOver },
+      },
+    });
+
+    // The swap would get less than what's bridged: nothing is sent.
+    await Promise.allSettled(runs.splice(0));
+    answers = [call('s-2', 'relay_bridge_send', move), 'Approve it.', 'OK.'];
+    await c.send(id, 'Again');
+    const turns = await c.settled(id, 5);
+    const again = outputs(turns.at(-1)!, 'relay_bridge_send')[0] as {
+      approvalId: string;
+    };
+    simulated = 'short';
+    await c.decide(id, again.approvalId, { approved: true });
+    const after = await c.settled(id, 6);
+    simulated = 'ok';
+    expect(outputs(after.at(-2)!, 'relay_bridge_send')[0]).toMatchObject({
+      status: 'approved',
+      error: expect.stringContaining("didn't check out"),
+    });
     expect(settled).toHaveLength(1);
   });
 });

@@ -10,12 +10,21 @@ import { TaskTools } from './task.tools.js';
  * chat and can undo.
  */
 const ALWAYS = [
+  'find_integrations',
+  'find_best_swap',
   'remember',
   'schedule_create',
   'schedule_list',
   'schedule_pause',
   'schedule_resume',
   'schedule_delete',
+  'playbook_catalog',
+  'playbook_start',
+  'playbook_create',
+  'playbook_update',
+  'playbook_list',
+  'playbook_pause',
+  'playbook_resume',
 ];
 
 /** The provider classes holding the built-in agent functions (integrations have their own modules). */

@@ -275,7 +275,7 @@ export class ConversationsService {
     agentId: string,
     conversationId: string,
     text: string,
-    /** Sent from outside the app (Telegram): the reply goes back there. */
+    /** Sent from outside the app (Telegram, Slack): the reply goes back there. */
     via?: MessageSource,
   ): Promise<StartedTurn> {
     const until = new Date(Date.now() + ANSWER_LOCK_MS);

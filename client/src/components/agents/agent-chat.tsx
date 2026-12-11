@@ -5,6 +5,8 @@ import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
+  BookOpenIcon,
+  BrainIcon,
   HistoryIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -31,11 +33,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { SidebarTrigger } from "@/components/ui/sidebar"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAnimation } from "@/hooks/use-animation"
 import { effectiveModel, useAgent } from "@/components/agents/use-workspace"
 import { displayName } from "@/lib/agents"
 import type { ConversationSummary } from "@/lib/api/types"
+import { useSessionStore } from "@/stores/session-store"
 import { useTRPC } from "@/trpc/client"
 
 /** Which conversation is open: a saved one, or a new one (its id picked here; its first message creates it). */
@@ -114,6 +116,29 @@ export function AgentChat({
 
   const loading = !open || (!open.isNew && conversation.isPending)
 
+  // This chat's agent's memory, beside it.
+  const pane = side ? "side" : "main"
+  const memoryShown = useSessionStore((s) => s.memoryPane === pane && s.panelKind === "memory")
+  const playbooksShown = useSessionStore((s) => s.memoryPane === pane && s.panelKind === "playbooks")
+  const setMemoryPane = useSessionStore((s) => s.setMemoryPane)
+  const setPlaybooksPane = useSessionStore((s) => s.setPlaybooksPane)
+  // A playbook's chat, opened from the panel beside this one.
+  const openRequest = useSessionStore((s) => s.openRequest)
+  const [handled, setHandled] = React.useState(openRequest?.n ?? 0)
+  if (openRequest && openRequest.pane === pane && openRequest.n !== handled) {
+    setHandled(openRequest.n)
+    setPicked({ id: openRequest.conversationId, isNew: false })
+  }
+  React.useEffect(() => {
+    if (!openRequest || openRequest.pane !== pane) return
+    // Its saved messages (reports came in since), and it in the history list.
+    void queryClient.invalidateQueries(
+      trpc.conversations.get.queryFilter({ ...ids, conversationId: openRequest.conversationId }),
+    )
+    void queryClient.invalidateQueries(trpc.conversations.list.queryFilter(ids))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request
+  }, [openRequest?.n])
+
   return (
     <div className="flex h-full min-h-0 flex-col" {...fade}>
       <ConversationHeader
@@ -124,12 +149,6 @@ export function AgentChat({
         menu={
           <div className="flex items-center gap-1">
             {!side && !splitting && <SplitButton current={agent.id} />}
-            <Tooltip>
-              <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={newChat} />}>
-                <SquarePenIcon />
-              </TooltipTrigger>
-              <TooltipContent>New chat</TooltipContent>
-            </Tooltip>
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`${agent.name} options`} />}>
                 <MoreHorizontalIcon />
@@ -139,6 +158,14 @@ export function AgentChat({
                   <DropdownMenuItem className={ITEM} onClick={newChat}>
                     <SquarePenIcon />
                     New chat
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={ITEM} onClick={() => setMemoryPane(memoryShown ? null : pane)}>
+                    <BrainIcon />
+                    {memoryShown ? "Hide memory" : "Show memory"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={ITEM} onClick={() => setPlaybooksPane(playbooksShown ? null : pane)}>
+                    <BookOpenIcon />
+                    {playbooksShown ? "Hide playbooks" : "Show playbooks"}
                   </DropdownMenuItem>
                   <DropdownMenuItem className={ITEM} render={<Link href={profile} />}>
                     <SettingsIcon />
@@ -216,7 +243,11 @@ export function AgentChat({
             setPicked((current) => current ?? open)
             void refreshList()
           }}
-          onReplyFinished={() => void refreshList()}
+          onReplyFinished={() => {
+            void refreshList()
+            // Something may have been saved to memory meanwhile.
+            if (memoryShown) void queryClient.invalidateQueries(trpc.workspace.get.queryFilter())
+          }}
         />
       )}
     </div>

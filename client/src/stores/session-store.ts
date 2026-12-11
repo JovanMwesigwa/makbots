@@ -44,6 +44,19 @@ interface SessionState {
   /** In split view, the chat last clicked or typed in: a chat opened from the sidebar replaces it. */
   splitFocus: SplitPane
   setSplitFocus: (pane: SplitPane) => void
+  /**
+   * The chat whose agent's memory is shown, for this visit. Alone, it's a
+   * sidebar beside the chat; in split view, that chat takes the window with
+   * the memory on its right until it's hidden.
+   */
+  memoryPane: SplitPane | null
+  setMemoryPane: (pane: SplitPane | null) => void
+  /** What the panel beside that chat shows: the agent's memory, or its playbooks. */
+  panelKind: "memory" | "playbooks"
+  setPlaybooksPane: (pane: SplitPane | null) => void
+  /** A conversation to open in a chat (from its playbooks panel); `n` tells one ask from the next. */
+  openRequest: { pane: SplitPane; conversationId: string; n: number } | null
+  openConversation: (pane: SplitPane, conversationId: string) => void
 }
 
 /** The page's chat ("main"), or the one beside it ("side"). */
@@ -54,8 +67,16 @@ const same = (a: ConversationRun | undefined, b: ConversationRun) =>
 
 export const useSessionStore = create<SessionState>()((set) => ({
   splitChat: null,
-  setSplit: (splitChat) => set({ splitChat, splitFocus: splitChat ? "side" : "main" }),
+  // Opening or closing a chat beside puts the memory away.
+  setSplit: (splitChat) => set({ splitChat, splitFocus: splitChat ? "side" : "main", memoryPane: null }),
   splitFocus: "main",
+  memoryPane: null,
+  setMemoryPane: (memoryPane) => set({ memoryPane, panelKind: "memory" }),
+  panelKind: "memory",
+  setPlaybooksPane: (memoryPane) => set({ memoryPane, panelKind: "playbooks" }),
+  openRequest: null,
+  openConversation: (pane, conversationId) =>
+    set((state) => ({ openRequest: { pane, conversationId, n: (state.openRequest?.n ?? 0) + 1 } })),
   setSplitFocus: (splitFocus) => set((state) => (state.splitFocus === splitFocus ? state : { splitFocus })),
   runs: {},
   setRun: (conversationId, run) =>

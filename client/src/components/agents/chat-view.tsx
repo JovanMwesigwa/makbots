@@ -3,6 +3,7 @@
 import * as React from "react";
 import { getToolName, isToolUIPart, type ReasoningUIPart } from "ai";
 import {
+  ArrowLeftRightIcon,
   BookmarkIcon,
   BrainIcon,
   CalendarClockIcon,
@@ -35,8 +36,11 @@ import { AgentAvatar, AgentAvatarStack } from "@/components/agents/agent-avatar"
 import { notOn, spendsFromWallet, useWalletKey } from "@/components/apps/agent-access";
 import { isBusy, useRun } from "@/stores/session-store";
 import { AppMark } from "@/components/apps/apps-catalog";
+import { PlaybookReport } from "@/components/apps/playbooks-center";
 import { ConnectRequest } from "@/components/agents/connect-request";
 import {
+  BridgeApproval,
+  bridgeOf,
   LendingApproval,
   lendingOf,
   PaymentApproval,
@@ -585,14 +589,14 @@ function AgentTurn({
         : undefined;
     // A payment, swap or loan the wallet's key doesn't cover yet (or with a
     // token not added to the wallet): approving it sets the key up first.
-    const onWallet =
-      asked?.action === "uniswap_swap" || asked?.action === "textile_swap"
-        ? swapOf(asked.input)
-        : asked?.action?.startsWith("aave_")
-          ? lendingOf(asked.input)
-          : asked?.action === "altana_send"
-            ? paymentOf(asked.input)
-            : null;
+    // Known by what it asks to approve, whichever tool asked.
+    const bridge = asked ? bridgeOf(asked.input) : null;
+    const onWallet = asked
+      ? (swapOf(asked.input) ??
+        lendingOf(asked.input) ??
+        paymentOf(asked.input) ??
+        (bridge?.needsKey ? { needsKey: bridge.needsKey, addToken: undefined, chain: bridge.from } : null))
+      : null;
     const needsKey = onWallet?.needsKey;
     const addToken = onWallet?.addToken;
     if (
@@ -691,6 +695,13 @@ function AgentTurn({
               lending={group.lending}
               onDecide={decide}
             />
+          ) : group.kind === "bridge" ? (
+            <BridgeApproval
+              key={group.approval.approvalId}
+              approval={group.approval}
+              bridge={group.bridge}
+              onDecide={decide}
+            />
           ) : group.kind === "payment" ? (
             <PaymentApproval
               key={group.approval.approvalId}
@@ -698,6 +709,8 @@ function AgentTurn({
               payment={group.payment}
               onDecide={decide}
             />
+          ) : group.kind === "report" ? (
+            <PlaybookReport key={index} data={group.report} />
           ) : group.kind === "limits" ? (
             <WalletLimits key={index} agentId={agentId} agentName={sender} />
           ) : group.kind === "deposit" ? (
@@ -806,12 +819,14 @@ type PartGroup =
   | { kind: "approvals"; approvals: Approval[] }
   /** An agent's wallet limits (altana_show_limits): a card to change them in the chat. */
   | { kind: "limits" }
-  /** Depositing into the wallet (altana_show_deposit): its address as a QR code, to copy. */
+  /** Depositing into a wallet (any wallet's deposit tool): its address as a QR code, to copy. */
   | { kind: "deposit"; deposit: Deposit }
   /** An agent asking to connect an app (request_connect): a card of its own. */
   | { kind: "connect"; approval: ApprovalOutput; integration: string; repos?: boolean }
   /** A task handed to a teammate (hand_off). */
   | { kind: "handoff"; handoff: HandedOver }
+  /** A playbook's report (a `data-playbook` part): what it did, as a card. */
+  | { kind: "report"; report: React.ComponentProps<typeof PlaybookReport>["data"] }
   /** Times offered for an event (calendar_offer_times): pick one to book it. */
   | {
       kind: "offer";
@@ -830,7 +845,7 @@ type PartGroup =
       approval: ApprovalOutput;
       draft: NonNullable<ReturnType<typeof draftOf>>;
     }
-  /** A swap waiting for the user (uniswap_swap, textile_swap): a checkout to approve. */
+  /** A swap waiting for the user (uniswap_swap, textile_swap, relay_swap…): a checkout to approve. */
   | {
       kind: "swap";
       approval: ApprovalOutput;
@@ -842,7 +857,13 @@ type PartGroup =
       approval: ApprovalOutput;
       lending: NonNullable<ReturnType<typeof lendingOf>>;
     }
-  /** A payment waiting for the user (altana_send): a checkout to approve. */
+  /** Moving money across chains waiting for the user (any bridge): a checkout to approve. */
+  | {
+      kind: "bridge";
+      approval: ApprovalOutput;
+      bridge: NonNullable<ReturnType<typeof bridgeOf>>;
+    }
+  /** A payment waiting for the user (any wallet's send tool): a checkout to approve. */
   | {
       kind: "payment";
       approval: ApprovalOutput;
@@ -899,6 +920,11 @@ function groupParts(parts: Part[]): PartGroup[] {
         continue;
     }
     const previous = groups.at(-1);
+    const data = part as { type: string; data?: unknown };
+    if (data.type === "data-playbook" && data.data && typeof data.data === "object") {
+      groups.push({ kind: "report", report: data.data as Extract<PartGroup, { kind: "report" }>["report"] });
+      continue;
+    }
     const approval = approvalOf(part);
     const handoff = handoffOf(part);
     if (handoff) {
@@ -933,14 +959,15 @@ function groupParts(parts: Part[]): PartGroup[] {
       draftOf(part.input)
     ) {
       groups.push({ kind: "email", approval, draft: draftOf(part.input)! });
-    } else if ((approval?.action === "uniswap_swap" || approval?.action === "textile_swap") && swapOf(approval.input)) {
+    // Wallet cards come from what a tool answers or asks to approve, not
+    // which tool it is: any wallet or app sending this shape gets them.
+    } else if (approval && swapOf(approval.input)) {
       groups.push({ kind: "swap", approval, swap: swapOf(approval.input)! });
-    } else if (
-      approval?.action?.startsWith("aave_") &&
-      lendingOf(approval.input)
-    ) {
+    } else if (approval && lendingOf(approval.input)) {
       groups.push({ kind: "lending", approval, lending: lendingOf(approval.input)! });
-    } else if (approval?.action === "altana_send" && paymentOf(approval.input)) {
+    } else if (approval && bridgeOf(approval.input)) {
+      groups.push({ kind: "bridge", approval, bridge: bridgeOf(approval.input)! });
+    } else if (approval && paymentOf(approval.input)) {
       groups.push({ kind: "payment", approval, payment: paymentOf(approval.input)! });
     } else if (
       isToolUIPart(part) &&
@@ -951,7 +978,6 @@ function groupParts(parts: Part[]): PartGroup[] {
       groups.push({ kind: "limits" });
     } else if (
       isToolUIPart(part) &&
-      getToolName(part) === "altana_show_deposit" &&
       part.state === "output-available" &&
       depositOf(part.output)
     ) {
@@ -991,11 +1017,17 @@ function toolIcon(name: string): React.ReactNode {
   if (name === "github_list_runs") return <WorkflowIcon />;
   if (name.startsWith("github_")) return <FolderGit2Icon />;
   if (name === "altana_show_limits") return <GaugeIcon />;
-  if (name === "altana_show_deposit") return <QrCodeIcon />;
+  if (name.endsWith("_show_deposit")) return <QrCodeIcon />;
   if (name.startsWith("altana_")) return <AppMark appKey="altana" className="size-4" />;
   if (name.startsWith("uniswap_")) return <AppMark appKey="uniswap" className="size-4" />;
   if (name.startsWith("aave_")) return <AppMark appKey="aave" className="size-4" />;
   if (name.startsWith("textile_")) return <AppMark appKey="textile" className="size-4" />;
+  if (name.startsWith("privy_bridge_")) return <AppMark appKey="privy_bridge" className="size-4" />;
+  if (name.startsWith("relay_")) return <AppMark appKey="relay" className="size-4" />;
+  if (name.startsWith("jupiter_")) return <AppMark appKey="jupiter" className="size-4" />;
+  if (name.startsWith("zerox_")) return <AppMark appKey="zerox" className="size-4" />;
+  if (name.startsWith("cow_")) return <AppMark appKey="cow" className="size-4" />;
+  if (name === "find_best_swap") return <ArrowLeftRightIcon />;
   if (name.startsWith("wallet_")) return <WalletIcon />;
   if (name === "remember") return <BookmarkIcon />;
   if (name === "schedule_delete") return <CalendarX2Icon />;
@@ -1041,6 +1073,16 @@ function detailOf(tool: string, input: unknown, output: unknown): string | undef
       return text(i.note);
     case "gmail_send_email":
       return text(i.subject);
+    case "slack_send_message":
+    case "slack_read_channel":
+    case "slack_read_thread":
+      return text(i.channel);
+    case "linear_read_issue":
+    case "linear_update_issue":
+    case "linear_comment":
+      return text(i.issue)?.toUpperCase();
+    case "linear_create_issue":
+      return text(i.title);
     case "github_read_file":
     case "github_list_commits": {
       // "api · src/app.ts": the repository's name, not its owner.
@@ -1063,10 +1105,19 @@ function detailOf(tool: string, input: unknown, output: unknown): string | undef
     case "uniswap_get_quote":
     case "uniswap_swap":
     case "textile_get_quote":
-    case "textile_swap": {
-      // "5 USDC → WETH · Base Sepolia".
+    case "textile_swap":
+    case "relay_swap_quote":
+    case "relay_swap":
+    case "jupiter_get_quote":
+    case "jupiter_swap":
+    case "zerox_swap_quote":
+    case "zerox_swap":
+    case "cow_get_quote":
+    case "cow_place_order":
+    case "find_best_swap": {
+      // "5 USDC → WETH · Base Sepolia"; the Privy wallet's networks by their key ("base").
       const short = (t?: string) => (t?.startsWith("0x") ? `${t.slice(0, 6)}…${t.slice(-4)}` : t);
-      const chain = text(i.chain) && ALTANA_NETWORKS[text(i.chain)!];
+      const chain = text(i.chain) && (ALTANA_NETWORKS[text(i.chain)!] ?? text(i.chain));
       return text(i.amount) && text(i.from) && text(i.to)
         ? [`${text(i.amount)} ${short(text(i.from))} → ${short(text(i.to))}`, chain].filter(Boolean).join(" · ")
         : undefined;
@@ -1085,6 +1136,18 @@ function detailOf(tool: string, input: unknown, output: unknown): string | undef
     }
     case "wallet_send":
       return text(i.amount) && text(i.asset) ? `${text(i.amount)} ${text(i.asset)}` : undefined;
+    case "privy_bridge_quote":
+    case "privy_bridge_send":
+      // "25 USDC · base → solana".
+      return text(i.amount) && text(i.asset) && text(i.from) && text(i.to)
+        ? `${text(i.amount)} ${text(i.asset)!.toUpperCase()} · ${text(i.from)} → ${text(i.to)}`
+        : undefined;
+    case "relay_bridge_quote":
+    case "relay_bridge_send":
+      // "25 USDC · celo → base".
+      return text(i.amount) && text(i.asset) && text(i.from) && text(i.to)
+        ? `${text(i.amount)} ${text(i.asset)!.toUpperCase()} · ${text(i.from)} → ${text(i.to)}`
+        : undefined;
     case "github_list_issues":
     case "github_list_runs":
       return text(i.repo)?.split("/").pop();
@@ -1152,7 +1215,10 @@ const OUTCOMES: Record<string, { done: string; doing: string; not: string; faile
   calendar_update_event: { done: "Changed an event", doing: "Changing an event", not: "Didn't change an event", failed: "Couldn't change an event" },
   calendar_delete_event: { done: "Deleted an event", doing: "Deleting an event", not: "Didn't delete an event", failed: "Couldn't delete an event" },
   gmail_send_email: { done: "Sent an email", doing: "Sending an email", not: "Didn't send an email", failed: "Couldn't send an email" },
+  slack_send_message: { done: "Posted in Slack", doing: "Posting in Slack", not: "Didn't post in Slack", failed: "Couldn't post in Slack" },
   wallet_send: { done: "Sent money", doing: "Sending money", not: "Didn't send money", failed: "Couldn't send money" },
+  privy_bridge_send: { done: "Bridged money", doing: "Bridging money", not: "Didn't bridge money", failed: "Couldn't bridge money" },
+  relay_bridge_send: { done: "Bridged money", doing: "Bridging money", not: "Didn't bridge money", failed: "Couldn't bridge money" },
 };
 const GENERIC_OUTCOME = { done: "Done", doing: "Working on it", not: "Not done", failed: "Didn't work" };
 
@@ -1180,7 +1246,7 @@ const ALTANA_NETWORKS: Record<string, string> = {
 };
 
 /** What can't be taken back once allowed: held to allow. */
-const IRREVERSIBLE = new Set(["calendar_delete_event", "schedule_delete", "gmail_send_email", "wallet_send", "uniswap_swap", "aave_supply", "aave_withdraw", "aave_borrow", "aave_repay", "altana_send", "textile_swap"]);
+const IRREVERSIBLE = new Set(["calendar_delete_event", "schedule_delete", "gmail_send_email", "wallet_send", "uniswap_swap", "aave_supply", "aave_withdraw", "aave_borrow", "aave_repay", "altana_send", "textile_swap", "privy_bridge_send", "relay_bridge_send", "relay_swap", "jupiter_swap", "zerox_swap", "cow_place_order"]);
 
 /**
  * An approval as the approval stack shows it: waiting, being done once

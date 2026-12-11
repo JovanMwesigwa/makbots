@@ -19,6 +19,13 @@ import { AltanaChain } from './altana.chain.js';
 import { EXACT_INPUT_SINGLE, UNISWAP } from '../uniswap/uniswap-network.js';
 import { AAVE, BORROW, REPAY, SUPPLY, WITHDRAW } from '../aave/aave-network.js';
 import {
+  DEPOSIT_ERC20,
+  RELAY_APPROVAL_PROXY,
+  RELAY_DEPOSITORY,
+  TRANSFER_AND_MULTICALL,
+  relayOrigin,
+} from '../relay/relay-network.js';
+import {
   EXECUTE,
   EXECUTE_BATCH,
   FILL,
@@ -63,6 +70,8 @@ export type Payment = {
 
 /** What the user's approval card shows for a payment (the approval's input). */
 export interface PaymentCheckout {
+  /** The wallet integration it's paid from (the card shows its name and logo). */
+  walletApp: string;
   chain: { key: string; name: string; family: string; mainnet: boolean };
   /** The wallet it's paid from. */
   wallet: string;
@@ -589,6 +598,7 @@ export class AltanaWallets {
     return {
       shown:
         "The deposit card is in the chat now: the wallet's address as a QR code, to copy or scan. Don't repeat the address.",
+      walletApp: 'altana',
       address: wallet,
       ...(chain ? { chain: network(chain) } : { networks: on.map(network) }),
       ...(token && { token: { symbol: token.symbol, address: token.address } }),
@@ -674,6 +684,7 @@ export class AltanaWallets {
         `The wallet has only ${fromUnits(has, token.decimals)} ${token.symbol} on ${chain.name}. Nothing was sent.`,
       );
     const checkout: PaymentCheckout = {
+      walletApp: 'altana',
       chain: {
         key: chain.key,
         name: chain.name,
@@ -1138,7 +1149,8 @@ function outdated(
  * What the apps on the wallet call on a network, for its key: Uniswap's
  * router (its one swap), Aave's Pool (supplying, withdrawing, borrowing
  * and repaying), Textile's settlement (a reactor settling signed orders,
- * or its vault executor).
+ * or its vault executor), and Relay's depository (a bridge's deposit)
+ * and approval proxy (a swap, checked and run first: relay-swap.service.ts).
  */
 function appCalls(chain: AltanaChainInfo) {
   const uniswap = UNISWAP[chain.key];
@@ -1161,6 +1173,12 @@ function appCalls(chain: AltanaChainInfo) {
           ...(textile.vaultExecutor
             ? [{ to: textile.vaultExecutor, signature: FILL }]
             : []),
+        ]
+      : []),
+    ...(relayOrigin(chain.key)
+      ? [
+          { to: RELAY_DEPOSITORY, signature: DEPOSIT_ERC20 },
+          { to: RELAY_APPROVAL_PROXY, signature: TRANSFER_AND_MULTICALL },
         ]
       : []),
   ];

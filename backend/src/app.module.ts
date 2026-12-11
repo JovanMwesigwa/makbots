@@ -10,7 +10,15 @@ import { ConversationsModule } from './conversations/conversations.module.js';
 import { GoogleCalendarModule } from './integrations/google-calendar/google-calendar.module.js';
 import { GmailModule } from './integrations/gmail/gmail.module.js';
 import { GitHubModule } from './integrations/github/github.module.js';
+import { LinearModule } from './integrations/linear/linear.module.js';
+import { SlackModule } from './integrations/slack/slack.module.js';
 import { AltanaModule } from './integrations/altana/altana.module.js';
+import { WalletModule } from './integrations/wallet/wallet.module.js';
+import { PrivyBridgeModule } from './integrations/privy-bridge/privy-bridge.module.js';
+import { RelayModule } from './integrations/relay/relay.module.js';
+import { JupiterModule } from './integrations/jupiter/jupiter.module.js';
+import { ZeroXModule } from './integrations/zerox/zerox.module.js';
+import { CowModule } from './integrations/cow/cow.module.js';
 import { UniswapModule } from './integrations/uniswap/uniswap.module.js';
 import { AaveModule } from './integrations/aave/aave.module.js';
 import { TextileModule } from './integrations/textile/textile.module.js';
@@ -21,6 +29,7 @@ import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { OrganisationsModule } from './organisations/organisations.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { PlaybooksModule } from './playbooks/playbooks.module.js';
 import { SchedulesModule } from './schedules/schedules.module.js';
 import { TeamChatModule } from './team-chat/team-chat.module.js';
 import { TelegramModule } from './telegram/telegram.module.js';
@@ -63,12 +72,21 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     GoogleCalendarModule,
     GmailModule,
     GitHubModule,
-    // The Privy wallet (WalletModule) is paused: Altana is the wallet for now.
+    LinearModule,
+    SlackModule,
+    // The user's own Privy app's wallet (bring your own keys).
+    WalletModule,
+    PrivyBridgeModule,
+    RelayModule,
+    JupiterModule,
+    ZeroXModule,
+    CowModule,
     AltanaModule,
     UniswapModule,
     AaveModule,
     TextileModule,
     SchedulesModule,
+    PlaybooksModule,
     TelegramModule,
     TeamChatModule,
   ],

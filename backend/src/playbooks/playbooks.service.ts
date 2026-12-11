@@ -1,0 +1,788 @@
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { AuthorizationService } from '@nestjs/authorization';
+import { ChatRealtime, snapshotOf } from '../conversations/chat-realtime.js';
+import { ChatService } from '../conversations/chat.service.js';
+import { ConversationsService } from '../conversations/conversations.service.js';
+import { Notifiers } from '../conversations/notifiers.js';
+import { ConnectionsService } from '../integrations/connections/connections.service.js';
+import { isConnected, providersOf } from '../integrations/integration.js';
+import { INTEGRATIONS } from '../integrations/registry.js';
+import { MessageRole, MessageStatus } from '../generated/prisma/enums.js';
+import type { Playbook, Prisma } from '../generated/prisma/client.js';
+import { OrganisationPolicy } from '../organisations/organisation.policy.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import { nextRun } from '../schedules/schedule-timing.js';
+import { UsersService, type PublicUser } from '../users/users.service.js';
+import type {
+  CustomPlaybookDto,
+  StartPlaybookDto,
+  UpdateCustomPlaybookDto,
+  UpdatePlaybookDto,
+} from './dto/playbook.dto.js';
+import { CUSTOM, customInfo, settleDefinition } from './custom-playbook.js';
+import { PlaybookQueue, type PlaybookDue } from './playbook-queue.js';
+import {
+  andList,
+  catalog,
+  describe,
+  SettingsProblem,
+  templateNamed,
+  type PlaybookTemplate,
+  type RunResult,
+} from './playbook-templates.js';
+import {
+  agentRequest,
+  directSteps,
+  MAX_STEPS,
+  stepsOf,
+  type PlaybookStep,
+  type StepApp,
+} from './playbook-steps.js';
+import { PriceFeeds, type FeedToken } from './price-feeds.js';
+
+/** Playbooks a user may have in one organisation. */
+const MAX_PLAYBOOKS = 20;
+/** Playbooks of their own a user may build in one organisation. */
+const MAX_CUSTOM = 30;
+
+/** A catalog key's template: "custom" is the user's own. */
+const templateFor = (key: string) =>
+  key === 'custom' ? CUSTOM : templateNamed(key);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const AGENT = { select: { id: true, name: true, avatar: true, role: true } };
+type WithAgent = Playbook & {
+  agent: { id: string; name: string; avatar: string | null; role: string };
+};
+type Json = Record<string, unknown>;
+
+/**
+ * Playbooks: ready-made strategies (the catalog, PLAYBOOK_TEMPLATES) a user
+ * gives one of their agents, with their own settings. Deterministic code
+ * runs them on their timetable, through Inngest (PlaybookRunFunction), and
+ * each reports in its own conversation with the agent, as the agent. Only
+ * practice mode for now: real prices, pretend trades.
+ */
+@Injectable()
+export class PlaybooksService {
+  private readonly logger = new Logger(PlaybooksService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authorization: AuthorizationService,
+    private readonly conversations: ConversationsService,
+    private readonly realtime: ChatRealtime,
+    private readonly prices: PriceFeeds,
+    private readonly queue: PlaybookQueue,
+    private readonly notifiers: Notifiers,
+    private readonly chat: ChatService,
+    private readonly users: UsersService,
+    private readonly connections: ConnectionsService,
+  ) {}
+
+  /** The apps steps after a report can use: the user's connected and paired ones. */
+  async apps(user: PublicUser, organisationId: string) {
+    await this.member(user, organisationId);
+    return this.stepApps(user.id, organisationId);
+  }
+
+  private async stepApps(
+    userId: string,
+    organisationId: string,
+  ): Promise<StepApp[]> {
+    const [connections, direct] = await Promise.all([
+      this.connections.list(userId),
+      this.notifiers.ready(userId, organisationId),
+    ]);
+    const apps = new Map<string, StepApp>();
+    for (const integration of INTEGRATIONS)
+      if (
+        connections.some(
+          (c) =>
+            providersOf(integration).includes(c.provider) &&
+            isConnected(integration, c.scopes),
+        )
+      )
+        apps.set(integration.key, {
+          key: integration.key,
+          name: integration.name,
+          direct: false,
+          tools: true,
+        });
+    for (const d of direct)
+      apps.set(d.key, {
+        key: d.key,
+        name: apps.get(d.key)?.name ?? d.name,
+        direct: true,
+        tools: apps.get(d.key)?.tools ?? false,
+      });
+    return [...apps.values()];
+  }
+
+  /** The steps after each report, checked: each app connected, each one said what to do. */
+  private async steps(
+    user: PublicUser,
+    organisationId: string,
+    dto: { steps?: PlaybookStep[] },
+  ): Promise<{ steps?: Prisma.InputJsonValue }> {
+    if (!dto.steps) return {};
+    const steps = stepsOf(dto.steps).slice(0, MAX_STEPS);
+    if (!steps.length) return { steps: [] };
+    const apps = await this.stepApps(user.id, organisationId);
+    for (const step of steps) {
+      const app = apps.find((a) => a.key === step.app);
+      if (!app)
+        throw new BadRequestException(
+          `${INTEGRATIONS.find((i) => i.key === step.app)?.name ?? 'That app'} isn't connected yet. Connect it in Apps first.`,
+        );
+      if (step.instruction && !app.tools)
+        throw new BadRequestException(
+          `${app.name} just gets the report: leave what to do with it empty.`,
+        );
+      if (!step.instruction && !app.direct)
+        throw new BadRequestException(
+          `Say what to do with ${app.name} after each report.`,
+        );
+    }
+    return { steps: steps as unknown as Prisma.InputJsonValue };
+  }
+
+  /** The catalog: the ready-made playbooks, then the user's own, newest first. */
+  async catalog(user: PublicUser, organisationId: string) {
+    await this.member(user, organisationId);
+    const own = await this.prisma.customPlaybook.findMany({
+      where: { userId: user.id, organisationId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return [...catalog(), ...own.map(customInfo)];
+  }
+
+  /** Builds a playbook of the user's own, to give agents. */
+  async createCustom(
+    user: PublicUser,
+    organisationId: string,
+    dto: CustomPlaybookDto,
+  ) {
+    await this.member(user, organisationId);
+    const count = await this.prisma.customPlaybook.count({
+      where: { userId: user.id, organisationId },
+    });
+    if (count >= MAX_CUSTOM)
+      throw new BadRequestException(
+        `You can have up to ${MAX_CUSTOM} playbooks of your own. Delete one first.`,
+      );
+    const row = await this.prisma.customPlaybook.create({
+      data: {
+        organisationId,
+        userId: user.id,
+        name: dto.name.trim(),
+        summary: dto.summary?.trim() || null,
+        definition: definitionOf(
+          dto.definition,
+        ) as unknown as Prisma.InputJsonValue,
+      },
+    });
+    return customInfo(row);
+  }
+
+  /** Changes one; the ones already running keep what they started with. */
+  async updateCustom(
+    user: PublicUser,
+    organisationId: string,
+    id: string,
+    dto: UpdateCustomPlaybookDto,
+  ) {
+    await this.ownedCustom(user, organisationId, id);
+    const row = await this.prisma.customPlaybook.update({
+      where: { id },
+      data: {
+        ...(dto.name !== undefined && { name: dto.name.trim() }),
+        ...(dto.summary !== undefined && {
+          summary: dto.summary.trim() || null,
+        }),
+        ...(dto.definition !== undefined && {
+          definition: definitionOf(
+            dto.definition,
+          ) as unknown as Prisma.InputJsonValue,
+        }),
+      },
+    });
+    return customInfo(row);
+  }
+
+  /** Deletes one; the ones already running carry on. */
+  async removeCustom(user: PublicUser, organisationId: string, id: string) {
+    await this.ownedCustom(user, organisationId, id);
+    await this.prisma.customPlaybook.delete({ where: { id } });
+  }
+
+  /** The user's playbooks in the organisation, newest first. */
+  async list(user: PublicUser, organisationId: string) {
+    await this.member(user, organisationId);
+    const rows = await this.prisma.playbook.findMany({
+      where: { userId: user.id, organisationId },
+      include: { agent: AGENT },
+      orderBy: { createdAt: 'desc' },
+    });
+    const last = await this.lastEvents(rows.map((r) => r.id));
+    return rows.map((r) => this.view(r, last.get(r.id) ?? null));
+  }
+
+  async start(user: PublicUser, organisationId: string, dto: StartPlaybookDto) {
+    await this.conversations.agentFor(user, organisationId, dto.agentId);
+    let template = templateNamed(dto.template);
+    let input = dto.settings ?? {};
+    let customId: string | null = null;
+    if (dto.template.startsWith('custom:')) {
+      const own = await this.ownedCustom(
+        user,
+        organisationId,
+        dto.template.slice('custom:'.length),
+      );
+      template = CUSTOM;
+      input = { ...(own.definition as Json), name: own.name };
+      customId = own.id;
+    }
+    if (!template)
+      throw new BadRequestException("That playbook doesn't exist.");
+    const count = await this.prisma.playbook.count({
+      where: { userId: user.id, organisationId },
+    });
+    if (count >= MAX_PLAYBOOKS)
+      throw new BadRequestException(
+        `You can have up to ${MAX_PLAYBOOKS} playbooks. Stop one first.`,
+      );
+    const settings = settled(template, input);
+    const delivery = await this.steps(user, organisationId, dto);
+    const state = await this.begin(template, settings);
+    const now = new Date();
+    const next = nextRun(template.timing(settings, now), now);
+    if (!next) throw new BadRequestException('Pick a time in the future.');
+    const row = await this.prisma.playbook.create({
+      data: {
+        organisationId,
+        userId: user.id,
+        agentId: dto.agentId,
+        template: template.key,
+        customId,
+        title: titleOf(dto.name),
+        ...delivery,
+        settings: settings as Prisma.InputJsonValue,
+        state: state as Prisma.InputJsonValue,
+        nextRunAt: next,
+      },
+      include: { agent: AGENT },
+    });
+    try {
+      await this.plan({
+        playbookId: row.id,
+        version: row.version,
+        at: next.toISOString(),
+      });
+    } catch (error) {
+      await this.prisma.playbook.delete({ where: { id: row.id } });
+      throw error;
+    }
+    return this.view(row, null);
+  }
+
+  /** Pauses or resumes it, or changes its settings (which starts it afresh). */
+  async update(
+    user: PublicUser,
+    organisationId: string,
+    id: string,
+    dto: UpdatePlaybookDto,
+  ) {
+    const current = await this.owned(user, organisationId, id);
+    const template = templateFor(current.template)!;
+    const delivery = await this.steps(user, organisationId, dto);
+    const now = new Date();
+    let settings = current.settings as Json;
+    let state = current.state as Json;
+    const paused = dto.paused ?? current.paused;
+    // Watches start again from today's price; tallies (buys, holdings) stay.
+    const afresh = async () => {
+      const { triggeredAt: _t, fired: _f, ...kept } = state;
+      return { ...kept, ...(await this.begin(template, settings)) };
+    };
+    if (dto.settings) {
+      settings = settled(template, { ...settings, ...dto.settings });
+      if (template.key !== 'weekly_buy') state = await afresh();
+    } else if (current.paused && !paused && state.triggeredAt) {
+      // One that went off and stopped: resumed, it goes again.
+      state = await afresh();
+    }
+    const timing = template.timing(settings, now);
+    const nextRunAt = paused
+      ? null
+      : current.paused || dto.settings
+        ? nextRun(timing, now)
+        : current.nextRunAt;
+    const row = await this.prisma.playbook.update({
+      where: { id },
+      data: {
+        ...delivery,
+        ...(dto.name !== undefined && { title: titleOf(dto.name) }),
+        settings: settings as Prisma.InputJsonValue,
+        state: state as Prisma.InputJsonValue,
+        paused,
+        nextRunAt,
+        version: { increment: 1 },
+      },
+      include: { agent: AGENT },
+    });
+    try {
+      await this.queue.changed(id, row.version);
+      if (nextRunAt)
+        await this.plan({
+          playbookId: id,
+          version: row.version,
+          at: nextRunAt.toISOString(),
+        });
+    } catch (error) {
+      await this.prisma.playbook.update({
+        where: { id },
+        data: { paused: true, nextRunAt: null, version: { increment: 1 } },
+      });
+      throw error;
+    }
+    const last = await this.lastEvents([id]);
+    return this.view(row, last.get(id) ?? null);
+  }
+
+  /** Stops it for good; its conversation stays, with what it reported. */
+  async remove(user: PublicUser, organisationId: string, id: string) {
+    const playbook = await this.owned(user, organisationId, id);
+    await this.prisma.playbook.delete({ where: { id } });
+    await this.queue.changed(id, playbook.version + 1);
+  }
+
+  /** What it has done lately, newest first. */
+  async events(user: PublicUser, organisationId: string, id: string) {
+    await this.owned(user, organisationId, id);
+    const rows = await this.prisma.playbookEvent.findMany({
+      where: { playbookId: id },
+      orderBy: { createdAt: 'desc' },
+      take: 30,
+    });
+    return rows.map(eventView);
+  }
+
+  /**
+   * A planned run has come due (PlaybookRunFunction): it runs, unless the
+   * playbook has changed since, and the next time is answered, to plan.
+   */
+  async due(due: PlaybookDue): Promise<PlaybookDue | null> {
+    const playbook = await this.prisma.playbook.findUnique({
+      where: { id: due.playbookId },
+    });
+    if (!playbook || playbook.paused || playbook.version !== due.version)
+      return null;
+    const { finished } = await this.run(playbook);
+    if (finished) return null;
+    const template = templateFor(playbook.template)!;
+    const at = new Date(due.at);
+    // Intervals count on from this run's own time (what it was planned
+    // from), so the next is a whole interval later, never a moment after.
+    const from = at > new Date() ? at : new Date();
+    const next = nextRun(
+      template.timing(playbook.settings as Json, from),
+      from,
+    );
+    await this.prisma.playbook.updateMany({
+      where: { id: playbook.id, version: due.version },
+      data: { nextRunAt: next },
+    });
+    return next
+      ? {
+          playbookId: playbook.id,
+          version: due.version,
+          at: next.toISOString(),
+        }
+      : null;
+  }
+
+  async plan(due: PlaybookDue): Promise<void> {
+    try {
+      await this.queue.plan(due);
+    } catch (error) {
+      this.logger.warn(
+        `Couldn't plan playbook ${due.playbookId}: ${String(error)}`,
+      );
+      throw new ServiceUnavailableException(
+        "Couldn't reach the scheduler. Try again in a moment.",
+      );
+    }
+  }
+
+  /** One run: the template decides, the result is kept and reported. True once it's finished. */
+  /**
+   * Runs it now, whatever its timetable (even paused): a test, or a look.
+   * What it did is reported in its chat as usual; its next run stays as it was.
+   */
+  async runNow(user: PublicUser, organisationId: string, id: string) {
+    const playbook = await this.owned(user, organisationId, id);
+    const ran = await this.run(playbook);
+    if (ran.finished) await this.queue.changed(id, playbook.version + 1);
+    const [row] = await this.prisma.playbook.findMany({
+      where: { id },
+      include: { agent: AGENT },
+    });
+    const last = await this.lastEvents([id]);
+    return {
+      /** What it said in its chat; or, a watch with nothing to say, that it checked. */
+      text: ran.text ?? 'Checked just now: nothing to act on yet.',
+      reported: !ran.failed && ran.text !== null,
+      failed: ran.failed,
+      playbook: this.view(row, last.get(id) ?? null),
+    };
+  }
+
+  /** One run: the template decides, the result is kept and reported. */
+  private async run(
+    playbook: Playbook,
+  ): Promise<{ finished: boolean; text: string | null; failed: boolean }> {
+    const template = templateFor(playbook.template)!;
+    const settings = playbook.settings as Json;
+    const tokens = template.tokens(settings);
+    let result: RunResult;
+    let unread = tokens;
+    try {
+      const prices = await this.prices.prices(tokens);
+      unread = tokens.filter((t) => !prices.has(t));
+      // One that only tells prices goes with those it has; one that acts needs them all.
+      if (
+        unread.length &&
+        (!template.partial || unread.length === tokens.length)
+      )
+        throw new Error(`No price for ${unread.join(', ')}`);
+      result = template.run({
+        settings,
+        state: playbook.state as Json,
+        prices,
+        now: new Date(),
+      });
+    } catch (error) {
+      this.logger.warn(`Playbook ${playbook.id} run: ${String(error)}`);
+      await this.prisma.playbookEvent.create({
+        data: {
+          playbookId: playbook.id,
+          kind: 'failed',
+          detail: { note: `Couldn't read ${pricesWords(unread)}.` },
+        },
+      });
+      // A watch tries again in a few minutes; a timed run says it missed.
+      const name = playbook.title ?? nameOf(template, settings);
+      const watching = template.timing(settings, playbook.createdAt).repeat;
+      if (template.key !== 'safety_net' && watching !== 'interval')
+        await this.report(playbook, template, {
+          text: `I couldn't read ${pricesWords(unread)} just now, so I skipped ${name} this time. I'll try again next time.`,
+          card: {
+            title: `${name}: skipped`,
+            tone: 'neutral',
+            lines: [
+              {
+                label: 'Why',
+                value: `Couldn't read ${pricesWords(unread)}`,
+              },
+            ],
+          },
+        });
+      return {
+        finished: false,
+        text: `Couldn't read ${pricesWords(unread)} just now. Try again in a moment.`,
+        failed: true,
+      };
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.playbook.update({
+        where: { id: playbook.id },
+        data: {
+          state: result.state as Prisma.InputJsonValue,
+          lastRunAt: new Date(),
+          ...(result.finished && {
+            paused: true,
+            nextRunAt: null,
+            version: { increment: 1 },
+          }),
+        },
+      });
+      if (result.report)
+        await tx.playbookEvent.create({
+          data: {
+            playbookId: playbook.id,
+            kind: result.kind,
+            detail: { text: result.text, card: result.card },
+          },
+        });
+    });
+    if (result.report) await this.report(playbook, template, result);
+    return {
+      finished: !!result.finished,
+      text: result.report ? result.text : null,
+      failed: false,
+    };
+  }
+
+  /**
+   * Posts a report in the playbook's conversation, as the agent: its words,
+   * and a card (a `data-playbook` part) the chat shows.
+   */
+  private async report(
+    playbook: Playbook,
+    template: PlaybookTemplate,
+    result: Pick<RunResult, 'text' | 'card'>,
+  ) {
+    const id = playbook.conversationId;
+    const name = playbook.title ?? nameOf(template, playbook.settings as Json);
+    const parts = [
+      { type: 'text', text: result.text },
+      {
+        type: 'data-playbook',
+        data: {
+          playbookId: playbook.id,
+          template: template.key,
+          name,
+          mode: playbook.mode === 'LIVE' ? 'live' : 'practice',
+          ...result.card,
+        },
+      },
+    ];
+    const message = await this.prisma.$transaction(async (tx) => {
+      const exists = await tx.conversation.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (!exists)
+        await tx.conversation.create({
+          data: {
+            id,
+            organisationId: playbook.organisationId,
+            agentId: playbook.agentId,
+            userId: playbook.userId,
+            title: name,
+          },
+        });
+      const row = await tx.message.create({
+        data: {
+          conversationId: id,
+          role: MessageRole.ASSISTANT,
+          parts: parts as Prisma.InputJsonValue,
+          status: MessageStatus.DONE,
+          metadata: { playbookId: playbook.id },
+          tokenEstimate: Math.ceil(result.text.length / 4),
+        },
+        select: { id: true },
+      });
+      await tx.conversation.update({
+        where: { id },
+        data: { lastMessageAt: new Date() },
+      });
+      return row;
+    });
+    const saved = await this.conversations.message(message.id);
+    if (saved)
+      await this.realtime
+        .publish(id, snapshotOf(saved))
+        .catch((error: unknown) =>
+          this.logger.warn(`Playbook report not pushed: ${String(error)}`),
+        );
+    await this.sendOn(playbook, name, result);
+  }
+
+  /**
+   * After a report, its steps: sent on to the apps that just pass it on
+   * (the user's paired Telegram, Slack), then the agent asked to do the
+   * rest, in the playbook's chat, as a message from the user: it uses each
+   * app's tools, asking first as always.
+   */
+  private async sendOn(
+    playbook: Playbook,
+    name: string,
+    result: Pick<RunResult, 'text' | 'card'>,
+  ) {
+    const steps = stepsOf(playbook.steps);
+    if (!steps.length) return;
+    const mode = playbook.mode === 'LIVE' ? '' : ' (practice)';
+    const lines = result.card.lines.map((l) => `${l.label}: ${l.value}`);
+    const text = [`${name}${mode}`, result.text, ...lines].join('\n');
+    for (const step of directSteps(steps))
+      await this.notifiers.send(
+        step.app,
+        playbook.userId,
+        playbook.organisationId,
+        text,
+      );
+    const request = agentRequest(
+      steps,
+      (key) => INTEGRATIONS.find((i) => i.key === key)?.name ?? key,
+      name,
+      result.text,
+    );
+    if (!request) return;
+    const user = await this.users.findById(playbook.userId);
+    if (!user) return;
+    try {
+      await this.chat.send(
+        user,
+        playbook.organisationId,
+        playbook.agentId,
+        playbook.conversationId,
+        request,
+        (playbook.settings as Json).timeZone as string | undefined,
+      );
+    } catch (error) {
+      // Still answering the last one: this report's steps are skipped.
+      this.logger.warn(
+        `Playbook ${playbook.id} steps not started: ${String(error)}`,
+      );
+    }
+  }
+
+  /** Its starting state: prices it needs are read now. */
+  private async begin(template: PlaybookTemplate, settings: Json) {
+    try {
+      return await template.begin(settings, async (token: FeedToken) => {
+        const prices = await this.prices.prices([token]);
+        const price = prices.get(token);
+        if (!price) throw new Error(`No price for ${token}`);
+        return price.usd;
+      });
+    } catch (error) {
+      this.logger.warn(`Playbook start: ${String(error)}`);
+      throw new ServiceUnavailableException(
+        "Couldn't read prices just now. Try again in a moment.",
+      );
+    }
+  }
+
+  private async member(user: PublicUser, organisationId: string) {
+    await this.authorization.authorize(
+      OrganisationPolicy,
+      'view',
+      user,
+      organisationId,
+    );
+  }
+
+  private async owned(user: PublicUser, organisationId: string, id: string) {
+    await this.member(user, organisationId);
+    const playbook = UUID.test(id)
+      ? await this.prisma.playbook.findFirst({
+          where: { id, userId: user.id, organisationId },
+        })
+      : null;
+    if (!playbook) throw new NotFoundException('Playbook not found');
+    return playbook;
+  }
+
+  private async ownedCustom(
+    user: PublicUser,
+    organisationId: string,
+    id: string,
+  ) {
+    await this.member(user, organisationId);
+    const row = UUID.test(id)
+      ? await this.prisma.customPlaybook.findFirst({
+          where: { id, userId: user.id, organisationId },
+        })
+      : null;
+    if (!row) throw new NotFoundException('Playbook not found');
+    return row;
+  }
+
+  private async lastEvents(ids: string[]) {
+    if (!ids.length) return new Map<string, ReturnType<typeof eventView>>();
+    const rows = await this.prisma.playbookEvent.findMany({
+      where: { playbookId: { in: ids } },
+      orderBy: { createdAt: 'desc' },
+      distinct: ['playbookId'],
+    });
+    return new Map(rows.map((r) => [r.playbookId, eventView(r)]));
+  }
+
+  private view(row: WithAgent, lastEvent: ReturnType<typeof eventView> | null) {
+    const template = templateFor(row.template)!;
+    const settings = row.settings as Json;
+    const state = row.state as Json;
+    return {
+      id: row.id,
+      template: row.template,
+      /** The user's own playbook it came from (custom), if it's still there. */
+      customId: row.customId,
+      name: row.title ?? nameOf(template, settings),
+      /** Whether the user renamed it (name is then theirs). */
+      renamed: row.title !== null,
+      /** The sentence with its settings, e.g. "Every Monday at 09:00, buy $25 of ETH…". */
+      sentence: template.sentenceOf?.(settings) ?? describe(template, settings),
+      settings,
+      agent: row.agent,
+      mode: row.mode === 'LIVE' ? 'live' : 'practice',
+      /** What happens after each report, in order. */
+      steps: stepsOf(row.steps),
+      /** active, paused, or done (a safety net that went off). */
+      status: row.paused ? (state.triggeredAt ? 'done' : 'paused') : 'active',
+      nextRunAt: row.nextRunAt?.toISOString() ?? null,
+      lastRunAt: row.lastRunAt?.toISOString() ?? null,
+      lastEvent,
+      /** Where it reports, once it has. */
+      conversationId: lastEvent ? row.conversationId : null,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+}
+
+function eventView(e: {
+  id: string;
+  kind: string;
+  detail: unknown;
+  createdAt: Date;
+}) {
+  const d = e.detail as { text?: string; note?: string; card?: unknown };
+  return {
+    id: e.id,
+    kind: e.kind,
+    text: d.text ?? d.note ?? '',
+    card: d.card ?? null,
+    at: e.createdAt.toISOString(),
+  };
+}
+
+function settled(template: PlaybookTemplate, input: Json): Json {
+  try {
+    return template.settle(input);
+  } catch (error) {
+    if (error instanceof SettingsProblem)
+      throw new BadRequestException(error.message);
+    throw error;
+  }
+}
+
+const nameOf = (template: PlaybookTemplate, settings: Json) =>
+  template.nameOf?.(settings) ?? template.name;
+
+/** A definition from the builder, checked. */
+function definitionOf(input: Record<string, unknown>) {
+  try {
+    return settleDefinition(input);
+  } catch (error) {
+    if (error instanceof SettingsProblem)
+      throw new BadRequestException(error.message);
+    throw error;
+  }
+}
+
+/** "the SOL price", "the ETH and SOL prices"; "prices" if it's not known which. */
+function pricesWords(tokens: string[]) {
+  if (!tokens.length) return 'prices';
+  return `the ${andList(tokens)} price${tokens.length > 1 ? 's' : ''}`;
+}
+
+/** The name the user gave it, tidied; empty: back to the playbook's own. */
+const titleOf = (name?: string) => name?.trim().replace(/\s+/g, ' ') || null;

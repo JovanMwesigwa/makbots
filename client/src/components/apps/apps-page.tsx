@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import { PlusIcon, SearchIcon } from "lucide-react"
 
@@ -18,6 +18,7 @@ import {
   type AppInfo,
 } from "@/components/apps/apps-catalog"
 import { useWorkspace } from "@/components/agents/use-workspace"
+import { PlaybooksCenter } from "@/components/apps/playbooks-center"
 import { takeReturn, useConnectApp } from "@/components/apps/use-connect-app"
 import { Button } from "@/components/ui/button"
 import { PaperTabs } from "@/components/ui/paper-tabs"
@@ -41,7 +42,11 @@ export function AppsPage() {
   const router = useRouter()
   const fade = useAnimation("fade")
   const [query, setQuery] = React.useState("")
-  const [category, setCategory] = React.useState<AppCategory | typeof DAPPS.id | "all">("all")
+  // Linked straight to Playbooks (?tab=playbooks, from an agent's playbooks panel).
+  const params = useSearchParams()
+  const [category, setCategory] = React.useState<AppCategory | typeof DAPPS.id | "all" | "playbooks">(() =>
+    params.get("tab") === "playbooks" ? "playbooks" : "all",
+  )
   const connections = useQuery(trpc.integrations.list.queryOptions())
 
   const connectApp = useConnectApp()
@@ -89,7 +94,11 @@ export function AppsPage() {
   const shown = dappsFirst(
     APPS.filter(
       (app) =>
-        (category === "all" || app.category === category || (category === DAPPS.id && app.dapp)) &&
+        category !== "playbooks" &&
+        (category === "all" ||
+          app.category === category ||
+          app.alsoIn?.some((c) => c === category) ||
+          (category === DAPPS.id && app.dapp)) &&
         (!q || `${app.name} ${app.description}`.toLowerCase().includes(q)),
     ),
   )
@@ -100,7 +109,7 @@ export function AppsPage() {
   const connectedApps = shown.filter((a) => connected.has(a.key))
   const available = shown.filter((a) => !connected.has(a.key))
   /** The categories with apps, for the chips: dApps first. */
-  const categories = CATEGORIES.filter((c) => APPS.some((a) => a.category === c.id))
+  const categories = CATEGORIES.filter((c) => APPS.some((a) => a.category === c.id || a.alsoIn?.includes(c.id)))
   /**
    * The sections of apps to connect: dApps on top, then each category's
    * others (a dApp is listed once, under dApps).
@@ -124,8 +133,8 @@ export function AppsPage() {
               <InputGroupInput
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search apps"
-                aria-label="Search apps"
+                placeholder={category === "playbooks" ? "Search playbooks" : "Search apps"}
+                aria-label={category === "playbooks" ? "Search playbooks" : "Search apps"}
               />
             </InputGroup>
           </header>
@@ -133,13 +142,18 @@ export function AppsPage() {
           <nav aria-label="Categories" className="flex min-w-0">
             <PaperTabs
               label="Categories"
-              tabs={[{ id: "all" as const, label: "All" }, ...(APPS.some((a) => a.dapp) ? [DAPPS] : []), ...categories].map(
-                (c) => ({ value: c.id, label: c.label }),
-              )}
+              tabs={[
+                { id: "all" as const, label: "All" },
+                ...(APPS.some((a) => a.dapp) ? [DAPPS] : []),
+                ...categories,
+                { id: "playbooks" as const, label: "Playbooks" },
+              ].map((c) => ({ value: c.id, label: c.label }))}
               value={category}
               onValueChange={setCategory}
             />
           </nav>
+
+          {category === "playbooks" && <PlaybooksCenter query={query} />}
 
           {connectedApps.length > 0 && (
             <section className="flex flex-col gap-3" aria-labelledby="connected">
@@ -186,7 +200,8 @@ export function AppsPage() {
                       app={app}
                       index={index}
                       action={
-                        app.setup ? (
+                        // Set up on its page: its own setup, or a wallet to choose (Relay).
+                        app.setup || app.wallets ? (
                           <Button variant="secondary" nativeButton={false} render={<Link href={`/apps/${app.key}`} />}>
                             <PlusIcon data-icon="inline-start" />
                             Set up
@@ -208,7 +223,7 @@ export function AppsPage() {
               </section>
             ))}
 
-          {shown.length === 0 && (
+          {shown.length === 0 && category !== "playbooks" && (
             <p className="py-16 text-center t-side text-g-3">
               {q ? `No apps match “${query.trim()}”.` : "No apps here yet."}
             </p>

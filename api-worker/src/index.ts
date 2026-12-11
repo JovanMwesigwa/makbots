@@ -18,6 +18,10 @@ const SETTINGS = [
   "TELEGRAM_WEBHOOK_URL",
   "TEXTILE_API_KEY",
   "TEXTILE_TEST_API_KEY",
+  "RELAY_API_KEY",
+  "JUPITER_API_KEY",
+  "JUPITER_RPS",
+  "ZEROX_API_KEY",
   "ALTANA_APP_CODE",
   "GOOGLE_CLIENT_ID",
   "GOOGLE_CLIENT_SECRET",
@@ -26,6 +30,9 @@ const SETTINGS = [
   "GITHUB_CLIENT_SECRET",
   "GITHUB_APP_SLUG",
   "GITHUB_REDIRECT_URI",
+  "LINEAR_CLIENT_ID",
+  "LINEAR_CLIENT_SECRET",
+  "LINEAR_REDIRECT_URI",
 ] as const
 
 /** The secrets aren't in the generated Env (wrangler types sees only vars): read by name. */

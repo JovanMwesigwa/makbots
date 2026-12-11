@@ -8,12 +8,14 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import {
   isConnected,
   permissionsOf,
+  providersOf,
   toolsFor,
   toolsOf,
   withRequired,
 } from '../integration.js';
 import { providerConfigured } from '../connections/connections.service.js';
 import { INTEGRATIONS, integrationNamed } from '../registry.js';
+import type { AccessState } from './find-integrations.js';
 
 /** One agent's access to the user's account for one integration. */
 export interface GrantInfo {
@@ -55,13 +57,25 @@ export class GrantsService {
       where: { connection: { userId } },
       orderBy: { createdAt: 'asc' },
     });
-    return rows.map((row) => {
+    // An app on more than one account (Relay, on either wallet) keeps a
+    // grant on each: one grant here, what any of them allows.
+    const merged = new Map<
+      string,
+      { row: (typeof rows)[number]; tools: Set<string> }
+    >();
+    for (const row of rows) {
+      const key = `${row.integration}:${row.agentId}`;
+      const found = merged.get(key);
+      if (found) row.tools.forEach((t) => found.tools.add(t));
+      else merged.set(key, { row, tools: new Set(row.tools) });
+    }
+    return [...merged.values()].map(({ row, tools }) => {
       const integration = integrationNamed(row.integration);
       return {
         integration: row.integration,
         agentId: row.agentId,
-        permissions: integration ? permissionsOf(integration, row.tools) : [],
-        tools: row.tools,
+        permissions: integration ? permissionsOf(integration, [...tools]) : [],
+        tools: [...tools],
       };
     });
   }
@@ -94,34 +108,46 @@ export class GrantsService {
       select: { id: true },
     });
     if (!agent) throw new NotFoundException('Agent not found');
-    const connection = await this.prisma.connection.findUnique({
-      where: { userId_provider: { userId, provider: integration.provider } },
-      select: { id: true, scopes: true },
-    });
-    if (!connection || !isConnected(integration, connection.scopes))
+    // Every account it goes through that's connected (Relay: either wallet).
+    const connections = (
+      await this.prisma.connection.findMany({
+        where: { userId, provider: { in: [...providersOf(integration)] } },
+        select: { id: true, scopes: true },
+      })
+    ).filter((c) => isConnected(integration, c.scopes));
+    if (!connections.length)
       throw new ConflictException(
         `Connect ${integration.name} before giving agents access to it.`,
       );
 
-    const where = {
-      connectionId_agentId_integration: {
-        connectionId: connection.id,
-        agentId,
-        integration: key,
-      },
-    };
     if (permissions.length === 0) {
       await this.prisma.connectionGrant.deleteMany({
-        where: where.connectionId_agentId_integration,
+        where: {
+          connectionId: { in: connections.map((c) => c.id) },
+          agentId,
+          integration: key,
+        },
       });
       return { integration: key, agentId, permissions: [], tools: [] };
     }
     const tools = toolsFor(integration, permissions);
-    await this.prisma.connectionGrant.upsert({
-      where,
-      create: { connectionId: connection.id, agentId, integration: key, tools },
-      update: { tools },
-    });
+    for (const connection of connections)
+      await this.prisma.connectionGrant.upsert({
+        where: {
+          connectionId_agentId_integration: {
+            connectionId: connection.id,
+            agentId,
+            integration: key,
+          },
+        },
+        create: {
+          connectionId: connection.id,
+          agentId,
+          integration: key,
+          tools,
+        },
+        update: { tools },
+      });
     return { integration: key, agentId, permissions, tools };
   }
 
@@ -164,6 +190,32 @@ export class GrantsService {
   }
 
   /**
+   * Where the agent stands on every app for this user (find_integrations):
+   * the functions it has, the apps connected, and those it could ask the
+   * user to connect.
+   */
+  async accessState(userId: string, agentId: string): Promise<AccessState> {
+    const [granted, connectable, connections] = await Promise.all([
+      this.toolsFor(userId, agentId),
+      this.connectable(userId),
+      this.prisma.connection.findMany({
+        where: { userId },
+        select: { provider: true, scopes: true },
+      }),
+    ]);
+    return {
+      granted,
+      connected: INTEGRATIONS.filter((i) =>
+        connections.some(
+          (c) =>
+            providersOf(i).includes(c.provider) && isConnected(i, c.scopes),
+        ),
+      ).map((i) => i.key),
+      connectable: connectable.map((c) => c.integration),
+    };
+  }
+
+  /**
    * The apps the user could connect: none of their accounts gives what
    * they need yet (request_connect, from the chat).
    */
@@ -174,11 +226,12 @@ export class GrantsService {
     });
     return INTEGRATIONS.filter((integration) => {
       // Not offered when this server can't connect it (no app keys).
-      if (!providerConfigured(integration.provider)) return false;
-      const connection = connections.find(
-        (c) => c.provider === integration.provider,
+      if (!providersOf(integration).some(providerConfigured)) return false;
+      return !connections.some(
+        (c) =>
+          providersOf(integration).includes(c.provider) &&
+          isConnected(integration, c.scopes),
       );
-      return !connection || !isConnected(integration, connection.scopes);
     }).map((integration) => ({
       integration: integration.key,
       name: integration.name,
@@ -207,13 +260,16 @@ export class GrantsService {
     });
     const out: Requestable[] = [];
     for (const integration of INTEGRATIONS) {
-      const connection = connections.find(
-        (c) => c.provider === integration.provider,
+      const mine = connections.filter(
+        (c) =>
+          providersOf(integration).includes(c.provider) &&
+          isConnected(integration, c.scopes),
       );
-      if (!connection || !isConnected(integration, connection.scopes)) continue;
-      const tools =
-        connection.grants.find((g) => g.integration === integration.key)
-          ?.tools ?? [];
+      if (!mine.length) continue;
+      const tools = mine.flatMap(
+        (c) =>
+          c.grants.find((g) => g.integration === integration.key)?.tools ?? [],
+      );
       const has = permissionsOf(integration, tools);
       const missing = integration.permissions.filter(
         (p) => !has.includes(p.key),

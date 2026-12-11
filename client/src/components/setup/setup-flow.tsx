@@ -18,7 +18,7 @@ const STEP_NAMES: Record<Onboarding, string> = {
   CONNECT_AI: "Connect your AI",
   CHOOSE_MODEL: "Choose a model",
   MEET_TEAM: "Meet your team",
-  WALLET: "Create your wallet",
+  WALLET: "Set up your wallets",
 }
 
 /** How long a screen takes to leave before the next comes in (globals.css, m-step-out). */
@@ -26,7 +26,7 @@ const LEAVE_MS = 200
 
 /**
  * Setting up a new account, one full screen at a time: connect your AI,
- * choose its model, meet mak and the team, create the wallet. Each step is
+ * choose its model, meet mak and the team, set up the wallets. Each step is
  * saved as you reach it, so a reload (or coming back another day) picks up
  * where you were. Done → the app.
  */

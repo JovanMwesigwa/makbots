@@ -375,6 +375,7 @@ describe('Google: Calendar and Gmail (e2e)', () => {
       .useValue({
         publish: async () => undefined,
         publishRun: async () => undefined,
+        replyStarted: () => undefined,
         token: async () => ({}),
       })
       .compile();
@@ -484,7 +485,10 @@ describe('Google: Calendar and Gmail (e2e)', () => {
       .auth(me.token, auth)
       .expect(200)
       .expect([]);
-    await http().delete('/integrations/slack').auth(me.token, auth).expect(400);
+    await http()
+      .delete('/integrations/myspace')
+      .auth(me.token, auth)
+      .expect(400);
   });
 
   it("doesn't offer calendar tools until Google is connected", async () => {
@@ -496,17 +500,26 @@ describe('Google: Calendar and Gmail (e2e)', () => {
     await c.settled(id, 2);
     // No calendar functions: it can only ask the user to connect it.
     expect(model.lastCall?.tools).toEqual([
+      'find_integrations',
+      'find_best_swap',
       'remember',
       'schedule_create',
       'schedule_list',
       'schedule_pause',
       'schedule_resume',
       'schedule_delete',
+      'playbook_catalog',
+      'playbook_start',
+      'playbook_create',
+      'playbook_update',
+      'playbook_list',
+      'playbook_pause',
+      'playbook_resume',
       'request_connect',
       'hand_off',
     ]);
     expect(model.lastCall?.instructions).toContain(
-      "Apps the user hasn't connected yet: Google Calendar (google_calendar): view = See events",
+      "If a request needs an app the user hasn't connected, call request_connect",
     );
   });
 
@@ -547,7 +560,16 @@ describe('Google: Calendar and Gmail (e2e)', () => {
       'calendar_list_events',
       'calendar_offer_times',
       'calendar_update_event',
+      'find_best_swap',
+      'find_integrations',
       'hand_off',
+      'playbook_catalog',
+      'playbook_create',
+      'playbook_list',
+      'playbook_pause',
+      'playbook_resume',
+      'playbook_start',
+      'playbook_update',
       'remember',
       'request_access',
       'request_connect',
@@ -1349,7 +1371,16 @@ describe('Google: Calendar and Gmail (e2e)', () => {
       'calendar_list_events',
       'calendar_offer_times',
       'calendar_update_event',
+      'find_best_swap',
+      'find_integrations',
       'hand_off',
+      'playbook_catalog',
+      'playbook_create',
+      'playbook_list',
+      'playbook_pause',
+      'playbook_resume',
+      'playbook_start',
+      'playbook_update',
       'remember',
       'request_access',
       'request_connect',
@@ -1360,7 +1391,7 @@ describe('Google: Calendar and Gmail (e2e)', () => {
       'schedule_resume',
     ]);
     expect(instructions).toContain(
-      'What you could still ask for: Google Calendar (google_calendar): view = See events, create = Add events, update = Change events, delete = Delete events.',
+      "You don't have every permission on the user's connected apps. If a request needs one you lack, ask for it with request_access",
     );
     expect(instructions).not.toContain("aren't connected yet");
     const pending = toolPart(asked, 'tool-request_access')!.output!;
@@ -2003,7 +2034,7 @@ describe('Google: Calendar and Gmail (e2e)', () => {
       // It can ask the user to connect it, from the chat.
       expect(model.lastCall?.tools).toContain('request_connect');
       expect(model.lastCall?.instructions).toContain(
-        "Apps the user hasn't connected yet: Gmail (gmail): send = Send email",
+        "If a request needs an app the user hasn't connected, call request_connect",
       );
     });
 
