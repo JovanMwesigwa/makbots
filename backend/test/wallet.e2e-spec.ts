@@ -972,25 +972,28 @@ describe('Privy wallet (e2e)', () => {
             },
           ],
         },
-        // CoW Protocol: typed data only for its settlement contract.
-        {
-          method: 'eth_signTypedData_v4',
-          action: 'ALLOW',
-          conditions: [
-            {
-              field_source: 'ethereum_typed_data_domain',
-              field: 'verifyingContract',
-              operator: 'in',
-              value: [COW_SETTLEMENT, COW_SETTLEMENT.toLowerCase()],
-            },
-            {
-              field_source: 'ethereum_typed_data_domain',
-              field: 'chainId',
-              operator: 'in',
-              value: ['1', '8453', '42161', '137'],
-            },
-          ],
-        },
+        // CoW Protocol: typed data only for its settlement contract, a rule
+        // per network and address spelling (Privy takes only eq on chainId).
+        ...[1, 8453, 42161, 137].flatMap((chainId) =>
+          [COW_SETTLEMENT, COW_SETTLEMENT.toLowerCase()].map((contract) => ({
+            method: 'eth_signTypedData_v4',
+            action: 'ALLOW',
+            conditions: [
+              {
+                field_source: 'ethereum_typed_data_domain',
+                field: 'verifyingContract',
+                operator: 'eq',
+                value: contract,
+              },
+              {
+                field_source: 'ethereum_typed_data_domain',
+                field: 'chainId',
+                operator: 'eq',
+                value: String(chainId),
+              },
+            ],
+          })),
+        ),
       ],
     });
     const made = privy.find(
@@ -2495,7 +2498,7 @@ describe('Privy wallet (e2e)', () => {
     const row = await prisma.connection.findFirstOrThrow({
       where: { userId: me.userId, provider: 'privy' },
     });
-    expect(row.settings).toMatchObject({ policyVersion: 3 });
+    expect(row.settings).toMatchObject({ policyVersion: 4 });
     // Connected before Privy Bridge and CoW: its policy has neither rule yet.
     const { policyVersion: _version, ...older } = row.settings as Record<
       string,
@@ -2520,14 +2523,21 @@ describe('Privy wallet (e2e)', () => {
     expect(
       privy.find((c) => c.url.pathname === '/v1/policies/policy-1')?.body,
     ).toMatchObject({
-      rules: [{}, { method: 'transfer' }, { method: 'eth_signTypedData_v4' }],
+      rules: [
+        {},
+        { method: 'transfer' },
+        // A rule per CoW network and address spelling.
+        ...Array.from({ length: 8 }, () => ({
+          method: 'eth_signTypedData_v4',
+        })),
+      ],
     });
     // Its wallets are untouched, and it's noted as current.
     const kept = await prisma.connection.findFirstOrThrow({
       where: { id: row.id },
     });
     expect(kept.settings).toMatchObject({
-      policyVersion: 3,
+      policyVersion: 4,
       solana: { id: 'sol-wallet-1' },
       sui: { id: 'sui-wallet-1' },
       tron: { id: 'tron-wallet-1' },
