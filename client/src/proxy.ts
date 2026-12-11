@@ -21,9 +21,17 @@ const HOME = "/"
  * arrive with the same refresh token share one refresh, and its result is
  * reused for a few seconds. (Per server process; fine for one Node server.)
  */
-const refreshing = new Map<string, Promise<Tokens | null>>()
+const refreshing = new Map<string, Promise<Refreshed>>()
 
-function refresh(refreshToken: string): Promise<Tokens | null> {
+/**
+ * New tokens; "rejected" when the backend refuses the refresh token (it's
+ * spent, revoked or expired: the session is over); "unreachable" when the
+ * backend is down or erroring (a deploy, an outage), which says nothing about
+ * the session, so it's kept and the next request tries again.
+ */
+type Refreshed = Tokens | "rejected" | "unreachable"
+
+function refresh(refreshToken: string): Promise<Refreshed> {
   let pending = refreshing.get(refreshToken)
   if (!pending) {
     pending = fetch(`${API_URL}/auth/refresh`, {
@@ -32,8 +40,11 @@ function refresh(refreshToken: string): Promise<Tokens | null> {
       body: JSON.stringify({ refreshToken }),
       cache: "no-store",
     })
-      .then(async (res) => (res.ok ? ((await res.json()) as Tokens) : null))
-      .catch(() => null)
+      .then(async (res): Promise<Refreshed> => {
+        if (res.ok) return (await res.json()) as Tokens
+        return res.status >= 400 && res.status < 500 ? "rejected" : "unreachable"
+      })
+      .catch((): Refreshed => "unreachable")
     refreshing.set(refreshToken, pending)
     setTimeout(() => refreshing.delete(refreshToken), 10_000)
   }
@@ -55,18 +66,24 @@ export async function proxy(request: NextRequest) {
 
   let tokens: Tokens | null = null
   let refreshFailed = false
+  // Backend down while refreshing: keep the session and let the page load (it
+  // shows the backend can't be reached) rather than signing the user out.
+  let unreachable = false
   if (!accessToken && refreshToken) {
-    tokens = await refresh(refreshToken)
-    if (tokens) {
-      accessToken = tokens.accessToken
-      for (const [name, value] of sessionCookies(tokens)) request.cookies.set(name, value)
-    } else {
+    const refreshed = await refresh(refreshToken)
+    if (refreshed === "unreachable") {
+      unreachable = true
+    } else if (refreshed === "rejected") {
       refreshFailed = true
       request.cookies.delete(REFRESH_TOKEN_COOKIE)
+    } else {
+      tokens = refreshed
+      accessToken = tokens.accessToken
+      for (const [name, value] of sessionCookies(tokens)) request.cookies.set(name, value)
     }
   }
 
-  const signedIn = Boolean(accessToken)
+  const signedIn = Boolean(accessToken) || unreachable
   let response: NextResponse
   if (path.startsWith("/api/")) {
     response = NextResponse.next({ request }) // procedures decide; protectedProcedure answers 401
@@ -74,7 +91,7 @@ export async function proxy(request: NextRequest) {
     const signIn = new URL("/signin", request.url)
     if (path !== "/") signIn.searchParams.set("next", path + request.nextUrl.search)
     response = NextResponse.redirect(signIn)
-  } else if (signedIn && SIGNED_OUT_ONLY.has(path)) {
+  } else if (accessToken && SIGNED_OUT_ONLY.has(path)) {
     response = NextResponse.redirect(new URL(HOME, request.url))
   } else {
     response = NextResponse.next({ request })
