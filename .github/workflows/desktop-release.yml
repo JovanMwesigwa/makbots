@@ -1,14 +1,17 @@
 # Builds the desktop app for macOS (Apple silicon and Intel), Windows and
 # Linux, signs the updates, and puts everything (with latest.json, which the
-# installed apps check) on a draft GitHub release. Publish the draft to ship
-# it: installed apps then show the "new version" banner.
+# installed apps check) on a draft release in the public repo
+# JovanMwesigwa/makbots-releases (this repo is private, so nobody could
+# download from it). Publish the draft there to ship it: the website's
+# download buttons pick it up, and installed apps show the "new version" banner.
 #
 # Release: bump "version" in desktop/src-tauri/tauri.conf.json and
 # desktop/src-tauri/Cargo.toml, commit, then push a matching tag:
 #   git tag desktop-v0.2.0 && git push origin desktop-v0.2.0
 #
-# Needs the repository secret TAURI_SIGNING_PRIVATE_KEY (the contents of
-# ~/.tauri/makbots-updater.key).
+# Needs the repository secrets TAURI_SIGNING_PRIVATE_KEY (the contents of
+# ~/.tauri/makbots-updater.key) and RELEASES_TOKEN (a fine-grained token
+# with Contents: read and write on JovanMwesigwa/makbots-releases only).
 name: Desktop release
 
 on:
@@ -63,11 +66,14 @@ jobs:
 
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           projectPath: desktop
+          owner: JovanMwesigwa
+          repo: makbots-releases
+          releaseCommitish: main
           tauriScript: pnpm tauri
           args: --target ${{ matrix.target }}
           tagName: ${{ github.ref_name }}
