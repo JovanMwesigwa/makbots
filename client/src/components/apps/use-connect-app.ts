@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { useWalletKey } from "@/components/apps/agent-access"
 import { LIVE_APPS } from "@/components/apps/apps-catalog"
+import { toast } from "@/components/ui/toast"
 import { createAltanaWallet } from "@/lib/altana"
 import type { AltanaChainKey } from "@/lib/api/types"
 import { usePreferences } from "@/stores/preferences-store"
@@ -21,6 +22,24 @@ export function rememberReturn(returnTo: string | undefined) {
 /** The remembered page to come back to, once (none if it's old). */
 export function takeReturn(): string | undefined {
   return usePreferences.getState().takeReturn()
+}
+
+/**
+ * Sends the page to an app's sign-in page. It resolves only in the desktop
+ * app, which opens that page in the browser instead (and says so with an
+ * event): the page stays, so its button can stop waiting. The app comes
+ * back here when the browser is done.
+ */
+export function leaveFor(url: string): Promise<void> {
+  return new Promise((resolve) => {
+    const opened = () => {
+      window.removeEventListener("makbots:continue-in-browser", opened)
+      toast.add({ title: "Finish connecting in your browser", description: "Makbots picks it up when you're done." })
+      resolve()
+    }
+    window.addEventListener("makbots:continue-in-browser", opened)
+    window.location.assign(url)
+  })
 }
 
 /**

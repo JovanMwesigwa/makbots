@@ -11,7 +11,7 @@ import { AltanaSettingsPanel } from "@/components/apps/altana-settings"
 import { PrivyKeysForm, PrivyWalletPanel } from "@/components/apps/privy-settings"
 import { APPS, AppIcon, CATEGORIES, LIVE_APPS, PROVIDER_NAMES, connectionOf, walletBrand } from "@/components/apps/apps-catalog"
 import { ChainLogo } from "@/components/apps/crypto-logos"
-import { useConnectApp } from "@/components/apps/use-connect-app"
+import { leaveFor, useConnectApp } from "@/components/apps/use-connect-app"
 import { SchedulesCenter } from "@/components/apps/schedules-center"
 import { SlackSetup } from "@/components/apps/slack-setup"
 import { TelegramSetup } from "@/components/apps/telegram-setup"
@@ -84,7 +84,8 @@ export function AppDetail({ appKey }: { appKey: string }) {
   const connect = async () => {
     setLeaving(true)
     try {
-      window.location.assign((await connectApp.start(appKey)).url)
+      await leaveFor((await connectApp.start(appKey)).url)
+      setLeaving(false)
     } catch (error) {
       setLeaving(false)
       toast.add({ title: `Couldn't open ${providerName}`, description: errorInfo(error).message, type: "error" })

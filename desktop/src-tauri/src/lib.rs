@@ -10,6 +10,7 @@
 //! machine): those must take their orders from makbots' backend over a paired,
 //! authenticated channel and ask the user here, never from the remote page.
 
+mod browser;
 mod signin;
 mod updates;
 
@@ -80,11 +81,12 @@ pub fn run() {
             main_window(app.handle())?;
             tray(app.handle())?;
             updates::watch(app.handle());
-            // makbots-desktop:// links from the browser (signing in).
+            // makbots-desktop:// links from the browser (signing in, connecting an app).
             let links = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
                     signin::open_url(&links, &url);
+                    browser::open_url(&links, &url);
                 }
             });
             // macOS registers the scheme from the bundle; elsewhere, at run time.
@@ -133,10 +135,12 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("/api/desktop/start".into()))
         .title("Makbots")
         .initialization_script(updates::BANNER_JS)
-        // Signing in continues in the browser; the update banner's buttons
-        // are makbots-desktop:// links.
+        // Signing in and connecting apps continue in the browser; the
+        // update banner's buttons are makbots-desktop:// links.
         .on_navigation(move |url| {
-            signin::navigate(&navigator, url) && updates::navigate(&navigator, url)
+            signin::navigate(&navigator, url)
+                && browser::navigate(&navigator, url)
+                && updates::navigate(&navigator, url)
         })
         .on_page_load(move |_window, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
@@ -147,7 +151,7 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .min_inner_size(900.0, 600.0)
         .center()
         // Links meant for a new tab (docs, dashboards, explorers) open in
-        // the default browser; in-page redirects (connecting an app) stay.
+        // the default browser.
         .on_new_window(move |url, _features| {
             if let Err(error) = opener.opener().open_url(url.as_str(), None::<&str>) {
                 eprintln!("Couldn't open {url}: {error}");
