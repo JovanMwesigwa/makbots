@@ -148,6 +148,8 @@ function DeleteAccountCard({ me, organisationName }: { me: PublicUser; organisat
   const otherAdmins = members.filter((m) => m.user.id !== me.id && m.role === "ADMIN").length
   const othersPresent = members.some((m) => m.user.id !== me.id)
   const blocked = iAmAdmin && othersPresent && otherAdmins === 0
+  // An account that signs in only with Google has no password to confirm with.
+  const askPassword = me.hasPassword !== false
 
 
   return (
@@ -177,7 +179,9 @@ function DeleteAccountCard({ me, organisationName }: { me: PublicUser; organisat
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Delete your account?</AlertDialogTitle>
-              <AlertDialogDescription>Enter your password to confirm. This can&apos;t be undone.</AlertDialogDescription>
+              <AlertDialogDescription>
+                {askPassword ? "Enter your password to confirm. " : ""}This can&apos;t be undone.
+              </AlertDialogDescription>
               {wallet && (
                 <p className="t-side text-g-2">
                   Your wallet and its passkey stay yours. Move any money out first if you won&apos;t use it again; you
@@ -185,11 +189,15 @@ function DeleteAccountCard({ me, organisationName }: { me: PublicUser; organisat
                 </p>
               )}
             </AlertDialogHeader>
-            <Field>
-              <FieldLabel htmlFor="delete-password">Password</FieldLabel>
-              <Input id="delete-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-              <FieldError>{error}</FieldError>
-            </Field>
+            {askPassword ? (
+              <Field>
+                <FieldLabel htmlFor="delete-password">Password</FieldLabel>
+                <Input id="delete-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                <FieldError>{error}</FieldError>
+              </Field>
+            ) : (
+              error && <FieldError>{error}</FieldError>
+            )}
             <AlertDialogFooter>
               <AlertDialogCancel>Keep my account</AlertDialogCancel>
               <AlertDialogAction
@@ -198,9 +206,9 @@ function DeleteAccountCard({ me, organisationName }: { me: PublicUser; organisat
                   // Stays open until it's done, to show what went wrong.
                   event.preventDefault()
                   setError(undefined)
-                  remove.mutate({ password })
+                  remove.mutate(askPassword ? { password } : {})
                 }}
-                disabled={!password || pending}
+                disabled={(askPassword && !password) || pending}
               >
                 {pending && <Spinner data-icon="inline-start" />}
                 Delete account

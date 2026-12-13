@@ -11,6 +11,7 @@ import { UsersService, type PublicUser } from '../users/users.service.js';
 import type { ChangePasswordDto } from './dto/change-password.dto.js';
 import type { LoginDto } from './dto/login.dto.js';
 import type { RegisterDto } from './dto/register.dto.js';
+import { GoogleSignIn } from './google-sign-in.js';
 
 const INVALID_CREDENTIALS = 'Invalid email or password';
 
@@ -25,36 +26,75 @@ export class AuthService {
     private readonly tokens: TokenService,
     private readonly prisma: PrismaService,
     private readonly organisations: OrganisationsService,
+    private readonly google: GoogleSignIn,
   ) {}
 
-  /**
-   * Creates the account and its default organisation (with the 4 default
-   * agents), so a new user goes straight into the app. If the organisation
-   * can't be created, the account is removed again: no account without one.
-   */
+  /** Creates the account and its default organisation. */
   async register({ email, password, name }: RegisterDto) {
     const passwordHash = await this.passwordHasher.hash(password);
     // A new account starts its setup: connecting its AI first.
-    const user = await this.users.create({
-      email,
-      passwordHash,
-      name,
-      onboarding: Onboarding.CONNECT_AI,
-    });
-    try {
-      await this.organisations.create(user, {
-        name: DEFAULT_ORGANISATION_NAME,
-      });
-    } catch (error) {
-      await this.prisma.user
-        .delete({ where: { id: user.id } })
-        .catch(() => undefined);
-      throw error;
-    }
+    const user = await this.withOrganisation(
+      await this.users.create({
+        email,
+        passwordHash,
+        name,
+        onboarding: Onboarding.CONNECT_AI,
+      }),
+    );
     return {
       user,
       ...(await this.tokens.issue(user.id, { method: 'password' })),
     };
+  }
+
+  /** Google's sign-in page for this login; `state` and the PKCE challenge come from the web app. */
+  googleUrl(state: string, codeChallenge: string): { url: string } {
+    return { url: this.google.authorizeUrl(state, codeChallenge) };
+  }
+
+  /**
+   * Signs in with Google: the account already linked to this Google
+   * account; else the account with its email, if Google verified it (linked
+   * now); else a new account, set up like a registration.
+   */
+  async googleSignIn(code: string, codeVerifier: string) {
+    const google = await this.google.identity(code, codeVerifier);
+    let user = await this.users.findByGoogleId(google.subject);
+    if (!user) {
+      if (!google.emailVerified) {
+        throw new UnauthorizedException(
+          "Your Google account's email isn't verified, so it can't sign in here.",
+        );
+      }
+      const existing = await this.users.findCredentialsByEmail(google.email);
+      if (existing) {
+        const linked = await this.users.linkGoogle(
+          existing.user.id,
+          google.subject,
+        );
+        user = linked.user;
+        // The removed password may be someone else's: end their sessions.
+        if (linked.passwordRemoved) await this.tokens.revokeAll(user.id);
+      } else {
+        user = await this.withOrganisation(
+          await this.users.createWithGoogle({
+            email: google.email,
+            googleId: google.subject,
+            name: google.name,
+            onboarding: Onboarding.CONNECT_AI,
+          }),
+        );
+      }
+    }
+    return {
+      user,
+      ...(await this.tokens.issue(user.id, { method: 'google' })),
+    };
+  }
+
+  /** The user and whether they have a password (Settings asks for it only then). */
+  async me(user: PublicUser) {
+    return { ...user, hasPassword: await this.users.hasPassword(user.id) };
   }
 
   async login({ email, password }: LoginDto) {
@@ -79,17 +119,23 @@ export class AuthService {
     await this.tokens.revoke(refreshToken);
   }
 
-  /** Changes the password and signs every device out (their access tokens run out within 15 min). */
+  /**
+   * Changes the password and signs every device out (their access tokens
+   * run out within 15 min). An account without one (Google sign-in) sets its
+   * first password without a current one.
+   */
   async changePassword(
     user: PublicUser,
     { currentPassword, newPassword }: ChangePasswordDto,
   ) {
-    const verified = await this.verifyPassword(
-      await this.users.findCredentialsById(user.id),
-      currentPassword,
-    );
-    if (!verified)
-      throw new UnauthorizedException('Current password is incorrect');
+    if (await this.users.hasPassword(user.id)) {
+      const verified = await this.verifyPassword(
+        await this.users.findCredentialsById(user.id),
+        currentPassword ?? '',
+      );
+      if (!verified)
+        throw new UnauthorizedException('Current password is incorrect');
+    }
     await this.users.updatePasswordHash(
       user.id,
       await this.passwordHasher.hash(newPassword),
@@ -102,12 +148,15 @@ export class AuthService {
    * the user is the only member go with it; if they are the last admin of an
    * organisation that has other members, they must promote someone first.
    */
-  async deleteAccount(user: PublicUser, password: string): Promise<void> {
-    const verified = await this.verifyPassword(
-      await this.users.findCredentialsById(user.id),
-      password,
-    );
-    if (!verified) throw new UnauthorizedException('Password is incorrect');
+  async deleteAccount(user: PublicUser, password?: string): Promise<void> {
+    // An account without a password (Google sign-in) isn't asked for one.
+    if (await this.users.hasPassword(user.id)) {
+      const verified = await this.verifyPassword(
+        await this.users.findCredentialsById(user.id),
+        password ?? '',
+      );
+      if (!verified) throw new UnauthorizedException('Password is incorrect');
+    }
 
     await this.prisma.$transaction(async (tx) => {
       const adminOf = await tx.membership.findMany({
@@ -139,6 +188,25 @@ export class AuthService {
       await tx.user.delete({ where: { id: user.id } });
     });
     await this.tokens.revokeAll(user.id);
+  }
+
+  /**
+   * Gives a new account its default organisation (with the 4 default
+   * agents), so it goes straight into the app. If that fails, the account is
+   * removed again: no account without one.
+   */
+  private async withOrganisation(user: PublicUser): Promise<PublicUser> {
+    try {
+      await this.organisations.create(user, {
+        name: DEFAULT_ORGANISATION_NAME,
+      });
+    } catch (error) {
+      await this.prisma.user
+        .delete({ where: { id: user.id } })
+        .catch(() => undefined);
+      throw error;
+    }
+    return user;
   }
 
   /**
