@@ -1,4 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { callbackUrl } from '../callback-url.js';
 
 const AUTHORIZE_URL = 'https://linear.app/oauth/authorize';
 const TOKEN_URL = 'https://api.linear.app/oauth/token';
@@ -32,12 +33,9 @@ export class LinearOAuth {
     return linearConfigured();
   }
 
-  /** Where Linear sends the user back: this API's callback route. */
+  /** Where Linear sends the user back: the web app, which passes it to this API (see callbackUrl). */
   get redirectUri(): string {
-    return (
-      process.env.LINEAR_REDIRECT_URI ??
-      `http://localhost:${process.env.PORT ?? 3000}/integrations/linear/callback`
-    );
+    return callbackUrl('linear', process.env.LINEAR_REDIRECT_URI);
   }
 
   authorizeUrl(state: string): string {

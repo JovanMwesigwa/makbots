@@ -1,4 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { callbackUrl } from '../callback-url.js';
 
 const AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
 const TOKEN_URL = 'https://github.com/login/oauth/access_token';
@@ -37,12 +38,9 @@ export class GitHubOAuth {
     return githubConfigured();
   }
 
-  /** Where GitHub sends the user back after signing in: this API's callback route. */
+  /** Where GitHub sends the user back after signing in: the web app, which passes it to this API (see callbackUrl). */
   get redirectUri(): string {
-    return (
-      process.env.GITHUB_REDIRECT_URI ??
-      `http://localhost:${process.env.PORT ?? 3000}/integrations/github/callback`
-    );
+    return callbackUrl('github', process.env.GITHUB_REDIRECT_URI);
   }
 
   /** GitHub's sign-in page for the app (no scopes: a GitHub App's permissions are set on the app). */

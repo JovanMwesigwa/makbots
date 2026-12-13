@@ -1,4 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { callbackUrl } from '../callback-url.js';
 
 const AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -41,12 +42,9 @@ export class GoogleOAuth {
     );
   }
 
-  /** Where Google sends the user back: this API's callback route. */
+  /** Where Google sends the user back: the web app, which passes it to this API (see callbackUrl). */
   get redirectUri(): string {
-    return (
-      process.env.GOOGLE_REDIRECT_URI ??
-      `http://localhost:${process.env.PORT ?? 3000}/integrations/google/callback`
-    );
+    return callbackUrl('google', process.env.GOOGLE_REDIRECT_URI);
   }
 
   /** The consent screen for these scopes, asking for a refresh token (offline) every time, so a reconnect gets a fresh one. */
