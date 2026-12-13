@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Makbots",
+  "version": "0.1.0",
+  "identifier": "bot.makbots.desktop",
+  "build": {
+    "devUrl": "http://localhost:3001",
+    "frontendDist": "https://makbots-six.vercel.app"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Productivity",
+    "shortDescription": "AI agents for Web3 teams",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDdGODY2NzJCQ0VCMTdDQjIKUldTeWZMSE9LMmVHZjdBWGlVVkdHOHB1dnY1MjFVOFc0WnVQbnJCemkzNHR1TFozY1JlRmdBTGcK",
+      "endpoints": [
+        "https://github.com/JovanMwesigwa/makbots/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}
