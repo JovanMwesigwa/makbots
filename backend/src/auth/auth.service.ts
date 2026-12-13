@@ -62,16 +62,8 @@ export class AuthService {
    * Signs in with Google: the account already linked to this Google
    * account; else the account with its email, if Google verified it (linked
    * now); else a new account, set up like a registration.
-   *
-   * For the desktop app (`desktopChallenge`), the sign-in happens in the
-   * browser, so there's no session to hand there: it answers a one-time
-   * `handoff` code instead, which the app redeems (`redeemDesktop`).
    */
-  async googleSignIn(
-    code: string,
-    codeVerifier: string,
-    desktopChallenge?: string,
-  ) {
+  async googleSignIn(code: string, codeVerifier: string) {
     const google = await this.google.identity(code, codeVerifier);
     let user = await this.users.findByGoogleId(google.subject);
     if (!user) {
@@ -100,9 +92,6 @@ export class AuthService {
         );
       }
     }
-    if (desktopChallenge) {
-      return { handoff: await this.desktopHandoff(user.id, desktopChallenge) };
-    }
     return {
       user,
       ...(await this.tokens.issue(user.id, { method: 'google' })),
@@ -111,7 +100,7 @@ export class AuthService {
 
   /**
    * The desktop app finishing a browser sign-in: the code from the browser
-   * and the verifier only the app has. Single use, within two minutes; a
+   * (`desktopHandoff`) and the verifier only the app has. Single use, within two minutes; a
    * wrong verifier spends the code too.
    */
   async redeemDesktop(code: string, verifier: string) {
@@ -134,15 +123,17 @@ export class AuthService {
     if (!user) throw new UnauthorizedException('That account is gone.');
     return {
       user,
-      ...(await this.tokens.issue(user.id, { method: 'google' })),
+      ...(await this.tokens.issue(user.id, { method: 'desktop' })),
     };
   }
 
-  /** A one-time code for the desktop app; old unclaimed ones are cleared. */
-  private async desktopHandoff(
-    userId: string,
-    challenge: string,
-  ): Promise<string> {
+  /**
+   * A one-time code that signs the desktop app in to this account: the user
+   * signed in (or up) in the browser, which hands it to the app. `challenge`
+   * is SHA-256 of a secret only the app has, so the code is useless to
+   * anyone else. Old unclaimed codes are cleared.
+   */
+  async desktopHandoff(userId: string, challenge: string): Promise<string> {
     const code = randomBytes(32).toString('base64url');
     await this.prisma.desktopSignIn.deleteMany({
       where: { expiresAt: { lt: new Date() } },

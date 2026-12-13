@@ -1,0 +1,2 @@
+# Local desktop app builds (gigabytes): never part of a web deploy.
+desktop/src-tauri/target

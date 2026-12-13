@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { GoogleButton } from "@/components/auth/google-button"
 import { PasswordField } from "@/components/auth/password-field"
+import { useNext } from "@/components/auth/use-next"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -15,16 +16,11 @@ import { useTRPC } from "@/trpc/client"
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-/** Where to go after signing in: ?next= (same-site paths only), else home. */
-function nextPath(fallback: string) {
-  const next = new URLSearchParams(window.location.search).get("next")
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : fallback
-}
-
 /** Sign in: auth.login → session cookies → back to where you were (or onboarding). */
 export function SignInForm() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
+  const { next, withNext } = useNext()
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
   const [touched, setTouched] = React.useState(false)
@@ -35,7 +31,7 @@ export function SignInForm() {
         queryClient.clear()
         // A full page load, not the router: its cache still holds the pages it
         // prefetched signed out, each a redirect to /signin.
-        window.location.replace(hasOrganisation ? nextPath("/") : "/onboarding")
+        window.location.replace(hasOrganisation ? (next ?? "/") : "/onboarding")
       },
     }),
   )
@@ -62,7 +58,7 @@ export function SignInForm() {
         <h2 className="t-display-sm text-g-1">Sign in</h2>
         <p className="t-body text-g-3">
           New to Makbots?{" "}
-          <Link href="/signup" className="t-body-strong text-(--g-accent-text) underline-offset-3 hover:underline">
+          <Link href={withNext("/signup")} className="t-body-strong text-(--g-accent-text) underline-offset-3 hover:underline">
             Create an account
           </Link>
         </p>

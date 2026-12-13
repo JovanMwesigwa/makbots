@@ -1,11 +1,15 @@
-//! "Continue with Google" in the desktop app. Google refuses sign-in inside
-//! an app's own web view, so:
+//! Signing in through the browser, like most desktop apps: the browser has
+//! the user's saved passwords, password manager and Google account (and
+//! Google refuses sign-in inside an app's own web view).
 //!
-//! 1. Clicking the button (a link to /api/auth/google) is caught here and
-//!    opened in the default browser instead, with `?desktop=<challenge>`: the
-//!    SHA-256 of a fresh secret that stays in this app.
-//! 2. The user signs in to Google in the browser; makbots answers a one-time
-//!    code there and the browser opens makbots-desktop://signin?code=….
+//! 1. In this window, sign in and sign up are one "Continue in browser"
+//!    button, a link to /api/desktop/continue?mode=signin|signup. It's caught
+//!    here and the default browser opens /desktop-signin?challenge=…&mode=…
+//!    instead: the challenge is the SHA-256 of a fresh secret that stays in
+//!    this app.
+//! 2. The user signs in or creates an account there, any way the site offers
+//!    (or is signed in already), and clicks "Open Makbots": makbots answers a
+//!    one-time code and the browser opens makbots-desktop://signin?code=….
 //! 3. That link lands here (`open_url`): the window loads
 //!    /api/auth/desktop?code&verifier, which signs it in.
 //!
@@ -22,16 +26,16 @@ use tauri_plugin_opener::OpenerExt as _;
 
 use crate::MAIN;
 
-const START_PATH: &str = "/api/auth/google";
+const CONTINUE_PATH: &str = "/api/desktop/continue";
 
 /// The secret of the sign-in in progress, and the site it started on.
 #[derive(Default)]
-pub struct GoogleSignIn(Mutex<Option<(String, Url)>>);
+pub struct BrowserSignIn(Mutex<Option<(String, Url)>>);
 
-/// Catches the window's navigation to the Google sign-in route and opens it
-/// in the browser instead. False stops the window from loading it.
+/// Catches the window's "Continue in browser" link and opens the browser
+/// instead. False stops the window from loading it.
 pub fn navigate(app: &AppHandle, url: &Url) -> bool {
-    if url.path() != START_PATH || !same_site(app, url) {
+    if url.path() != CONTINUE_PATH || !same_site(app, url) {
         return true;
     }
     let mut secret = [0u8; 32];
@@ -41,21 +45,24 @@ pub fn navigate(app: &AppHandle, url: &Url) -> bool {
     let secret = URL_SAFE_NO_PAD.encode(secret);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(secret.as_bytes()));
 
-    let mut start = url.clone();
-    start.set_query(None);
-    start.query_pairs_mut().append_pair("desktop", &challenge);
+    let signup = url.query_pairs().any(|(k, v)| k == "mode" && v == "signup");
     let mut site = url.clone();
     site.set_path("/");
     site.set_query(None);
-    *app.state::<GoogleSignIn>().0.lock().unwrap() = Some((secret, site));
+    let Ok(mut start) = site.join("/desktop-signin") else { return false };
+    start
+        .query_pairs_mut()
+        .append_pair("challenge", &challenge)
+        .append_pair("mode", if signup { "signup" } else { "signin" });
+    *app.state::<BrowserSignIn>().0.lock().unwrap() = Some((secret, site));
 
     if let Err(error) = app.opener().open_url(start.as_str(), None::<&str>) {
         eprintln!("Couldn't open the browser: {error}");
         return false;
     }
-    // The button says to finish in the browser (an event: no native access).
+    // The page says to finish in the browser (an event: it has no native access).
     if let Some(window) = app.get_webview_window(MAIN) {
-        let _ = window.eval("window.dispatchEvent(new Event('makbots:google-in-browser'))");
+        let _ = window.eval("window.dispatchEvent(new Event('makbots:continue-in-browser'))");
     }
     false
 }
@@ -69,7 +76,7 @@ pub fn open_url(app: &AppHandle, url: &Url) {
     let Some(code) = url.query_pairs().find(|(k, _)| k == "code").map(|(_, v)| v.into_owned()) else {
         return;
     };
-    let Some((secret, site)) = app.state::<GoogleSignIn>().0.lock().unwrap().take() else {
+    let Some((secret, site)) = app.state::<BrowserSignIn>().0.lock().unwrap().take() else {
         return;
     };
     let Ok(mut finish) = site.join("/api/auth/desktop") else { return };

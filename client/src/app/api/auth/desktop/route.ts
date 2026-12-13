@@ -3,14 +3,14 @@ import { NextResponse, type NextRequest } from "next/server"
 import { API_URL, sessionCookies, type Tokens } from "@/server/session-cookies"
 
 /**
- * GET /api/auth/desktop?code&verifier: the desktop app finishing a Google
- * sign-in done in the browser. The app opens this in its own window with the
+ * GET /api/auth/desktop?code&verifier: the desktop app finishing a sign-in
+ * (or sign-up) done in the browser. The app opens this in its own window with the
  * one-time code the browser handed it and the secret only it has; the
  * session cookies then land in the app.
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams
-  const failed = () => NextResponse.redirect(new URL("/signin?error=google", request.url))
+  const failed = () => NextResponse.redirect(new URL("/signin?error=desktop", request.url))
   const code = params.get("code")
   const verifier = params.get("verifier")
   if (!code || !verifier) return failed()
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
       cache: "no-store",
     })
   } catch {
-    return NextResponse.redirect(new URL("/signin?error=google_unavailable", request.url))
+    return NextResponse.redirect(new URL("/signin?error=desktop_unavailable", request.url))
   }
   if (!res.ok) return failed()
 

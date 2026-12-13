@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { GoogleButton } from "@/components/auth/google-button"
 import { PasswordField } from "@/components/auth/password-field"
+import { useNext } from "@/components/auth/use-next"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -23,6 +24,8 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 export function SignUpForm() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
+  // Set when signing up for something (the desktop app): there after, and setup later.
+  const { next, withNext } = useNext()
   const [email, setEmail] = React.useState("")
   const [password, setPassword] = React.useState("")
   const [confirm, setConfirm] = React.useState("")
@@ -33,7 +36,7 @@ export function SignUpForm() {
         // A fresh account starts from an empty cache (see SignInForm).
         queryClient.clear()
         // A full page load (see SignInForm): the router's cache is from signed out.
-        window.location.replace("/setup")
+        window.location.replace(next ?? "/setup")
       },
     }),
   )
@@ -68,7 +71,7 @@ export function SignUpForm() {
         <h2 className="t-display-sm text-g-1">Create your account</h2>
         <p className="t-body text-g-3">
           Have an account?{" "}
-          <Link href="/signin" className="t-body-strong text-(--g-accent-text) underline-offset-3 hover:underline">
+          <Link href={withNext("/signin")} className="t-body-strong text-(--g-accent-text) underline-offset-3 hover:underline">
             Sign in
           </Link>
         </p>

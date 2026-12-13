@@ -12,11 +12,8 @@ import { Can } from '@nestjs/authorization';
 import { UsersService, type PublicUser } from '../users/users.service.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { DeleteAccountDto } from './dto/delete-account.dto.js';
-import {
-  DesktopSignInDto,
-  GoogleSignInDto,
-  GoogleStartDto,
-} from './dto/google.dto.js';
+import { DesktopHandoffDto, DesktopSignInDto } from './dto/desktop.dto.js';
+import { GoogleSignInDto, GoogleStartDto } from './dto/google.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -56,11 +53,21 @@ export class AuthController {
   @Public()
   @HttpCode(200)
   google(@Body() body: GoogleSignInDto) {
-    return this.auth.googleSignIn(
-      body.code,
-      body.codeVerifier,
-      body.desktopChallenge,
-    );
+    return this.auth.googleSignIn(body.code, body.codeVerifier);
+  }
+
+  /**
+   * The browser, signed in, handing its account to the desktop app: a
+   * one-time code the app redeems at POST auth/desktop with its secret.
+   */
+  @Post('desktop/handoff')
+  @Can.Anyone()
+  @HttpCode(200)
+  async desktopHandoff(
+    @CurrentUser() user: PublicUser,
+    @Body() body: DesktopHandoffDto,
+  ) {
+    return { code: await this.auth.desktopHandoff(user.id, body.challenge) };
   }
 
   /** The desktop app finishing a sign-in done in the browser: the same answer as login. */
