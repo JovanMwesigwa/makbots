@@ -10,6 +10,8 @@ import {
   pickDefaultModel,
   type ProviderModel,
 } from '../ai/provider-model-lists.js';
+import { languageModel } from '../ai/language-model.js';
+import { workingModel } from '../ai/working-model.js';
 import { SecretsService } from '../common/secrets/secrets.service.js';
 import type { AiProvider } from '../generated/prisma/enums.js';
 import { OrganisationPolicy } from '../organisations/organisation.policy.js';
@@ -104,13 +106,14 @@ export class SettingsService {
       create: { organisationId, provider, ...data },
       update: data,
     });
-    await this.defaultToIfUnset(organisationId, provider, models);
+    await this.defaultToIfUnset(organisationId, provider, apiKey, models);
     return this.view(organisationId);
   }
 
   private async defaultToIfUnset(
     organisationId: string,
     provider: AiProvider,
+    apiKey: string,
     models: ProviderModel[],
   ) {
     const settings = await this.prisma.organisationSettings.findUnique({
@@ -125,8 +128,17 @@ export class SettingsService {
         (await this.prisma.aiProviderKey.count({
           where: { organisationId, provider: current },
         })) > 0);
-    const pick = pickDefaultModel(provider, models);
-    if (works || !pick) return;
+    if (works) return;
+    // A model that answers this key: Google lists models it no longer
+    // serves to new keys, so the newest listed isn't always usable.
+    const pick =
+      (await workingModel(
+        provider,
+        apiKey,
+        (id) => languageModel(provider, apiKey, id),
+        { models },
+      )) ?? pickDefaultModel(provider, models);
+    if (!pick) return;
     const changes = { defaultAiProvider: provider, defaultModel: pick.id };
     await this.prisma.organisationSettings.upsert({
       where: { organisationId },

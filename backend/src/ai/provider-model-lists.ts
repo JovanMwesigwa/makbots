@@ -24,6 +24,36 @@ const TIMEOUT_MS = 10_000;
 const cache = new Map<string, { models: ProviderModel[]; expires: number }>();
 
 /**
+ * Models a provider lists but won't serve this key (retired, "no longer
+ * available to new users"), learned from trying them: left out of the list
+ * for a day. By key hash and model id.
+ */
+const UNAVAILABLE_TTL_MS = 24 * 60 * 60_000;
+const unavailable = new Map<string, number>();
+const keyHash = (provider: AiProvider, apiKey: string) =>
+  `${provider}:${createHash('sha256').update(apiKey).digest('hex')}`;
+
+/** This key can't use this model: hide it from the list (and from picks) for a day. */
+export function markModelUnavailable(
+  provider: AiProvider,
+  apiKey: string,
+  modelId: string,
+): void {
+  unavailable.set(
+    `${keyHash(provider, apiKey)}:${modelId}`,
+    Date.now() + UNAVAILABLE_TTL_MS,
+  );
+}
+
+function isUnavailable(prefix: string, modelId: string): boolean {
+  const until = unavailable.get(`${prefix}:${modelId}`);
+  if (until === undefined) return false;
+  if (until > Date.now()) return true;
+  unavailable.delete(`${prefix}:${modelId}`);
+  return false;
+}
+
+/**
  * The models a provider offers this API key, asked of the provider (so it
  * also proves the key works). Cached for 10 minutes per key, by a hash of
  * it, so raw keys aren't held in memory; a new key is a new list.
@@ -32,17 +62,22 @@ export async function listProviderModels(
   provider: AiProvider,
   apiKey: string,
 ): Promise<ProviderModel[]> {
-  const cacheKey = `${provider}:${createHash('sha256').update(apiKey).digest('hex')}`;
+  const cacheKey = keyHash(provider, apiKey);
   const hit = cache.get(cacheKey);
-  if (hit && hit.expires > Date.now()) return hit.models;
-  const models = await fetchModels(provider, apiKey);
-  cache.set(cacheKey, { models, expires: Date.now() + CACHE_TTL_MS });
-  return models;
+  const models =
+    hit && hit.expires > Date.now()
+      ? hit.models
+      : await fetchModels(provider, apiKey);
+  if (models !== hit?.models) {
+    cache.set(cacheKey, { models, expires: Date.now() + CACHE_TTL_MS });
+  }
+  return models.filter((m) => !isUnavailable(cacheKey, m.id));
 }
 
 /** For tests. */
 export function clearProviderModelsCache(): void {
   cache.clear();
+  unavailable.clear();
 }
 
 const REJECTED = 'The provider rejected this API key. Check it and try again.';
@@ -199,13 +234,25 @@ const versionOf = (id: string) =>
  * connected it: its newest stable flagship. Anthropic and OpenAI list newest
  * first; Google's order isn't by date, so it's sorted by version, Pro first.
  */
-export function pickDefaultModel(
+/**
+ * A provider's models, best everyday default first: stable ones before
+ * previews and small variants. For Google, Flash first, newest version
+ * first: `gemini-flash-latest` (Google keeps it on its current Flash), then
+ * Flash by version, then the rest by version. Flash is fast, cheap and has
+ * the most room on free keys; Pro hits limits sooner.
+ */
+export function rankModels(
   provider: AiProvider,
   models: ProviderModel[],
-): ProviderModel | undefined {
+): ProviderModel[] {
   const stable = models.filter((m) => !NOT_DEFAULT.test(m.id));
-  if (provider !== AiProvider.GOOGLE) return stable[0] ?? models[0];
+  const rest = models.filter((m) => NOT_DEFAULT.test(m.id));
+  if (provider !== AiProvider.GOOGLE) return [...stable, ...rest];
+  const latest = models.filter((m) => m.id === 'gemini-flash-latest');
+  const isFlash = (id: string) => /-flash(?=-|$)/.test(id);
   const byVersion = [...stable].sort((a, b) => {
+    const flash = Number(isFlash(b.id)) - Number(isFlash(a.id));
+    if (flash !== 0) return flash;
     const [va, vb] = [versionOf(a.id), versionOf(b.id)];
     for (let i = 0; i < Math.max(va.length, vb.length); i++) {
       const d = (vb[i] ?? 0) - (va[i] ?? 0);
@@ -213,5 +260,13 @@ export function pickDefaultModel(
     }
     return Number(b.id.includes('pro')) - Number(a.id.includes('pro'));
   });
-  return byVersion[0] ?? models[0];
+  return [...latest, ...byVersion, ...rest.filter((m) => !latest.includes(m))];
+}
+
+/** The first of `rankModels`: what to suggest before anything has been tried. */
+export function pickDefaultModel(
+  provider: AiProvider,
+  models: ProviderModel[],
+): ProviderModel | undefined {
+  return rankModels(provider, models)[0];
 }

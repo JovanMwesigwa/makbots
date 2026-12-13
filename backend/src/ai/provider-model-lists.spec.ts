@@ -1,5 +1,5 @@
 import { AiProvider } from '../generated/prisma/enums.js';
-import { pickDefaultModel } from './provider-model-lists.js';
+import { pickDefaultModel, rankModels } from './provider-model-lists.js';
 
 const ids = (...list: string[]) => list.map((id) => ({ id, name: id }));
 
@@ -17,19 +17,29 @@ describe('pickDefaultModel', () => {
     ).toBe('gpt-9');
   });
 
-  it("takes Google's highest stable version, Pro first", () => {
+  it("takes Google's Flash first: its -latest alias, then the newest version", () => {
+    const listed = ids(
+      'gemini-2.0-flash',
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+      'gemini-3.0-pro-preview',
+      'gemini-2.5-flash-lite',
+    );
+    expect(pickDefaultModel(AiProvider.GOOGLE, listed)?.id).toBe(
+      'gemini-2.5-flash',
+    );
     expect(
-      pickDefaultModel(
-        AiProvider.GOOGLE,
-        ids(
-          'gemini-2.0-flash',
-          'gemini-2.5-flash',
-          'gemini-2.5-pro',
-          'gemini-3.0-pro-preview',
-          'gemini-2.5-flash-lite',
-        ),
-      )?.id,
-    ).toBe('gemini-2.5-pro');
+      pickDefaultModel(AiProvider.GOOGLE, [
+        ...listed,
+        ...ids('gemini-flash-latest'),
+      ])?.id,
+    ).toBe('gemini-flash-latest');
+    // Pro after Flash, the newest of each first.
+    expect(
+      rankModels(AiProvider.GOOGLE, listed)
+        .map((m) => m.id)
+        .slice(0, 3),
+    ).toEqual(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro']);
   });
 
   it('falls back to the first model, and to nothing for an empty list', () => {
