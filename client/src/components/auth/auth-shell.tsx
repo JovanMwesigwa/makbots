@@ -50,10 +50,21 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
             <p className="max-w-md t-lead text-g-2">{SUBHEAD}</p>
           </section>
 
-          <section className="w-full max-w-[400px] shrink-0">
+          <section className="flex w-full max-w-[400px] shrink-0 flex-col gap-3">
             <div className="rounded-[var(--g-r-dialog)] bg-(--g-glass-card) p-5 shadow-(--g-sh-dialog) backdrop-blur-[28px] sm:p-7">
               {children}
             </div>
+            <p className="text-center t-meta text-g-3">
+              By continuing, you agree to the{" "}
+              <Link href="/terms" className="underline-offset-3 hover:text-g-1 hover:underline">
+                Terms
+              </Link>{" "}
+              and{" "}
+              <Link href="/privacy" className="underline-offset-3 hover:text-g-1 hover:underline">
+                Privacy policy
+              </Link>
+              .
+            </p>
           </section>
         </main>
       </div>

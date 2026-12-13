@@ -9,7 +9,7 @@ import {
 } from "@/server/session-cookies"
 
 /** Pages anyone may see. Everything else needs a session. */
-const PUBLIC_PAGES = new Set(["/signin", "/signup", "/login", "/desktop-signin", "/desktop-return"])
+const PUBLIC_PAGES = new Set(["/signin", "/signup", "/login", "/desktop-signin", "/desktop-return", "/privacy", "/terms"])
 /** Signed-in users are sent past these. */
 const SIGNED_OUT_ONLY = new Set(["/signin", "/signup", "/login"])
 const HOME = "/"
