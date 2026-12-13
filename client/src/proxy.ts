@@ -9,10 +9,12 @@ import {
 } from "@/server/session-cookies"
 
 /** Pages anyone may see. Everything else needs a session. */
-const PUBLIC_PAGES = new Set(["/signin", "/signup", "/login", "/desktop-signin", "/desktop-return", "/privacy", "/terms"])
+const PUBLIC_PAGES = new Set(["/signin", "/signup", "/login", "/desktop-signin", "/desktop-return", "/privacy", "/terms", "/landing"])
 /** Signed-in users are sent past these. */
 const SIGNED_OUT_ONLY = new Set(["/signin", "/signup", "/login"])
 const HOME = "/"
+/** Set in the desktop app's window (src/server/desktop.ts). */
+const DESKTOP_COOKIE = "makbots_desktop"
 
 /**
  * Refresh tokens are single use: spending one twice signs the user out
@@ -87,6 +89,9 @@ export async function proxy(request: NextRequest) {
   let response: NextResponse
   if (path.startsWith("/api/")) {
     response = NextResponse.next({ request }) // procedures decide; protectedProcedure answers 401
+  } else if (!signedIn && path === "/" && request.cookies.get(DESKTOP_COOKIE)?.value !== "1") {
+    // Visitors get the front page at / (the desktop app goes on to sign in).
+    response = NextResponse.rewrite(new URL("/landing", request.url), { request })
   } else if (!signedIn && !PUBLIC_PAGES.has(path)) {
     const signIn = new URL("/signin", request.url)
     if (path !== "/") signIn.searchParams.set("next", path + request.nextUrl.search)

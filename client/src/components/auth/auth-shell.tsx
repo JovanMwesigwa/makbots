@@ -1,6 +1,7 @@
 import Link from "next/link"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
+import { BrandMark } from "@/components/brand-mark"
 
 /** Mak in the middle, twice the size of the others (112px vs 56px). */
 const CREW = ["lilo", "tuki", "mak", "koko", "boki"]
@@ -23,9 +24,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
       <div className="mx-auto flex min-h-0 w-full max-w-[960px] flex-1 flex-col px-5 sm:px-8">
         <header className="shrink-0 pt-4 sm:pt-6 lg:pt-10">
           <Link href="/" className="flex w-fit items-center gap-2.5" aria-label="Makbots home">
-            <span className="flex size-8 items-center justify-center rounded-[30%] bg-primary t-wordmark text-primary-foreground">
-              M
-            </span>
+            <BrandMark />
             <span className="t-wordmark text-g-1">Makbots</span>
           </Link>
         </header>

@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { BrandMark } from "@/components/brand-mark"
 
 /**
  * The privacy policy and terms: public pages anyone can read, signed in or
@@ -10,9 +11,7 @@ export default function LegalLayout({ children }: LayoutProps<"/">) {
     <div className="min-h-dvh px-4 pb-16 sm:px-8">
       <header className="mx-auto flex max-w-[760px] items-center justify-between pt-5 pb-4 sm:pt-8 sm:pb-6">
         <Link href="/" className="flex w-fit items-center gap-2.5" aria-label="Makbots home">
-          <span className="flex size-8 items-center justify-center rounded-[30%] bg-primary t-wordmark text-primary-foreground">
-            M
-          </span>
+          <BrandMark />
           <span className="t-wordmark text-g-1">Makbots</span>
         </Link>
         <nav className="flex items-center gap-4 t-label text-g-3">
