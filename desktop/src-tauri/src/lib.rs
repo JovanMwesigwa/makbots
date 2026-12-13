@@ -10,7 +10,7 @@
 //! machine): those must take their orders from makbots' backend over a paired,
 //! authenticated channel and ask the user here, never from the remote page.
 
-mod google;
+mod signin;
 mod updates;
 
 use tauri::{
@@ -53,7 +53,7 @@ pub fn run() {
         // running app too.)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)))
         .plugin(tauri_plugin_deep_link::init())
-        .manage(google::GoogleSignIn::default())
+        .manage(signin::BrowserSignIn::default())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -80,11 +80,11 @@ pub fn run() {
             main_window(app.handle())?;
             tray(app.handle())?;
             updates::watch(app.handle());
-            // makbots-desktop:// links from the browser (Google sign-in).
+            // makbots-desktop:// links from the browser (signing in).
             let links = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
-                    google::open_url(&links, &url);
+                    signin::open_url(&links, &url);
                 }
             });
             // macOS registers the scheme from the bundle; elsewhere, at run time.
@@ -128,13 +128,15 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let opener = app.clone();
     let navigator = app.clone();
     let loaded = app.clone();
-    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("/".into()))
+    // /api/desktop/start marks the window as the app's (sign in then
+    // continues in the browser), then goes on to makbots.
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("/api/desktop/start".into()))
         .title("Makbots")
         .initialization_script(updates::BANNER_JS)
-        // Google sign-in goes to the browser; the update banner's buttons
+        // Signing in continues in the browser; the update banner's buttons
         // are makbots-desktop:// links.
         .on_navigation(move |url| {
-            google::navigate(&navigator, url) && updates::navigate(&navigator, url)
+            signin::navigate(&navigator, url) && updates::navigate(&navigator, url)
         })
         .on_page_load(move |_window, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {

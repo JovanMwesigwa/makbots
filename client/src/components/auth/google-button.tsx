@@ -35,8 +35,6 @@ export function GoogleButton() {
   const [pending, setPending] = React.useState(false)
   const [error, setError] = React.useState<string>()
   const [href, setHref] = React.useState("/api/auth/google")
-  // The desktop app opened Google in the browser instead (it says so with this event).
-  const [inBrowser, setInBrowser] = React.useState(false)
 
   React.useEffect(() => {
     // Read once from the address: the page renders without it on the server.
@@ -49,18 +47,9 @@ export function GoogleButton() {
     /* eslint-enable react-hooks/set-state-in-effect */
     // Coming back with Back after leaving for Google: ready again.
     const reset = (event: PageTransitionEvent) => event.persisted && setPending(false)
-    const opened = () => {
-      setPending(false)
-      setInBrowser(true)
-    }
     window.addEventListener("pageshow", reset)
-    window.addEventListener("makbots:google-in-browser", opened)
-    return () => {
-      window.removeEventListener("pageshow", reset)
-      window.removeEventListener("makbots:google-in-browser", opened)
-    }
+    return () => window.removeEventListener("pageshow", reset)
   }, [])
-
 
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
@@ -76,18 +65,12 @@ export function GoogleButton() {
             if (pending) return event.preventDefault()
             setPending(true)
             setError(undefined)
-            setInBrowser(false)
           }}
         >
           {pending ? <Spinner data-icon="inline-start" /> : <GoogleLogo />}
           Continue with Google
         </Button>
         {error && <FieldError>{error}</FieldError>}
-        {inBrowser && !error && (
-          <p className="t-meta text-g-3" role="status">
-            Finish signing in with Google in your browser. Makbots opens again when you&apos;re done.
-          </p>
-        )}
       </div>
       {/* Hairlines, not a label on a solid patch: the card behind is glass. */}
       <div className="flex items-center gap-3 t-meta text-g-4" aria-hidden="true">

@@ -22,30 +22,22 @@ export interface GoogleLogin {
   state: string
   verifier: string
   next: string
-  /** Set when the desktop app started it: SHA-256 of a secret only the app has (see /desktop-signin). */
-  desktop?: string
 }
 
-const BASE64URL_43 = /^[A-Za-z0-9_-]{43}$/
-/** The desktop app's challenge, if it's well formed. */
-export const desktopChallenge = (value: unknown) =>
-  typeof value === "string" && BASE64URL_43.test(value) ? value : undefined
-
 /** A new login: random state and PKCE verifier, and the challenge Google gets. */
-export function newGoogleLogin(next: string, desktop?: string): GoogleLogin & { challenge: string } {
+export function newGoogleLogin(next: string): GoogleLogin & { challenge: string } {
   const verifier = randomBytes(48).toString("base64url")
   return {
     state: randomBytes(32).toString("base64url"),
     verifier,
     challenge: createHash("sha256").update(verifier).digest("base64url"),
     next: safeNext(next),
-    desktop: desktopChallenge(desktop),
   }
 }
 
 export const encodeLogin = (login: GoogleLogin) =>
   Buffer.from(
-    JSON.stringify({ state: login.state, verifier: login.verifier, next: login.next, desktop: login.desktop }),
+    JSON.stringify({ state: login.state, verifier: login.verifier, next: login.next }),
   ).toString("base64url")
 
 export function decodeLogin(value: string | undefined): GoogleLogin | null {
@@ -57,7 +49,6 @@ export function decodeLogin(value: string | undefined): GoogleLogin | null {
       state: login.state,
       verifier: login.verifier,
       next: safeNext(login.next),
-      desktop: desktopChallenge(login.desktop),
     }
   } catch {
     return null

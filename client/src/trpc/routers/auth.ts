@@ -27,7 +27,7 @@ async function startSession(tokens: Tokens) {
   for (const [name, value, options] of sessionCookies(tokens)) jar.set(name, value, options)
 }
 
-/** POST /auth/register, /auth/login, /auth/logout; GET, PATCH and DELETE /auth/me. */
+/** POST /auth/register, /auth/login, /auth/logout, /auth/desktop/handoff; GET, PATCH and DELETE /auth/me. */
 export const authRouter = createTRPCRouter({
   /** Creates the account (with a default organisation and its agents) and signs it in. */
   register: baseProcedure.input(newCredentials).mutation(async ({ input }) => {
@@ -62,6 +62,17 @@ export const authRouter = createTRPCRouter({
     jar.delete(ACTIVE_ORGANISATION_COOKIE)
     return { ok: true as const }
   }),
+
+  /**
+   * A one-time code that signs the desktop app in to this account (the
+   * browser hands it over on /desktop-signin). `challenge` is SHA-256 of a
+   * secret only the app has.
+   */
+  desktopHandoff: protectedProcedure
+    .input(z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }))
+    .mutation(({ ctx, input }) =>
+      backend<{ code: string }>("/auth/desktop/handoff", { method: "POST", body: input, token: ctx.accessToken }),
+    ),
 
   /** The signed-in user. */
   me: protectedProcedure.query(({ ctx }) => backend<PublicUser>("/auth/me", { token: ctx.accessToken })),
