@@ -3,42 +3,14 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { createAnthropic } from '@ai-sdk/anthropic';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { APICallError, type LanguageModel } from 'ai';
+import { languageModel } from './language-model.js';
 import type { AiProvider } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { PROVIDER_DEFINITIONS } from './ai-providers.js';
-import {
-  listProviderModels,
-  pickDefaultModel,
-} from './provider-model-lists.js';
-
-/** Builds a provider's model from an organisation's API key, by how its API works. */
-function languageModel(
-  provider: AiProvider,
-  apiKey: string,
-  modelId: string,
-): LanguageModel {
-  const api = PROVIDER_DEFINITIONS[provider].api;
-  switch (api.kind) {
-    case 'anthropic':
-      return createAnthropic({ apiKey })(modelId);
-    case 'google':
-      return createGoogleGenerativeAI({ apiKey })(modelId);
-    case 'openai':
-      return createOpenAI({ apiKey, baseURL: api.baseURL })(modelId);
-    case 'openai-compatible':
-      return createOpenAICompatible({
-        name: provider.toLowerCase(),
-        baseURL: api.baseURL,
-        apiKey,
-      })(modelId);
-  }
-}
+import { markModelUnavailable } from './provider-model-lists.js';
+import { workingModel } from './working-model.js';
 
 /** Backup models tried when the chosen one is overloaded or down. */
 const MAX_FALLBACKS = 2;
@@ -161,10 +133,12 @@ export class AgentModels {
       if (out.length >= MAX_FALLBACKS) break;
       const apiKey = await this.settings.apiKeyFor(organisationId, provider);
       if (!apiKey) continue;
-      const models = await listProviderModels(provider, apiKey).catch(() => []);
-      const pick = pickDefaultModel(
+      // One that actually answers this key: a listed model can be retired.
+      const pick = await workingModel(
         provider,
-        models.filter((m) => m.id !== chosen.modelId),
+        apiKey,
+        (id) => languageModel(provider, apiKey, id),
+        { except: chosen.modelId },
       );
       if (pick) {
         out.push({
@@ -175,5 +149,44 @@ export class AgentModels {
       }
     }
     return out;
+  }
+
+  /**
+   * The provider said it won't serve this model to the organisation's key
+   * (retired, "no longer available to new users"). It's dropped from the
+   * model list, and wherever it's set, replaced: the organisation's default
+   * by a model that works, agents' own choice by the default.
+   */
+  async modelGone(
+    organisationId: string,
+    provider: AiProvider,
+    modelId: string,
+  ): Promise<{ defaultModel?: string; agentsReset: number }> {
+    const apiKey = await this.settings.apiKeyFor(organisationId, provider);
+    if (!apiKey) return { agentsReset: 0 };
+    markModelUnavailable(provider, apiKey, modelId);
+    const { count: agentsReset } = await this.prisma.agent.updateMany({
+      where: { organisationId, aiProvider: provider, model: modelId },
+      data: { aiProvider: null, model: null },
+    });
+    const settings = await this.prisma.organisationSettings.findUnique({
+      where: { organisationId },
+      select: { defaultAiProvider: true, defaultModel: true },
+    });
+    if (
+      settings?.defaultAiProvider !== provider ||
+      settings.defaultModel !== modelId
+    ) {
+      return { agentsReset };
+    }
+    const pick = await workingModel(provider, apiKey, (id) =>
+      languageModel(provider, apiKey, id),
+    );
+    if (!pick) return { agentsReset };
+    await this.prisma.organisationSettings.update({
+      where: { organisationId },
+      data: { defaultModel: pick.id },
+    });
+    return { defaultModel: pick.id, agentsReset };
   }
 }

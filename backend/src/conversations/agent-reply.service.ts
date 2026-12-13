@@ -6,6 +6,8 @@ import {
   isAvailabilityError,
   type ResolvedModel,
 } from '../ai/agent-models.service.js';
+import { PROVIDER_DEFINITIONS } from '../ai/ai-providers.js';
+import { isModelGone, modelOfError } from '../ai/working-model.js';
 import { GrantsService } from '../integrations/grants/grants.service.js';
 import { toolsOf } from '../integrations/integration.js';
 import { integrationNamed } from '../integrations/registry.js';
@@ -389,12 +391,38 @@ export class AgentReplyService {
       return await finish({
         status: 'FAILED',
         parts,
-        error: describe(error, chosen.provider).message,
+        error:
+          (await this.whenModelGone(ctx.organisationId, candidates, error)) ??
+          describe(error, chosen.provider).message,
       });
     } finally {
       clearInterval(checkpoint);
       this.running.delete(messageId);
     }
+  }
+
+  /**
+   * The provider retired the model (it still lists it): it's replaced where
+   * it's set (AgentModels.modelGone), and the user is told so, rather than
+   * shown the provider's message about it.
+   */
+  private async whenModelGone(
+    organisationId: string,
+    candidates: ResolvedModel[],
+    error: unknown,
+  ): Promise<string | undefined> {
+    if (!isModelGone(error)) return undefined;
+    const modelId = modelOfError(error) ?? candidates[0].modelId;
+    const gone = candidates.find((c) => c.modelId === modelId) ?? candidates[0];
+    const healed = await this.agentModels
+      .modelGone(organisationId, gone.provider, gone.modelId)
+      .catch(() => undefined);
+    const lead = `${PROVIDER_DEFINITIONS[gone.provider].name} no longer offers ${gone.modelId} to your key`;
+    if (healed?.defaultModel)
+      return `${lead}, so your default model is now ${healed.defaultModel}. Send your message again.`;
+    if (healed?.agentsReset)
+      return `${lead}, so this agent now uses your default model. Send your message again.`;
+    return `${lead}. Choose another model in Settings → Models, then send your message again.`;
   }
 
   /** Approvals the reply asked for that are still undecided. */
