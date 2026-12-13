@@ -44,6 +44,7 @@ model User {
   approvalPreferences  ApprovalPreference[]
   schedules            Schedule[]
   playbooks            Playbook[]
+  desktopSignIns       DesktopSignIn[]
   customPlaybooks      CustomPlaybook[]
   telegramBots         TelegramBot[]
   slackChat            SlackChat?
@@ -802,4 +803,21 @@ model TeamChat {
 
   @@unique([userId, organisationId])
   @@map("team_chats")
+}
+
+/// A Google sign-in finished in the browser for the desktop app, waiting to be
+/// picked up by it: a one-time code (stored hashed) that only the app, which
+/// holds the verifier of `challenge`, can redeem, within a couple of minutes.
+model DesktopSignIn {
+  id        String   @id @default(uuid()) @db.Uuid
+  codeHash  String   @unique @map("code_hash")
+  /// SHA-256 (base64url) of the secret the desktop app keeps.
+  challenge String
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("desktop_sign_ins")
 }

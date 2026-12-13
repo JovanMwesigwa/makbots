@@ -1,0 +1,77 @@
+# Builds the desktop app for macOS (Apple silicon and Intel), Windows and
+# Linux, signs the updates, and puts everything (with latest.json, which the
+# installed apps check) on a draft GitHub release. Publish the draft to ship
+# it: installed apps then show the "new version" banner.
+#
+# Release: bump "version" in desktop/src-tauri/tauri.conf.json and
+# desktop/src-tauri/Cargo.toml, commit, then push a matching tag:
+#   git tag desktop-v0.2.0 && git push origin desktop-v0.2.0
+#
+# Needs the repository secret TAURI_SIGNING_PRIVATE_KEY (the contents of
+# ~/.tauri/makbots-updater.key).
+name: Desktop release
+
+on:
+  push:
+    tags: ["desktop-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      # The toolchain is pinned in desktop/src-tauri/rust-toolchain.toml.
+      - name: Rust target
+        working-directory: desktop/src-tauri
+        run: rustup target add ${{ matrix.target }}
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: desktop/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Install
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          projectPath: desktop
+          tauriScript: pnpm tauri
+          args: --target ${{ matrix.target }}
+          tagName: ${{ github.ref_name }}
+          releaseName: Makbots desktop __VERSION__
+          releaseBody: A new version of the Makbots desktop app.
+          releaseDraft: true
+          prerelease: false

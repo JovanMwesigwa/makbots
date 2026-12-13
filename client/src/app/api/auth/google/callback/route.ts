@@ -12,7 +12,8 @@ import {
 /**
  * GET /api/auth/google/callback?code&state: Google sends the user back here.
  * Checks `state` against this browser's cookie, has the backend redeem the
- * code (with the PKCE verifier), then starts the session like a sign-in.
+ * code (with the PKCE verifier), then starts the session like a sign-in;
+ * for the desktop app, hands the sign-in over to it instead (/desktop-signin).
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams
@@ -34,7 +35,7 @@ export async function GET(request: NextRequest) {
     res = await fetch(`${API_URL}/auth/google`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ code, codeVerifier: login.verifier }),
+      body: JSON.stringify({ code, codeVerifier: login.verifier, desktopChallenge: login.desktop }),
       cache: "no-store",
     })
   } catch {
@@ -45,6 +46,12 @@ export async function GET(request: NextRequest) {
     if (res.status === 503) return failed("google_unavailable")
     const { message } = (await res.json().catch(() => ({}))) as { message?: unknown }
     return failed(typeof message === "string" && message.includes("verified") ? "google_unverified" : "google")
+  }
+
+  // For the desktop app: a one-time code for it to pick up, not a session here.
+  if (login.desktop) {
+    const { handoff } = (await res.json()) as { handoff: string }
+    return to(`/desktop-signin?code=${encodeURIComponent(handoff)}`)
   }
 
   const { accessToken, refreshToken, expiresIn } = (await res.json()) as Tokens

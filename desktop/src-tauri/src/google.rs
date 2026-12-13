@@ -1,0 +1,90 @@
+//! "Continue with Google" in the desktop app. Google refuses sign-in inside
+//! an app's own web view, so:
+//!
+//! 1. Clicking the button (a link to /api/auth/google) is caught here and
+//!    opened in the default browser instead, with `?desktop=<challenge>`: the
+//!    SHA-256 of a fresh secret that stays in this app.
+//! 2. The user signs in to Google in the browser; makbots answers a one-time
+//!    code there and the browser opens makbots-desktop://signin?code=….
+//! 3. That link lands here (`open_url`): the window loads
+//!    /api/auth/desktop?code&verifier, which signs it in.
+//!
+//! The code alone is useless (it needs the secret), and the secret never
+//! leaves this app except to redeem it, once. A link someone else sends
+//! can't sign this app in: there's no secret waiting for it.
+
+use std::sync::Mutex;
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use sha2::{Digest, Sha256};
+use tauri::{AppHandle, Manager, Url};
+use tauri_plugin_opener::OpenerExt as _;
+
+use crate::MAIN;
+
+const START_PATH: &str = "/api/auth/google";
+
+/// The secret of the sign-in in progress, and the site it started on.
+#[derive(Default)]
+pub struct GoogleSignIn(Mutex<Option<(String, Url)>>);
+
+/// Catches the window's navigation to the Google sign-in route and opens it
+/// in the browser instead. False stops the window from loading it.
+pub fn navigate(app: &AppHandle, url: &Url) -> bool {
+    if url.path() != START_PATH || !same_site(app, url) {
+        return true;
+    }
+    let mut secret = [0u8; 32];
+    if getrandom::fill(&mut secret).is_err() {
+        return true;
+    }
+    let secret = URL_SAFE_NO_PAD.encode(secret);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(secret.as_bytes()));
+
+    let mut start = url.clone();
+    start.set_query(None);
+    start.query_pairs_mut().append_pair("desktop", &challenge);
+    let mut site = url.clone();
+    site.set_path("/");
+    site.set_query(None);
+    *app.state::<GoogleSignIn>().0.lock().unwrap() = Some((secret, site));
+
+    if let Err(error) = app.opener().open_url(start.as_str(), None::<&str>) {
+        eprintln!("Couldn't open the browser: {error}");
+        return false;
+    }
+    // The button says to finish in the browser (an event: no native access).
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.eval("window.dispatchEvent(new Event('makbots:google-in-browser'))");
+    }
+    false
+}
+
+/// makbots-desktop://signin?code=… from the browser: finish the sign-in in
+/// the window, if this app started one.
+pub fn open_url(app: &AppHandle, url: &Url) {
+    if url.scheme() != crate::updates::SCHEME || url.host_str() != Some("signin") {
+        return;
+    }
+    let Some(code) = url.query_pairs().find(|(k, _)| k == "code").map(|(_, v)| v.into_owned()) else {
+        return;
+    };
+    let Some((secret, site)) = app.state::<GoogleSignIn>().0.lock().unwrap().take() else {
+        return;
+    };
+    let Ok(mut finish) = site.join("/api/auth/desktop") else { return };
+    finish.query_pairs_mut().append_pair("code", &code).append_pair("verifier", &secret);
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let _ = window.navigate(finish);
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Only the site the window is showing (the live site, or localhost in dev).
+fn same_site(app: &AppHandle, url: &Url) -> bool {
+    app.get_webview_window(MAIN)
+        .and_then(|window| window.url().ok())
+        .is_some_and(|current| current.origin() == url.origin())
+}
