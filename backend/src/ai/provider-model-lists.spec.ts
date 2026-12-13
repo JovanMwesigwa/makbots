@@ -17,7 +17,28 @@ describe('pickDefaultModel', () => {
     ).toBe('gpt-9');
   });
 
-  it("takes Google's Flash first: its -latest alias, then the newest version", () => {
+  it("takes Google's newest Flash preview first, then its -latest alias", () => {
+    const listed = ids(
+      'gemini-2.5-flash',
+      'gemini-flash-latest',
+      'gemini-2.5-flash-preview-05-20',
+      'gemini-3-flash-preview',
+      'gemini-3-pro-preview',
+      'gemini-3-flash-lite-preview',
+    );
+    expect(
+      rankModels(AiProvider.GOOGLE, listed)
+        .map((m) => m.id)
+        .slice(0, 4),
+    ).toEqual([
+      'gemini-3-flash-preview',
+      'gemini-2.5-flash-preview-05-20',
+      'gemini-flash-latest',
+      'gemini-2.5-flash',
+    ]);
+  });
+
+  it("takes Google's Flash first without previews: its -latest alias, then the newest version", () => {
     const listed = ids(
       'gemini-2.0-flash',
       'gemini-2.5-flash',

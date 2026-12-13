@@ -229,17 +229,24 @@ const NOT_DEFAULT =
 const versionOf = (id: string) =>
   (id.match(/\d+(?:\.\d+)*/)?.[0] ?? '0').split('.').map(Number);
 
-/**
- * A sensible default from a provider's list, for an organisation that just
- * connected it: its newest stable flagship. Anthropic and OpenAI list newest
- * first; Google's order isn't by date, so it's sorted by version, Pro first.
- */
+/** Newer version first ("gemini-3" before "gemini-2.5"); undated before dated ("-05-20"). */
+const newerFirst = (a: ProviderModel, b: ProviderModel) => {
+  const [va, vb] = [versionOf(a.id), versionOf(b.id)];
+  for (let i = 0; i < Math.max(va.length, vb.length); i++) {
+    const d = (vb[i] ?? 0) - (va[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return a.id.length - b.id.length;
+};
+
 /**
  * A provider's models, best everyday default first: stable ones before
- * previews and small variants. For Google, Flash first, newest version
- * first: `gemini-flash-latest` (Google keeps it on its current Flash), then
+ * previews and small variants. For Google, Flash first: the newest Flash
+ * preview (Google's fastest Flash, usually well ahead of the stable one),
+ * then `gemini-flash-latest` (Google keeps it on its current Flash), then
  * Flash by version, then the rest by version. Flash is fast, cheap and has
- * the most room on free keys; Pro hits limits sooner.
+ * the most room on free keys; Pro hits limits sooner. A preview Google
+ * retires falls back down this list (`modelGone`).
  */
 export function rankModels(
   provider: AiProvider,
@@ -248,19 +255,21 @@ export function rankModels(
   const stable = models.filter((m) => !NOT_DEFAULT.test(m.id));
   const rest = models.filter((m) => NOT_DEFAULT.test(m.id));
   if (provider !== AiProvider.GOOGLE) return [...stable, ...rest];
+  const previews = rest
+    .filter((m) => /-flash-preview(?=-|$)/.test(m.id))
+    .sort(newerFirst);
   const latest = models.filter((m) => m.id === 'gemini-flash-latest');
   const isFlash = (id: string) => /-flash(?=-|$)/.test(id);
   const byVersion = [...stable].sort((a, b) => {
     const flash = Number(isFlash(b.id)) - Number(isFlash(a.id));
     if (flash !== 0) return flash;
-    const [va, vb] = [versionOf(a.id), versionOf(b.id)];
-    for (let i = 0; i < Math.max(va.length, vb.length); i++) {
-      const d = (vb[i] ?? 0) - (va[i] ?? 0);
-      if (d !== 0) return d;
-    }
-    return Number(b.id.includes('pro')) - Number(a.id.includes('pro'));
+    return (
+      newerFirst(a, b) ||
+      Number(b.id.includes('pro')) - Number(a.id.includes('pro'))
+    );
   });
-  return [...latest, ...byVersion, ...rest.filter((m) => !latest.includes(m))];
+  const first = [...previews, ...latest];
+  return [...first, ...byVersion, ...rest.filter((m) => !first.includes(m))];
 }
 
 /** The first of `rankModels`: what to suggest before anything has been tried. */
