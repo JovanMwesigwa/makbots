@@ -2,7 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* Dark styles skip anything inside a [data-theme="light"] subtree (the front page is always light). */
+@custom-variant dark (&:is(.dark *):not(:where([data-theme="light"], [data-theme="light"] *)));
 
 /*
  * Glass UI design language.
@@ -294,7 +295,9 @@
 
 /* ---------- 2. shadcn theme variables -> glass tokens ---------- */
 
-:root {
+/* Also on [data-theme], so a subtree with its own theme maps its own tokens. */
+:root,
+[data-theme] {
   --background: var(--g-canvas);
   --foreground: var(--g-text);
   --card: var(--g-raised);

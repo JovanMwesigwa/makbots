@@ -1,0 +1,111 @@
+/*
+ * The front page's glassy sky and its motion: logos that slide by,
+ * sections that rise in as they scroll into view, a spotlight that follows
+ * the cursor across cards, and a soft glow under the cursor. All of it is
+ * still for people who ask for less motion.
+ */
+
+/* ---------- Sky ---------- */
+
+.lp-sky {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 50% at 50% -10%, #ffffff 0%, #ffffff00 70%),
+    radial-gradient(40% 40% at 8% 12%, #bfd8ffcc 0%, #bfd8ff00 70%),
+    radial-gradient(36% 34% at 92% 8%, #d4e5ffe6 0%, #d4e5ff00 70%),
+    radial-gradient(42% 36% at 80% 95%, #a9c8f566 0%, #a9c8f500 70%),
+    radial-gradient(36% 30% at 12% 96%, #ffeed480 0%, #ffeed400 70%),
+    linear-gradient(180deg, #dce9fd 0%, #eaf1fc 45%, #f3f6fc 100%);
+}
+
+/* ---------- Logos sliding by ---------- */
+
+.lp-marquee {
+  display: flex;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent);
+}
+.lp-marquee-track {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  padding-right: 12px;
+  animation: lp-slide var(--speed, 40s) linear infinite;
+}
+.lp-marquee[data-reverse] .lp-marquee-track { animation-direction: reverse; }
+.lp-marquee:hover .lp-marquee-track { animation-play-state: paused; }
+
+@keyframes lp-slide {
+  to { transform: translateX(-100%); }
+}
+
+/* ---------- Rising in on scroll ---------- */
+
+[data-reveal] {
+  opacity: 0;
+  translate: 0 18px;
+  transition:
+    opacity 0.7s cubic-bezier(0.25, 0.6, 0.3, 1) var(--reveal-delay, 0ms),
+    translate 0.7s cubic-bezier(0.2, 0.9, 0.3, 1) var(--reveal-delay, 0ms);
+}
+[data-reveal][data-shown] {
+  opacity: 1;
+  translate: 0 0;
+}
+
+/* ---------- Cards: lift, and a spotlight under the cursor ---------- */
+
+.lp-card {
+  position: relative;
+  isolation: isolate;
+  transition:
+    transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1),
+    box-shadow 0.3s cubic-bezier(0.2, 0, 0, 1);
+}
+.lp-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  opacity: 0;
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%), #6d9ff033, transparent 70%);
+  transition: opacity 0.3s ease;
+}
+.lp-card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--g-sh-card-hi);
+}
+.lp-card:hover::before { opacity: 1; }
+
+/* ---------- The glow under the cursor ---------- */
+
+.lp-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 420px;
+  height: 420px;
+  margin: -210px 0 0 -210px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(closest-side, #ffffffb3, #cfe0ff4d 45%, transparent 70%);
+  mix-blend-mode: soft-light;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.lp-cursor[data-on] { opacity: 1; }
+
+/* ---------- Less motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-marquee-track { animation: none; }
+  [data-reveal] { opacity: 1; translate: none; transition: none; }
+  .lp-card, .lp-card:hover { transform: none; }
+  .lp-cursor { display: none; }
+}

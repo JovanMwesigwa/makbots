@@ -1,0 +1,395 @@
+import Link from "next/link"
+import { CalendarClock, Check, Download, Landmark, Repeat, Send, ShieldCheck, Sparkles, Waypoints } from "lucide-react"
+
+import { AgentAvatar } from "@/components/agents/agent-avatar"
+import { AppIcon } from "@/components/apps/apps-catalog"
+import { ChainLogo } from "@/components/apps/crypto-logos"
+import { Button } from "@/components/ui/button"
+import { AppPreview } from "@/components/landing/app-preview"
+import { DownloadButton } from "@/components/landing/download-button"
+import { LandingMotion } from "@/components/landing/landing-motion"
+import { Marquee } from "@/components/landing/marquee"
+import { BrandMark } from "@/components/brand-mark"
+
+/** The starting crew every organisation gets (backend/src/agents/default-agents.ts). */
+const CREW = [
+  { name: "mak", role: "Chief of staff", job: "Writes your Monday brief, routes work to the right agent and follows up until it's done." },
+  { name: "koko", role: "Customer support", job: "Answers your users by email, checks their transactions onchain, and never asks for a seed phrase." },
+  { name: "boki", role: "Partnerships and BD", job: "Keeps your partnerships pipeline moving and drafts the intros and follow-ups for you to send." },
+  { name: "tiko", role: "Engineering ops", job: "Triages GitHub issues into Linear, watches CI and writes release notes from merged pull requests." },
+]
+
+/** The AI providers an organisation can connect with its own key (backend/src/ai/ai-providers.ts). */
+const PROVIDERS = ["Claude", "OpenAI", "Gemini", "Mistral", "Grok", "DeepSeek", "Groq", "OpenRouter", "Together AI"]
+
+const ONCHAIN = [
+  { Icon: Send, title: "Pay and send", body: "Pay people and invoices in stablecoins or any token, from the wallet you choose." },
+  { Icon: Repeat, title: "Swap", body: "Best routes through Uniswap, 0x, CoW Protocol and Jupiter." },
+  { Icon: Landmark, title: "Lend", body: "Supply and withdraw on Aave to put idle treasury to work." },
+  { Icon: Waypoints, title: "Bridge", body: "Move USDC and USDT between chains in seconds with Relay." },
+]
+/** The protocols and wallets agents work with (LIVE_APPS), and the chains they're on. */
+const PROTOCOLS = [
+  { key: "uniswap", name: "Uniswap" },
+  { key: "aave", name: "Aave" },
+  { key: "relay", name: "Relay" },
+  { key: "zerox", name: "0x" },
+  { key: "cow", name: "CoW Protocol" },
+  { key: "jupiter", name: "Jupiter" },
+  { key: "textile", name: "Textile" },
+  { key: "wallet", name: "Privy" },
+  { key: "altana", name: "Altana" },
+]
+const CHAINS = [
+  { key: "ethereum", name: "Ethereum" },
+  { key: "base", name: "Base" },
+  { key: "arbitrum", name: "Arbitrum" },
+  { key: "optimism", name: "Optimism" },
+  { key: "polygon", name: "Polygon" },
+  { key: "bnb", name: "BNB Chain" },
+  { key: "celo", name: "Celo" },
+  { key: "solana", name: "Solana" },
+  { key: "tron", name: "Tron" },
+]
+
+/** The apps agents can use today (LIVE_APPS). */
+const APPS = [
+  { key: "gmail", name: "Gmail", body: "Send the emails you ask for, from your address." },
+  { key: "google_calendar", name: "Google Calendar", body: "Find free times, book and move meetings." },
+  { key: "github", name: "GitHub", body: "Read issues, pull requests and Actions." },
+  { key: "linear", name: "Linear", body: "Read, create and update issues." },
+  { key: "slack", name: "Slack", body: "Chat with your agents in your workspace." },
+  { key: "telegram", name: "Telegram", body: "Message an agent from your phone." },
+]
+
+const CONTROL = [
+  "Approve each action, or let an agent act without asking where you trust it",
+  "A spending limit for each agent, checked on every payment",
+  "Choose which apps and networks each agent may use",
+  "Every step an agent takes is in its chat, to read back",
+]
+
+const FAQ = [
+  {
+    q: "What is Makbots?",
+    a: "A team of AI agents for Web3 companies. They run your operations (email, calendar, issues, support, partnerships) and work onchain: paying, swapping, lending and bridging from wallets you control.",
+  },
+  {
+    q: "Which AI models can I use?",
+    a: "Claude, OpenAI, Gemini, Mistral, Grok, DeepSeek, Groq, OpenRouter and Together AI, with your own API key. Pick a default for the organisation, or a different model per agent.",
+  },
+  {
+    q: "Does Makbots hold my funds?",
+    a: "No. Wallets live in your own Privy app or your own Altana passkey wallet. Agents can only use the networks and amounts you allow, and you can cut them off at any time.",
+  },
+  {
+    q: "What can an agent do without asking me?",
+    a: "Only what you've allowed. Actions ask for your approval by default; you can let an agent go ahead on its own for the things you trust it with, within its spending limits.",
+  },
+  {
+    q: "Which chains does it work on?",
+    a: "Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Celo and Solana, with bridging to Tron. Swaps, lending and bridges depend on what each protocol supports on that chain.",
+  },
+  {
+    q: "Which computers does it run on?",
+    a: "macOS (Apple silicon and Intel), Windows 10 and 11, and Linux (.deb and AppImage). It updates itself when there's a new version.",
+  },
+  {
+    q: "Can I use it in a browser instead?",
+    a: "Yes: the same account works on the web, with the same agents and chats. The desktop app keeps your crew a click (or Ctrl+Option+M) away and runs in the menu bar.",
+  },
+  {
+    q: "How much does it cost?",
+    a: "We haven't set pricing yet. Model usage is billed by your AI provider, on your own key.",
+  },
+]
+
+/** A glass card that lifts and lights up under the cursor (landing.css). */
+const CARD = "lp-card rounded-(--g-r-xl) bg-(--g-glass-card) shadow-(--g-sh-shell) backdrop-blur-[28px]"
+
+/** Rises in as it scrolls into view, `index` steps after the one before. */
+const reveal = (index = 0) =>
+  ({ "data-reveal": "", style: { "--reveal-delay": `${index * 70}ms` } as React.CSSProperties })
+
+function SectionHead({ eyebrow, title, body }: { eyebrow: string; title: string; body?: string }) {
+  return (
+    <div {...reveal()} className="mx-auto flex max-w-[640px] flex-col items-center gap-3 text-center">
+      <p className="t-caption text-(--g-accent-text)">{eyebrow}</p>
+      <h2 className="font-heading text-[32px] leading-[38px] font-semibold tracking-[-0.022em] text-g-1 sm:text-[40px] sm:leading-[46px]">
+        {title}
+      </h2>
+      {body && <p className="t-lead text-g-3">{body}</p>}
+    </div>
+  )
+}
+
+/** A logo and its name, as a glass pill for the sliding rows. */
+function Pill({ children, name }: { children: React.ReactNode; name: string }) {
+  return (
+    <span className="flex h-12 shrink-0 items-center gap-2.5 rounded-full bg-(--g-glass-card) py-2 pr-5 pl-2.5 shadow-(--g-sh-shell) backdrop-blur-[28px] transition-transform duration-300 hover:-translate-y-0.5">
+      {children}
+      <span className="t-label whitespace-nowrap text-g-1">{name}</span>
+    </span>
+  )
+}
+
+/**
+ * Makbots' front page, for visitors who aren't signed in (the proxy shows
+ * it at /; always light, whatever the app theme, via data-theme): download first, then the app to click around in,
+ * then what it does, from what it actually does. No pricing yet.
+ */
+export function LandingPage() {
+  return (
+    <div data-theme="light" className="relative min-h-dvh overflow-x-clip text-g-1">
+      <LandingMotion />
+      <div className="relative z-[2]">
+        {/* Navigation */}
+        <header className="sticky top-0 z-20 bg-(--g-glass-milk) shadow-[0_0_0_.5px_#16224012] backdrop-blur-[28px]">
+          <div className="mx-auto flex h-14 max-w-[1120px] items-center justify-between gap-4 px-5 sm:px-8">
+            <Link href="/" className="flex items-center gap-2.5" aria-label="Makbots home">
+              <BrandMark />
+              <span className="t-wordmark text-g-1">Makbots</span>
+            </Link>
+            <nav className="hidden items-center gap-1 t-label text-g-3 md:flex">
+              {[
+                ["#agents", "Agents"],
+                ["#onchain", "Onchain"],
+                ["#apps", "Apps"],
+                ["#faq", "FAQ"],
+              ].map(([href, label]) => (
+                <a key={href} href={href} className="rounded-full px-3 py-1.5 transition-colors hover:bg-(--g-hover) hover:text-g-1">
+                  {label}
+                </a>
+              ))}
+            </nav>
+            <Button className="rounded-full" nativeButton={false} render={<a href="#download" />}>
+              <Download data-icon="inline-start" />
+              Download
+            </Button>
+          </div>
+        </header>
+
+        <main className="flex flex-col gap-24 pb-24 sm:gap-32">
+          {/* Hero: download first, then the app to click around in */}
+          <section id="download" className="mx-auto flex w-full max-w-[1180px] scroll-mt-20 flex-col items-center gap-12 px-5 pt-14 sm:px-8 sm:pt-20">
+            <div className="flex max-w-[720px] flex-col items-center gap-6 text-center">
+              <div {...reveal(0)} className="flex items-end gap-1">
+                {["koko", "boki", "mak", "tiko", "lilo"].map((name, index) => (
+                  <span key={name} className="transition-transform duration-300 hover:-translate-y-2 hover:rotate-[-4deg]">
+                    <AgentAvatar name={name} working beatDelay={index * 700} className={name === "mak" ? "size-20" : "size-11"} />
+                  </span>
+                ))}
+              </div>
+              <h1
+                {...reveal(1)}
+                className="font-heading text-[44px] leading-[48px] font-semibold tracking-[-0.03em] text-g-1 sm:text-[64px] sm:leading-[68px]"
+              >
+                AI agents for{" "}
+                <span className="bg-linear-to-r from-[#4371d0] via-[#7c64d8] to-[#4371d0] bg-[length:200%_auto] bg-clip-text text-transparent">
+                  Web3 teams.
+                </span>
+              </h1>
+              <p {...reveal(2)} className="max-w-[580px] t-lead text-g-2">
+                They run your ops and work onchain: pay, swap, lend and bridge across dApps, from wallets you control.
+                You approve what matters.
+              </p>
+              <div {...reveal(3)}>
+                <DownloadButton />
+              </div>
+            </div>
+            <div {...reveal(5)} className="flex w-full flex-col items-center gap-3">
+              <AppPreview />
+              <p className="t-meta text-g-3">This is Makbots. Click around: switch agents, try a prompt, approve a payment.</p>
+            </div>
+          </section>
+
+          {/* AI providers, sliding by */}
+          <section className="flex w-full flex-col items-center gap-5">
+            <p {...reveal()} className="flex items-center gap-1.5 t-label text-g-3">
+              <Sparkles className="size-4 text-(--g-accent-text)" aria-hidden="true" /> Runs on the AI you already use
+            </p>
+            <Marquee speed={45} className="w-full max-w-[1120px]">
+              {PROVIDERS.map((name) => (
+                <span
+                  key={name}
+                  className="flex h-10 shrink-0 items-center rounded-full bg-(--g-glass-card) px-5 t-label whitespace-nowrap text-g-2 shadow-(--g-sh-shell) backdrop-blur-[28px]"
+                >
+                  {name}
+                </span>
+              ))}
+            </Marquee>
+          </section>
+
+          {/* The crew */}
+          <section id="agents" className="mx-auto flex w-full max-w-[1120px] scroll-mt-20 flex-col gap-10 px-5 sm:px-8">
+            <SectionHead
+              eyebrow="Your team"
+              title="A crew from day one"
+              body="Every organisation starts with four agents, each with a job. Rewrite their instructions, give them different models, or hire more."
+            />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {CREW.map((agent, index) => (
+                <article key={agent.name} {...reveal(index)} className={`group flex flex-col gap-3 p-5 ${CARD}`}>
+                  <span className="w-fit transition-transform duration-300 group-hover:-translate-y-1 group-hover:rotate-[-6deg]">
+                    <AgentAvatar name={agent.name} className="size-14" />
+                  </span>
+                  <div className="flex flex-col">
+                    <h3 className="t-title text-g-1 capitalize">{agent.name}</h3>
+                    <p className="t-meta text-g-3">{agent.role}</p>
+                  </div>
+                  <p className="t-body text-g-2">{agent.job}</p>
+                </article>
+              ))}
+            </div>
+            <p {...reveal()} className="text-center t-body text-g-3">
+              Agents hand work to each other, so one message to Mak can reach the whole team.
+            </p>
+          </section>
+
+          {/* Onchain */}
+          <section id="onchain" className="flex w-full scroll-mt-20 flex-col gap-10">
+            <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-10 px-5 sm:px-8">
+              <SectionHead
+                eyebrow="Onchain"
+                title="Your treasury, handled"
+                body="Agents use real dApps from your own wallet, on the chains you pick, within the limits you set."
+              />
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {ONCHAIN.map(({ Icon, title, body }, index) => (
+                  <article key={title} {...reveal(index)} className={`group flex flex-col gap-3 p-5 ${CARD}`}>
+                    <span className="flex size-10 items-center justify-center rounded-(--g-r-lg) bg-(--g-accent-soft) text-(--g-accent-text) transition-transform duration-300 group-hover:scale-110 group-hover:rotate-[-8deg]">
+                      <Icon className="size-[18px]" aria-hidden="true" />
+                    </span>
+                    <h3 className="t-heading text-g-1">{title}</h3>
+                    <p className="t-body text-g-2">{body}</p>
+                  </article>
+                ))}
+              </div>
+            </div>
+
+            {/* Protocols and chains, sliding past in opposite directions */}
+            <div {...reveal()} className="flex flex-col gap-3">
+              <Marquee speed={50}>
+                {PROTOCOLS.map((p) => (
+                  <Pill key={p.key} name={p.name}>
+                    <AppIcon appKey={p.key} tile className="size-8 rounded-full border-0 shadow-none" />
+                  </Pill>
+                ))}
+              </Marquee>
+              <Marquee speed={60} reverse>
+                {CHAINS.map((c) => (
+                  <Pill key={c.key} name={c.name}>
+                    <ChainLogo family={c.key} className="size-8" />
+                  </Pill>
+                ))}
+              </Marquee>
+            </div>
+
+            <div className="mx-auto grid w-full max-w-[1120px] gap-4 px-5 sm:px-8 lg:grid-cols-2">
+              <div {...reveal(0)} className={`flex flex-col gap-2 p-6 ${CARD}`}>
+                <h3 className="t-heading text-g-1">Wallets you control</h3>
+                <p className="t-body text-g-2">
+                  Use your own Privy app or an Altana passkey wallet. Makbots never holds your funds, and you can cut agents
+                  off at any time.
+                </p>
+              </div>
+              <div {...reveal(1)} className={`flex flex-col gap-2 p-6 ${CARD}`}>
+                <h3 className="t-heading text-g-1">Every chain you work on</h3>
+                <p className="t-body text-g-2">
+                  EVM chains and Solana from one place, with bridges between them. Agents say which chain each action is on
+                  before you approve it.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Apps */}
+          <section id="apps" className="mx-auto flex w-full max-w-[1120px] scroll-mt-20 flex-col gap-10 px-5 sm:px-8">
+            <SectionHead
+              eyebrow="Apps"
+              title="Works where your team works"
+              body="Connect your own accounts in one step. Each agent only gets the apps you give it."
+            />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {APPS.map((app, index) => (
+                <article key={app.key} {...reveal(index)} className={`group flex items-start gap-4 p-5 ${CARD}`}>
+                  <span className="transition-transform duration-300 group-hover:scale-110 group-hover:rotate-[-6deg]">
+                    <AppIcon appKey={app.key} tile />
+                  </span>
+                  <div className="flex flex-col gap-1">
+                    <h3 className="t-heading text-g-1">{app.name}</h3>
+                    <p className="t-body text-g-2">{app.body}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+            <div {...reveal()} className="flex items-center justify-center gap-2 t-body text-g-3">
+              <CalendarClock className="size-4" aria-hidden="true" />
+              Put any job on a schedule, like the Monday brief or a weekly treasury rebalance.
+            </div>
+          </section>
+
+          {/* Control */}
+          <section className="mx-auto w-full max-w-[1120px] px-5 sm:px-8">
+            <div {...reveal()} className="grid items-center gap-10 rounded-(--g-r-2xl) bg-(--g-glass-card) p-6 shadow-(--g-sh-composer) backdrop-blur-[28px] sm:p-10 lg:grid-cols-2">
+              <div className="flex flex-col gap-3">
+                <span className="flex size-10 items-center justify-center rounded-(--g-r-lg) bg-(--g-st-done-soft) text-(--g-st-done)">
+                  <ShieldCheck className="size-5" aria-hidden="true" />
+                </span>
+                <h2 className="font-heading text-[32px] leading-[38px] font-semibold tracking-[-0.022em] text-g-1">
+                  You stay in charge
+                </h2>
+                <p className="t-lead text-g-3">Agents do the work. You decide what they&apos;re allowed to do.</p>
+              </div>
+              <ul className="flex flex-col gap-2">
+                {CONTROL.map((line, index) => (
+                  <li
+                    key={line}
+                    {...reveal(index + 1)}
+                    className="flex items-start gap-3 rounded-(--g-r-lg) px-3 py-2.5 t-body text-g-2 transition-colors hover:bg-(--g-hover)"
+                  >
+                    <Check className="mt-0.5 size-4 shrink-0 text-(--g-st-done)" aria-hidden="true" />
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+
+          {/* FAQ */}
+          <section id="faq" className="mx-auto flex w-full max-w-[760px] scroll-mt-20 flex-col gap-8 px-5 sm:px-8">
+            <SectionHead eyebrow="FAQ" title="Questions" />
+            <div {...reveal()} className="flex flex-col rounded-(--g-r-xl) bg-(--g-glass-card) shadow-(--g-sh-shell) backdrop-blur-[28px]">
+              {FAQ.map((item) => (
+                <details key={item.q} className="group border-b border-(--g-line) px-5 transition-colors last:border-b-0 hover:bg-(--g-hover) open:bg-transparent">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 t-body-strong text-g-1 [&::-webkit-details-marker]:hidden">
+                    {item.q}
+                    <span className="t-lead text-g-3 transition-transform duration-300 group-open:rotate-45" aria-hidden="true">
+                      +
+                    </span>
+                  </summary>
+                  <p className="pb-4 t-body text-g-2">{item.a}</p>
+                </details>
+              ))}
+            </div>
+          </section>
+
+        </main>
+
+        <footer className="border-t border-(--g-line) bg-(--g-glass-milk) backdrop-blur-[28px]">
+          <div className="mx-auto flex max-w-[1120px] flex-col items-start justify-between gap-4 px-5 py-8 sm:flex-row sm:items-center sm:px-8">
+            <div className="flex items-center gap-2.5">
+              <BrandMark className="size-7" />
+              <span className="t-label text-g-2">Makbots · AI agents for Web3 teams</span>
+            </div>
+            <nav className="flex gap-5 t-label text-g-3">
+              <Link href="/privacy" className="hover:text-g-1">Privacy</Link>
+              <Link href="/terms" className="hover:text-g-1">Terms</Link>
+              <Link href="/signin" className="hover:text-g-1">Use in browser</Link>
+            </nav>
+          </div>
+        </footer>
+      </div>
+    </div>
+  )
+}
