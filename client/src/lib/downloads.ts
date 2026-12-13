@@ -14,4 +14,4 @@ export const DOWNLOADS = [
 export type DownloadKey = (typeof DOWNLOADS)[number]["key"]
 
 /** Where the releases live. */
-export const RELEASES_REPO = "JovanMwesigwa/makbots"
+export const RELEASES_REPO = "JovanMwesigwa/makbots-releases"
