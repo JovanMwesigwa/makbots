@@ -12,6 +12,7 @@ import { Can } from '@nestjs/authorization';
 import { UsersService, type PublicUser } from '../users/users.service.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { DeleteAccountDto } from './dto/delete-account.dto.js';
+import { GoogleSignInDto, GoogleStartDto } from './dto/google.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -38,6 +39,22 @@ export class AuthController {
     return this.auth.login(body);
   }
 
+  /** Google's sign-in page (the web app redirects the browser there). */
+  @Post('google/start')
+  @Public()
+  @HttpCode(200)
+  googleStart(@Body() body: GoogleStartDto) {
+    return this.auth.googleUrl(body.state, body.codeChallenge);
+  }
+
+  /** Finishes "Sign in with Google": the same answer as login. */
+  @Post('google')
+  @Public()
+  @HttpCode(200)
+  google(@Body() body: GoogleSignInDto) {
+    return this.auth.googleSignIn(body.code, body.codeVerifier);
+  }
+
   @Post('refresh')
   @Public()
   @HttpCode(200)
@@ -55,13 +72,13 @@ export class AuthController {
   @Get('me')
   @Can.Anyone()
   me(@CurrentUser() user: PublicUser) {
-    return user;
+    return this.auth.me(user);
   }
 
   @Patch('me')
   @Can.Anyone()
-  updateMe(@CurrentUser() user: PublicUser, @Body() body: UpdateMeDto) {
-    return this.users.update(user.id, body);
+  async updateMe(@CurrentUser() user: PublicUser, @Body() body: UpdateMeDto) {
+    return this.auth.me(await this.users.update(user.id, body));
   }
 
   @Post('me/password')

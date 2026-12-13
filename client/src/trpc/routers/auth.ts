@@ -82,9 +82,9 @@ export const authRouter = createTRPCRouter({
       backend<PublicUser>("/auth/me", { method: "PATCH", body: input, token: ctx.accessToken }),
     ),
 
-  /** Deletes the account (the password confirms it), then clears this device's session. */
+  /** Deletes the account (the password confirms it, when it has one), then clears this device's session. */
   deleteMe: protectedProcedure
-    .input(z.object({ password: z.string().min(1, "Enter your password.").max(4096) }))
+    .input(z.object({ password: z.string().min(1, "Enter your password.").max(4096).optional() }))
     .mutation(async ({ ctx, input }) => {
       await backend("/auth/me", { method: "DELETE", body: input, token: ctx.accessToken })
       const jar = await cookies()

@@ -85,6 +85,74 @@ export class UsersService {
     }
   }
 
+  /** Whether the user can sign in with a password (Google-only accounts can't, until they set one). */
+  async hasPassword(id: string): Promise<boolean> {
+    const row = await this.prisma.user.findUnique({
+      where: { id },
+      select: { passwordHash: true },
+    });
+    return Boolean(row?.passwordHash);
+  }
+
+  findByGoogleId(googleId: string): Promise<PublicUser | null> {
+    return this.prisma.user.findUnique({
+      where: { googleId },
+      select: publicUserSelect,
+    });
+  }
+
+  /** A new account that signs in with Google: no password, its email verified by Google. */
+  async createWithGoogle(data: {
+    email: string;
+    googleId: string;
+    name?: string;
+    onboarding?: Onboarding;
+  }): Promise<PublicUser> {
+    try {
+      return await this.prisma.user.create({
+        data: { ...data, emailVerifiedAt: new Date() },
+        select: publicUserSelect,
+      });
+    } catch (error) {
+      throw this.mapUniqueEmail(error);
+    }
+  }
+
+  /**
+   * Links a Google account to an existing user whose email Google verified.
+   * If the user hadn't proven that email to us, their password goes: it may
+   * have been set by someone who registered the address before its owner
+   * (account pre-hijacking). The owner now signs in with Google, and can set
+   * a new password in Settings.
+   */
+  async linkGoogle(
+    id: string,
+    googleId: string,
+  ): Promise<{ user: PublicUser; passwordRemoved: boolean }> {
+    return this.prisma.$transaction(async (tx) => {
+      const before = await tx.user.findUniqueOrThrow({
+        where: { id },
+        select: { emailVerifiedAt: true, passwordHash: true, googleId: true },
+      });
+      if (before.googleId && before.googleId !== googleId) {
+        throw new ConflictException(
+          'This email is already linked to a different Google account.',
+        );
+      }
+      const passwordRemoved = !before.emailVerifiedAt && !!before.passwordHash;
+      const user = await tx.user.update({
+        where: { id },
+        data: {
+          googleId,
+          emailVerifiedAt: before.emailVerifiedAt ?? new Date(),
+          ...(passwordRemoved ? { passwordHash: null } : {}),
+        },
+        select: publicUserSelect,
+      });
+      return { user, passwordRemoved };
+    });
+  }
+
   async updatePasswordHash(id: string, passwordHash: string): Promise<void> {
     await this.prisma.user.update({ where: { id }, data: { passwordHash } });
   }

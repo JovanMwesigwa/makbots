@@ -4,6 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
+import { GoogleButton } from "@/components/auth/google-button"
 import { PasswordField } from "@/components/auth/password-field"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -72,6 +73,8 @@ export function SignUpForm() {
           </Link>
         </p>
       </div>
+
+      <GoogleButton />
 
       <FieldGroup className="gap-3 sm:gap-4">
         <Field data-invalid={emailError ? true : undefined}>
