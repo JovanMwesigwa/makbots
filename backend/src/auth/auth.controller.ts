@@ -12,7 +12,11 @@ import { Can } from '@nestjs/authorization';
 import { UsersService, type PublicUser } from '../users/users.service.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { DeleteAccountDto } from './dto/delete-account.dto.js';
-import { GoogleSignInDto, GoogleStartDto } from './dto/google.dto.js';
+import {
+  DesktopSignInDto,
+  GoogleSignInDto,
+  GoogleStartDto,
+} from './dto/google.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RefreshTokenDto } from './dto/refresh-token.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
@@ -52,7 +56,19 @@ export class AuthController {
   @Public()
   @HttpCode(200)
   google(@Body() body: GoogleSignInDto) {
-    return this.auth.googleSignIn(body.code, body.codeVerifier);
+    return this.auth.googleSignIn(
+      body.code,
+      body.codeVerifier,
+      body.desktopChallenge,
+    );
+  }
+
+  /** The desktop app finishing a sign-in done in the browser: the same answer as login. */
+  @Post('desktop')
+  @Public()
+  @HttpCode(200)
+  desktop(@Body() body: DesktopSignInDto) {
+    return this.auth.redeemDesktop(body.code, body.verifier);
   }
 
   @Post('refresh')

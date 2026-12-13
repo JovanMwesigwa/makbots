@@ -3,9 +3,14 @@ import { NextResponse, type NextRequest } from "next/server"
 import { API_URL } from "@/server/session-cookies"
 import { GOOGLE_COOKIE, GOOGLE_COOKIE_OPTIONS, encodeLogin, newGoogleLogin } from "@/server/google-sign-in"
 
-/** GET /api/auth/google?next=/path: off to Google's sign-in page. */
+/**
+ * GET /api/auth/google?next=/path: off to Google's sign-in page. The desktop
+ * app opens it in the browser with ?desktop=<challenge> (Google refuses
+ * sign-in inside the app's window).
+ */
 export async function GET(request: NextRequest) {
-  const login = newGoogleLogin(request.nextUrl.searchParams.get("next") ?? "/")
+  const params = request.nextUrl.searchParams
+  const login = newGoogleLogin(params.get("next") ?? "/", params.get("desktop") ?? undefined)
   let url: string
   try {
     const res = await fetch(`${API_URL}/auth/google/start`, {

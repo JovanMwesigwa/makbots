@@ -1,3 +1,4 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   ConflictException,
   Injectable,
@@ -14,6 +15,11 @@ import type { RegisterDto } from './dto/register.dto.js';
 import { GoogleSignIn } from './google-sign-in.js';
 
 const INVALID_CREDENTIALS = 'Invalid email or password';
+/** How long the desktop app has to pick up a sign-in finished in the browser. */
+const DESKTOP_HANDOFF_MS = 2 * 60 * 1000;
+
+const sha256 = (value: string) =>
+  createHash('sha256').update(value).digest('base64url');
 
 /** The organisation every new account starts with; it can be renamed in Settings. */
 export const DEFAULT_ORGANISATION_NAME = 'Default';
@@ -56,8 +62,16 @@ export class AuthService {
    * Signs in with Google: the account already linked to this Google
    * account; else the account with its email, if Google verified it (linked
    * now); else a new account, set up like a registration.
+   *
+   * For the desktop app (`desktopChallenge`), the sign-in happens in the
+   * browser, so there's no session to hand there: it answers a one-time
+   * `handoff` code instead, which the app redeems (`redeemDesktop`).
    */
-  async googleSignIn(code: string, codeVerifier: string) {
+  async googleSignIn(
+    code: string,
+    codeVerifier: string,
+    desktopChallenge?: string,
+  ) {
     const google = await this.google.identity(code, codeVerifier);
     let user = await this.users.findByGoogleId(google.subject);
     if (!user) {
@@ -86,10 +100,62 @@ export class AuthService {
         );
       }
     }
+    if (desktopChallenge) {
+      return { handoff: await this.desktopHandoff(user.id, desktopChallenge) };
+    }
     return {
       user,
       ...(await this.tokens.issue(user.id, { method: 'google' })),
     };
+  }
+
+  /**
+   * The desktop app finishing a browser sign-in: the code from the browser
+   * and the verifier only the app has. Single use, within two minutes; a
+   * wrong verifier spends the code too.
+   */
+  async redeemDesktop(code: string, verifier: string) {
+    const found = await this.prisma.desktopSignIn
+      .delete({ where: { codeHash: sha256(code) } })
+      .catch(() => null);
+    const expected = Buffer.from(found?.challenge ?? '');
+    const given = Buffer.from(sha256(verifier));
+    if (
+      !found ||
+      found.expiresAt.getTime() < Date.now() ||
+      expected.length !== given.length ||
+      !timingSafeEqual(expected, given)
+    ) {
+      throw new UnauthorizedException(
+        "That sign-in didn't go through. Try again from the app.",
+      );
+    }
+    const user = await this.users.findById(found.userId);
+    if (!user) throw new UnauthorizedException('That account is gone.');
+    return {
+      user,
+      ...(await this.tokens.issue(user.id, { method: 'google' })),
+    };
+  }
+
+  /** A one-time code for the desktop app; old unclaimed ones are cleared. */
+  private async desktopHandoff(
+    userId: string,
+    challenge: string,
+  ): Promise<string> {
+    const code = randomBytes(32).toString('base64url');
+    await this.prisma.desktopSignIn.deleteMany({
+      where: { expiresAt: { lt: new Date() } },
+    });
+    await this.prisma.desktopSignIn.create({
+      data: {
+        codeHash: sha256(code),
+        challenge,
+        userId,
+        expiresAt: new Date(Date.now() + DESKTOP_HANDOFF_MS),
+      },
+    });
+    return code;
   }
 
   /** The user and whether they have a password (Settings asks for it only then). */

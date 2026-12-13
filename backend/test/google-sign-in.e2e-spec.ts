@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { PasswordHasher } from '@nestjs/authentication';
 import { Test } from '@nestjs/testing';
@@ -251,5 +251,55 @@ describe('Google sign-in (e2e)', () => {
       .send({})
       .expect(204);
     await http().get('/auth/me').auth(token, { type: 'bearer' }).expect(401);
+  });
+  it('hands a sign-in from the browser to the desktop app, once, with its secret', async () => {
+    const secret = randomBytes(32).toString('base64url');
+    const desktopChallenge = createHash('sha256')
+      .update(secret)
+      .digest('base64url');
+    const address = email('desktop');
+    const sub = randomUUID();
+    const desktopSignIn = () =>
+      http()
+        .post('/auth/google')
+        .send({
+          code: code({ sub, email: address }),
+          codeVerifier: VERIFIER,
+          desktopChallenge,
+        })
+        .expect(200);
+    const redeem = (c: string, verifier: string) =>
+      http().post('/auth/desktop').send({ code: c, verifier });
+
+    // The browser gets a one-time code, not a session.
+    const first = await desktopSignIn();
+    expect(Object.keys(first.body)).toEqual(['handoff']);
+
+    // A wrong secret is refused, and spends the code.
+    await redeem(
+      first.body.handoff,
+      randomBytes(32).toString('base64url'),
+    ).expect(401);
+    await redeem(first.body.handoff, secret).expect(401);
+
+    // The app, with its secret: signed in; once only.
+    const second = await desktopSignIn();
+    const signedIn = await redeem(second.body.handoff, secret).expect(200);
+    expect(signedIn.body).toMatchObject({
+      user: { email: address },
+      accessToken: expect.any(String),
+      refreshToken: expect.any(String),
+    });
+    await redeem(second.body.handoff, secret).expect(401);
+
+    // Not after two minutes.
+    const third = await desktopSignIn();
+    await prisma.desktopSignIn.updateMany({
+      where: { user: { email: address } },
+      data: { expiresAt: new Date(Date.now() - 1000) },
+    });
+    await redeem(third.body.handoff, secret).expect(401);
+
+    await redeem('x', secret).expect(400);
   });
 });

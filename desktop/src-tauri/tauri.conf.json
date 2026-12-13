@@ -33,6 +33,13 @@
       "endpoints": [
         "https://github.com/JovanMwesigwa/makbots/releases/latest/download/latest.json"
       ]
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "makbots-desktop"
+        ]
+      }
     }
   }
 }

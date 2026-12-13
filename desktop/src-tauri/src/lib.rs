@@ -2,14 +2,15 @@
 //!
 //! The window loads the live site (`build.frontendDist`; in `pnpm dev`,
 //! `build.devUrl`: the local web app on port 3001), so it looks and works
-//! exactly like the web app and updates with every web deploy. Agents keep running on makbots' servers; closing the
-//! window only hides it.
+//! exactly like the web app and updates with every web deploy. Agents keep
+//! running on makbots' servers; closing the window only hides it.
 //!
 //! The site gets no access to native commands: no capability grants it any.
 //! Keep it that way when local tools arrive (agents writing code on this
 //! machine): those must take their orders from makbots' backend over a paired,
 //! authenticated channel and ask the user here, never from the remote page.
 
+mod google;
 mod updates;
 
 use tauri::{
@@ -21,6 +22,7 @@ use tauri::{
     WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
+use tauri_plugin_deep_link::DeepLinkExt as _;
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_opener::OpenerExt as _;
 
@@ -47,7 +49,11 @@ fn toggle_shortcut() -> Shortcut {
 pub fn run() {
     tauri::Builder::default()
         // A second launch focuses the running app instead.
+        // (With its deep-link feature, a makbots-desktop:// link reaches the
+        // running app too.)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show(app)))
+        .plugin(tauri_plugin_deep_link::init())
+        .manage(google::GoogleSignIn::default())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -74,6 +80,18 @@ pub fn run() {
             main_window(app.handle())?;
             tray(app.handle())?;
             updates::watch(app.handle());
+            // makbots-desktop:// links from the browser (Google sign-in).
+            let links = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for url in event.urls() {
+                    google::open_url(&links, &url);
+                }
+            });
+            // macOS registers the scheme from the bundle; elsewhere, at run time.
+            #[cfg(any(windows, target_os = "linux"))]
+            if let Err(error) = app.deep_link().register_all() {
+                eprintln!("Couldn't register makbots-desktop:// links: {error}");
+            }
             // Another app may own the shortcut already: makbots still works.
             use tauri_plugin_global_shortcut::GlobalShortcutExt as _;
             if let Err(error) = app.global_shortcut().register(toggle_shortcut()) {
@@ -113,8 +131,11 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("/".into()))
         .title("Makbots")
         .initialization_script(updates::BANNER_JS)
-        // The update banner's buttons (makbots-desktop:// links).
-        .on_navigation(move |url| updates::navigate(&navigator, url))
+        // Google sign-in goes to the browser; the update banner's buttons
+        // are makbots-desktop:// links.
+        .on_navigation(move |url| {
+            google::navigate(&navigator, url) && updates::navigate(&navigator, url)
+        })
         .on_page_load(move |_window, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                 updates::restore(&loaded);
