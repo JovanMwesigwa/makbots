@@ -180,30 +180,34 @@ export class AgentReplyService {
         error: error instanceof Error ? error.message : String(error),
       });
     }
-    const fallbacks = await this.agentModels.fallbacksFor(
-      ctx.organisationId,
-      chosen,
-    );
-    const candidates = [chosen, ...fallbacks];
     const errorText = (error: unknown) =>
       describe(error, chosen.provider).message;
 
-    const [granted, requestable, connectable, teammates, tasks, alwaysAllow] =
-      await Promise.all([
-        this.grants.toolsFor(ctx.user.id, ctx.agent.id),
-        this.grants.requestable(ctx.user.id, ctx.agent.id),
-        this.grants.connectable(ctx.user.id),
-        this.grants
-          .abilities(
-            ctx.user.id,
-            ctx.teammates.map((t) => t.id),
-          )
-          .then((can) =>
-            ctx.teammates.map((t) => ({ ...t, can: can.get(t.id) ?? [] })),
-          ),
-        this.tasks.recent(ctx.user.id, ctx.agent.id),
-        this.approvals.alwaysAllows(ctx.user.id, ctx.agent.id),
-      ]);
+    const [
+      fallbacks,
+      granted,
+      requestable,
+      connectable,
+      teammates,
+      tasks,
+      alwaysAllow,
+    ] = await Promise.all([
+      this.agentModels.fallbacksFor(ctx.organisationId, chosen),
+      this.grants.toolsFor(ctx.user.id, ctx.agent.id),
+      this.grants.requestable(ctx.user.id, ctx.agent.id),
+      this.grants.connectable(ctx.user.id),
+      this.grants
+        .abilities(
+          ctx.user.id,
+          ctx.teammates.map((t) => t.id),
+        )
+        .then((can) =>
+          ctx.teammates.map((t) => ({ ...t, can: can.get(t.id) ?? [] })),
+        ),
+      this.tasks.recent(ctx.user.id, ctx.agent.id),
+      this.approvals.alwaysAllows(ctx.user.id, ctx.agent.id),
+    ]);
+    const candidates = [chosen, ...fallbacks];
     // On the user's connected apps it sees every function, granted or not:
     // calling one it hasn't got (or has lost) asks the user for it instead
     // of failing. And it can ask for access up front (request_access), or
