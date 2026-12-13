@@ -30,3 +30,42 @@ const BASE64URL_43 = /^[A-Za-z0-9_-]{43}$/
 /** The desktop app's challenge (SHA-256 of its secret), if it's well formed. */
 export const desktopChallenge = (value: unknown) =>
   typeof value === "string" && BASE64URL_43.test(value) ? value : undefined
+
+/**
+ * Connecting an app from the desktop app happens in the browser (Google and
+ * others refuse sign-in in an app's own window). This cookie, set in the
+ * browser on the way out (/api/desktop/browser), says the connection is the
+ * app's: coming back, the browser hands the result to the app
+ * (/desktop-return) instead of opening makbots itself, signed out.
+ */
+export const DESKTOP_RETURN_COOKIE = "makbots_desktop_return"
+export const DESKTOP_RETURN_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax" as const, // sent on the provider's top-level redirect back
+  path: "/api/integrations",
+  maxAge: 15 * 60,
+}
+
+/** The sign-in pages connecting an app goes through: the only places /api/desktop/browser sends the browser. */
+const BROWSER_HOSTS = new Set(["accounts.google.com", "github.com", "linear.app"])
+export function browserDestination(value: unknown): URL | undefined {
+  if (typeof value !== "string") return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === "https:" && BROWSER_HOSTS.has(url.hostname) ? url : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A provider's sign-in page to send the user to: as it is in a browser; in
+ * the desktop app, by way of /api/desktop/browser, which the app opens in
+ * the browser.
+ */
+export async function connectUrl({ url }: { url: string }): Promise<{ url: string }> {
+  if (!(await inDesktopApp()) || !browserDestination(url)) return { url }
+  return { url: `/api/desktop/browser?to=${encodeURIComponent(url)}` }
+}
+

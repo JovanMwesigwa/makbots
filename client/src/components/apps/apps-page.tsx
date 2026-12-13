@@ -19,7 +19,7 @@ import {
 } from "@/components/apps/apps-catalog"
 import { useWorkspace } from "@/components/agents/use-workspace"
 import { PlaybooksCenter } from "@/components/apps/playbooks-center"
-import { takeReturn, useConnectApp } from "@/components/apps/use-connect-app"
+import { leaveFor, takeReturn, useConnectApp } from "@/components/apps/use-connect-app"
 import { Button } from "@/components/ui/button"
 import { PaperTabs } from "@/components/ui/paper-tabs"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
@@ -55,7 +55,8 @@ export function AppsPage() {
   const connect = async (app: AppInfo) => {
     setConnecting(app.key)
     try {
-      window.location.assign((await connectApp.start(app.key)).url)
+      await leaveFor((await connectApp.start(app.key)).url)
+      setConnecting(undefined)
     } catch (error) {
       setConnecting(undefined)
       toast.add({ title: `Couldn't connect ${app.name}`, description: errorInfo(error).message, type: "error" })

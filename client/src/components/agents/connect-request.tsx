@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AltanaChainPicker, familiesWith, pickedNetworks, type ChainMode } from "@/components/apps/altana-chain-picker"
 import { APPS, AppMark, LIVE_APPS, appColor, connectionOf } from "@/components/apps/apps-catalog"
-import { useConnectApp } from "@/components/apps/use-connect-app"
+import { leaveFor, useConnectApp } from "@/components/apps/use-connect-app"
 import { AIConnect, type ConnectStatus } from "@/components/kokonutui/ai-connect"
 import { displayName } from "@/lib/agents"
 import type { ApprovalOutput } from "@/lib/api/types"
@@ -105,8 +105,9 @@ export function ConnectRequest({
 
   const connect = async () => {
     if (repos) {
-      window.location.assign((await connectApp.chooseRepos(returnTo)).url)
-      await new Promise(() => {})
+      // The page leaves (the button keeps waiting), or, in the desktop app, the browser opens.
+      await leaveFor((await connectApp.chooseRepos(returnTo)).url)
+      return
     }
     const already = connectionOf(integration, connections.data)
     if (already) {
@@ -116,9 +117,8 @@ export function ConnectRequest({
     const altanaChains = wallet ? pickedNetworks(chains.mode, chains.families) : undefined
     if (altanaChains?.length === 0) throw new Error("Pick at least one chain.")
     const { url } = await connectApp.start(integration, returnTo, { altanaChains })
-    window.location.assign(url)
-    // The page is leaving: keep the button waiting.
-    await new Promise(() => {})
+    // The page leaves (the button keeps waiting), or, in the desktop app, the browser opens.
+    await leaveFor(url)
   }
 
   return (

@@ -14,6 +14,7 @@ import {
   type Grant,
 } from "@/lib/api/types"
 import { backend } from "@/server/backend"
+import { connectUrl } from "@/server/desktop"
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 
 /** A spending limit, as people write it: "5", "2.50". */
@@ -38,12 +39,14 @@ export const integrationsRouter = createTRPCRouter({
         returnTo: z.string().max(300).optional(),
       }),
     )
-    .mutation(({ ctx, input }) =>
-      backend<{ url: string }>("/integrations/google/start", {
-        method: "POST",
-        body: { integration: input.integration, returnTo: input.returnTo },
-        token: ctx.accessToken,
-      }),
+    .mutation(async ({ ctx, input }) =>
+      connectUrl(
+        await backend<{ url: string }>("/integrations/google/start", {
+          method: "POST",
+          body: { integration: input.integration, returnTo: input.returnTo },
+          token: ctx.accessToken,
+        }),
+      ),
     ),
 
   /** POST /integrations/github/start: GitHub's sign-in page for the makbots GitHub App, to send the browser to. */
@@ -54,12 +57,14 @@ export const integrationsRouter = createTRPCRouter({
         returnTo: z.string().max(300).optional(),
       }),
     )
-    .mutation(({ ctx, input }) =>
-      backend<{ url: string }>("/integrations/github/start", {
-        method: "POST",
-        body: { returnTo: input.returnTo },
-        token: ctx.accessToken,
-      }),
+    .mutation(async ({ ctx, input }) =>
+      connectUrl(
+        await backend<{ url: string }>("/integrations/github/start", {
+          method: "POST",
+          body: { returnTo: input.returnTo },
+          token: ctx.accessToken,
+        }),
+      ),
     ),
 
   /** POST /integrations/linear/start: Linear's sign-in page for the makbots app there, to send the browser to. */
@@ -70,23 +75,27 @@ export const integrationsRouter = createTRPCRouter({
         returnTo: z.string().max(300).optional(),
       }),
     )
-    .mutation(({ ctx, input }) =>
-      backend<{ url: string }>("/integrations/linear/start", {
-        method: "POST",
-        body: { returnTo: input.returnTo },
-        token: ctx.accessToken,
-      }),
+    .mutation(async ({ ctx, input }) =>
+      connectUrl(
+        await backend<{ url: string }>("/integrations/linear/start", {
+          method: "POST",
+          body: { returnTo: input.returnTo },
+          token: ctx.accessToken,
+        }),
+      ),
     ),
 
   /** POST /integrations/github/repositories: GitHub's page to choose which repositories makbots may see. */
   chooseGitHubRepos: protectedProcedure
     .input(z.object({ returnTo: z.string().max(300).optional() }))
-    .mutation(({ ctx, input }) =>
-      backend<{ url: string }>("/integrations/github/repositories", {
-        method: "POST",
-        body: { returnTo: input.returnTo },
-        token: ctx.accessToken,
-      }),
+    .mutation(async ({ ctx, input }) =>
+      connectUrl(
+        await backend<{ url: string }>("/integrations/github/repositories", {
+          method: "POST",
+          body: { returnTo: input.returnTo },
+          token: ctx.accessToken,
+        }),
+      ),
     ),
 
   /** GET /integrations/wallet: the user's Privy wallet (in their own Privy app): address, app ID, secret hint, networks. */
