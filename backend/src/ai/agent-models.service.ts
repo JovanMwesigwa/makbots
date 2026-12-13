@@ -9,7 +9,11 @@ import type { AiProvider } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import { PROVIDER_DEFINITIONS } from './ai-providers.js';
-import { markModelUnavailable } from './provider-model-lists.js';
+import {
+  listProviderModels,
+  markModelUnavailable,
+  rankModels,
+} from './provider-model-lists.js';
 import { workingModel } from './working-model.js';
 
 /** Backup models tried when the chosen one is overloaded or down. */
@@ -112,8 +116,11 @@ export class AgentModels {
   /**
    * Up to two backup models for when the chosen one is unavailable: the
    * recommended model of its own provider (same key, other capacity), then of
-   * the organisation's other connected providers. A provider whose models
-   * can't be listed is skipped; no backups is fine.
+   * the organisation's other connected providers. From the providers' model
+   * lists (cached), leaving out models known to be gone; never by calling a
+   * model, since every reply waits for this and backups are rarely used (a
+   * backup that turns out gone heals like the chosen one: `modelGone`). A
+   * provider whose models can't be listed is skipped; no backups is fine.
    */
   async fallbacksFor(
     organisationId: string,
@@ -128,27 +135,29 @@ export class AgentModels {
       ...keys.map((k) => k.provider).filter((p) => p !== chosen.provider),
     ].filter((p) => keys.some((k) => k.provider === p));
 
-    const out: ResolvedModel[] = [];
-    for (const provider of providers) {
-      if (out.length >= MAX_FALLBACKS) break;
-      const apiKey = await this.settings.apiKeyFor(organisationId, provider);
-      if (!apiKey) continue;
-      // One that actually answers this key: a listed model can be retired.
-      const pick = await workingModel(
-        provider,
-        apiKey,
-        (id) => languageModel(provider, apiKey, id),
-        { except: chosen.modelId },
-      );
-      if (pick) {
-        out.push({
-          model: languageModel(provider, apiKey, pick.id),
+    const picks = await Promise.all(
+      providers.map(async (provider): Promise<ResolvedModel | undefined> => {
+        const apiKey = await this.settings.apiKeyFor(organisationId, provider);
+        if (!apiKey) return undefined;
+        const listed = await listProviderModels(provider, apiKey).catch(
+          () => [],
+        );
+        const pick = rankModels(
           provider,
-          modelId: pick.id,
-        });
-      }
-    }
-    return out;
+          listed.filter((m) => m.id !== chosen.modelId),
+        )[0];
+        return pick
+          ? {
+              model: languageModel(provider, apiKey, pick.id),
+              provider,
+              modelId: pick.id,
+            }
+          : undefined;
+      }),
+    );
+    return picks
+      .filter((pick): pick is ResolvedModel => pick !== undefined)
+      .slice(0, MAX_FALLBACKS);
   }
 
   /**
