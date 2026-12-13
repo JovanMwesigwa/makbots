@@ -1,4 +1,5 @@
 import type { Metadata } from "next"
+import { Suspense } from "react"
 import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 
@@ -15,7 +16,15 @@ export const metadata: Metadata = { title: "Open Makbots · Makbots" }
  * "Continue in browser". Signed out, it's sign in (or sign up, by `mode`)
  * first, back here after; signed in, it hands the account to the app.
  */
-export default async function DesktopSignInPage({ searchParams }: PageProps<"/desktop-signin">) {
+export default function DesktopSignInPage({ searchParams }: PageProps<"/desktop-signin">) {
+  return (
+    <Suspense>
+      <Handoff searchParams={searchParams} />
+    </Suspense>
+  )
+}
+
+async function Handoff({ searchParams }: Pick<PageProps<"/desktop-signin">, "searchParams">) {
   const params = await searchParams
   const challenge = desktopChallenge(params.challenge)
   if (!challenge) return <DesktopHandoff />
