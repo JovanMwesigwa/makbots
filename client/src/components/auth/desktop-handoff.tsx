@@ -2,22 +2,23 @@
 
 import * as React from "react"
 import { useMutation } from "@tanstack/react-query"
+import { CheckIcon } from "lucide-react"
 
-import { useSignOut } from "@/components/auth/use-sign-out"
-import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
 import { errorInfo } from "@/lib/api/errors"
 import { useTRPC } from "@/trpc/client"
 
 /**
- * The browser handing its account to the desktop app: "Open Makbots" gets a
- * one-time code and opens makbots-desktop://signin?code=… (the browser asks
- * first). The code is useless without the secret the app kept, and expires
- * in two minutes, so it's safe in that link. A click, not automatic, so the
- * user sees which account the app gets.
+ * The browser handing its account to the desktop app, by itself: once
+ * signed in it gets a one-time code and opens
+ * makbots-desktop://signin?code=… (the browser asks first), then says to
+ * go back to the app. Safe without a click: the code is useless without
+ * the secret the app that started this kept, and that link only reaches
+ * the app on this computer, so a sign-in link someone else sends signs
+ * nobody in. It expires in two minutes.
  */
-export function DesktopHandoff({ challenge, email, here }: { challenge?: string; email?: string; here?: string }) {
+export function DesktopHandoff({ challenge, email }: { challenge?: string; email?: string }) {
   const trpc = useTRPC()
   const [link, setLink] = React.useState<string>()
   const handoff = useMutation(
@@ -29,65 +30,71 @@ export function DesktopHandoff({ challenge, email, here }: { challenge?: string;
       },
     }),
   )
-  const signOut = useSignOut(here ? `/signin?next=${encodeURIComponent(here)}` : "/signin")
+
+  // Once per page (not again on a second effect run in development).
+  const started = React.useRef(false)
+  React.useEffect(() => {
+    if (!challenge || started.current) return
+    started.current = true
+    handoff.mutate({ challenge })
+  }, [challenge, handoff])
 
   if (!challenge) {
     return (
-      <div className="flex flex-col gap-1.5">
-        <h2 className="t-display-sm text-g-1">Open Makbots</h2>
-        <p className="t-body text-g-3">
-          This link is missing its sign-in code. Start again from the Makbots app: Continue in browser.
-        </p>
+      <Message title="Start in the Makbots app">
+        This link has expired or is incomplete. Click Continue in browser in the app again.
+      </Message>
+    )
+  }
+
+  if (handoff.error) {
+    return (
+      <div className="flex flex-col gap-3">
+        <Message title="That didn't work">Click Continue in browser in the Makbots app to try again.</Message>
+        <FieldError>{errorInfo(handoff.error).message}</FieldError>
+      </div>
+    )
+  }
+
+  if (!link) {
+    return (
+      <div className="flex items-center gap-2.5 t-body text-g-3" role="status">
+        <Spinner />
+        Signing in to the Makbots app…
       </div>
     )
   }
 
   return (
-    <div className="flex flex-col gap-5 sm:gap-6">
-      <div className="flex flex-col gap-1.5">
-        <h2 className="t-display-sm text-g-1">Open Makbots</h2>
-        <p className="t-body text-g-3">
-          {link ? (
-            "Your browser asks to open Makbots. Once it does, you're signed in there, and you can close this tab."
-          ) : email ? (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col items-start gap-3">
+        <span className="flex size-10 items-center justify-center rounded-full bg-(--g-st-done-soft) text-(--g-st-done)">
+          <CheckIcon className="size-5" aria-hidden />
+        </span>
+        <Message title="You're signed in">
+          You can go back to the Makbots app{email ? (
             <>
-              Sign in to the Makbots app as <span className="t-body-strong text-g-1">{email}</span>.
+              , signed in as <span className="t-body-strong text-g-1">{email}</span>
             </>
-          ) : (
-            "Sign in to the Makbots app with this account."
-          )}
-        </p>
+          ) : null}
+          .
+        </Message>
       </div>
+      <p className="t-meta text-g-3">
+        App didn&apos;t open?{" "}
+        <a href={link} className="text-(--g-accent-text) underline-offset-3 hover:underline">
+          Open Makbots
+        </a>
+      </p>
+    </div>
+  )
+}
 
-      <div className="flex flex-col gap-2">
-        {link ? (
-          <Button size="lg" variant="outline" className="h-10 w-full" nativeButton={false} render={<a href={link} />}>
-            Open Makbots again
-          </Button>
-        ) : (
-          <Button
-            size="lg"
-            className="h-10 w-full"
-            disabled={handoff.isPending}
-            onClick={() => handoff.mutate({ challenge })}
-          >
-            {handoff.isPending && <Spinner data-icon="inline-start" />}
-            Open Makbots
-          </Button>
-        )}
-        {handoff.error && <FieldError>{errorInfo(handoff.error).message}</FieldError>}
-        {!link && (
-          <Button
-            variant="ghost"
-            size="lg"
-            className="h-10 w-full text-g-3"
-            disabled={signOut.isPending}
-            onClick={() => signOut.mutate()}
-          >
-            Use a different account
-          </Button>
-        )}
-      </div>
+function Message({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h2 className="t-display-sm text-g-1">{title}</h2>
+      <p className="t-body text-g-3">{children}</p>
     </div>
   )
 }

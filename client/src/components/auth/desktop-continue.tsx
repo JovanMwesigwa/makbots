@@ -6,6 +6,7 @@ import { ArrowUpRight } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
+import { Spinner } from "@/components/ui/spinner"
 
 /** /signin?error= codes from /api/auth/desktop, the app's last step. */
 const ERRORS: Record<string, string> = {
@@ -16,12 +17,12 @@ const ERRORS: Record<string, string> = {
 const COPY = {
   signin: {
     title: "Sign in to Makbots",
-    body: "You'll sign in in your browser, with your saved passwords or Google account. Makbots signs in here when you're done.",
+    body: "Continue in your browser. You'll be signed in here automatically.",
     switch: { text: "New to Makbots?", link: "Create an account", href: "/signup" },
   },
   signup: {
     title: "Create your account",
-    body: "You'll create your account in your browser, with an email or your Google account. Makbots signs in here when you're done.",
+    body: "Continue in your browser. You'll be signed in here automatically.",
     switch: { text: "Have an account?", link: "Sign in", href: "/signin" },
   },
 }
@@ -30,7 +31,9 @@ const COPY = {
  * Sign in and sign up in the desktop app: one button that continues in the
  * browser. The app catches the link (/api/desktop/continue) and opens the
  * browser on /desktop-signin with a challenge only it can answer; the
- * browser hands the account back through a makbots-desktop:// link.
+ * browser hands the account back through a makbots-desktop:// link, by
+ * itself, and the app signs this window in (it comes to the front). Until
+ * then the button waits, with a quiet way to open the browser again.
  */
 export function DesktopContinue({ mode, error }: { mode: "signin" | "signup"; error?: string }) {
   const copy = COPY[mode]
@@ -53,23 +56,29 @@ export function DesktopContinue({ mode, error }: { mode: "signin" | "signup"; er
       </div>
 
       <div className="flex flex-col gap-2">
-        {/* A plain link: the app catches it before it loads. */}
-        <Button
-          size="lg"
-          className="h-10 w-full"
-          variant={opened ? "outline" : "default"}
-          nativeButton={false}
-          render={<a href={`/api/desktop/continue?mode=${mode}`} />}
-        >
-          {opened ? "Open the browser again" : "Continue in browser"}
-          <ArrowUpRight data-icon="inline-end" />
-        </Button>
         {opened ? (
-          <p className="t-meta text-g-3" role="status">
-            Finish in your browser. Makbots signs in here when you&apos;re done.
-          </p>
+          <>
+            <Button size="lg" className="h-10 w-full" disabled>
+              <Spinner data-icon="inline-start" />
+              Waiting for your browser…
+            </Button>
+            <p className="t-meta text-g-3" role="status">
+              Browser closed?{" "}
+              {/* A plain link: the app catches it before it loads. */}
+              <a href={`/api/desktop/continue?mode=${mode}`} className="text-(--g-accent-text) underline-offset-3 hover:underline">
+                Open it again
+              </a>
+            </p>
+          </>
         ) : (
-          message && <FieldError>{message}</FieldError>
+          <>
+            {/* A plain link: the app catches it before it loads. */}
+            <Button size="lg" className="h-10 w-full" nativeButton={false} render={<a href={`/api/desktop/continue?mode=${mode}`} />}>
+              Continue in browser
+              <ArrowUpRight data-icon="inline-end" />
+            </Button>
+            {message && <FieldError>{message}</FieldError>}
+          </>
         )}
       </div>
 
