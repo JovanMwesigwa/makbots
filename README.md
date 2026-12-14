@@ -84,26 +84,14 @@ inngest/   Inngest Dev Server: agent replies, approvals and schedules run as dur
 
 ## Run it locally
 
-You need Node 22+, pnpm and Docker.
+You need Node 22+, pnpm and Docker. From the repo root:
 
 ```bash
-# Postgres (port 5433) and the Inngest Dev Server (port 8288)
-docker compose -f backend/docker-compose.yml up -d
-docker compose -f inngest/docker-compose.yml up -d
-
-# API on :3000
-cd backend
-cp .env.example .env        # fill in JWT_SECRET and SECRETS_ENCRYPTION_KEY at least
-pnpm install
-pnpm db:migrate
-pnpm start:dev
-
-# App on :3001 (in another terminal)
-cd client
-cp .env.example .env.local
-pnpm install
-pnpm dev
+pnpm bootstrap   # installs every folder's dependencies; creates backend/.env from the example if missing
+pnpm dev         # Postgres (:5433) and Inngest (:8288) in Docker, migrations, then the API (:3000) and the app (:3001)
 ```
+
+Fill in `backend/.env` before the first `pnpm dev` (`JWT_SECRET` and `SECRETS_ENCRYPTION_KEY` at least). Ctrl+C stops the API and the app; `pnpm services:down` stops the Docker services. Inngest's dashboard is at http://localhost:8288.
 
 Open http://localhost:3001, sign up, add a model key in Settings, and create your first agent. Google, GitHub, Linear and Textile need their own keys in `backend/.env`; the example file says which.
 
