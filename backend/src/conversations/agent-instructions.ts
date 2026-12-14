@@ -1,4 +1,5 @@
 import type { RecentTask } from './agent-tasks.js';
+import { slashCommandsSection } from './slash-commands.js';
 
 /** Who the agent is talking to, and when. */
 export interface ChatContext {
@@ -94,6 +95,7 @@ export function instructionsFor(
     teamSection(chat),
     tasksSection(agent.name, chat),
     toolsSection(chat.tools, chat.alwaysAllow),
+    slashCommandsSection(),
     'Reply in Markdown. Be concise and concrete.',
   ];
   return sections.filter(Boolean).join('\n\n');

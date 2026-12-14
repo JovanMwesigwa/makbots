@@ -301,13 +301,33 @@ export class Cow {
       signature,
       from: wallet.address,
     });
+    const link = cowOrderLink(chain, uid);
     return {
-      chain: wallet.chain.name,
-      sell: amount(amountIn, tokenIn),
-      atLeast: amount(minOut, tokenOut),
-      expires: new Date(validTo * 1000).toISOString(),
-      orderId: uid,
-      link: cowOrderLink(chain, uid),
+      /** What the agent is told. */
+      placed: {
+        chain: wallet.chain.name,
+        sell: amount(amountIn, tokenIn),
+        atLeast: amount(minOut, tokenOut),
+        expires: new Date(validTo * 1000).toISOString(),
+        orderId: uid,
+        link,
+      },
+      /** What's tracked until it closes (TradeOrdersService). */
+      track: {
+        chain,
+        externalId: uid,
+        kind: approved.order.limitPrice !== undefined ? 'limit' : 'market',
+        sellToken: order.sellToken,
+        sellSymbol: tokenIn.symbol,
+        sellDecimals: tokenIn.decimals,
+        sellAmount: order.sellAmount,
+        buyToken: order.buyToken,
+        buySymbol: tokenOut.symbol,
+        buyDecimals: tokenOut.decimals,
+        buyAmount: order.buyAmount,
+        link,
+        expiresAt: new Date(validTo * 1000),
+      },
     };
   }
 

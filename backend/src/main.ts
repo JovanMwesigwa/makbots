@@ -7,6 +7,7 @@ import { AgentReplyFunction } from './conversations/agent-reply.function.js';
 import { functions, inngest } from './inngest/index.js';
 import { PlaybookRunFunction } from './playbooks/playbook-run.function.js';
 import { ScheduleRunFunction } from './schedules/schedule-run.function.js';
+import { TradeOrderCheckFunction } from './trading/trade-order-check.function.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -26,6 +27,7 @@ async function bootstrap() {
         app.get(AgentReplyFunction).fn,
         app.get(ScheduleRunFunction).fn,
         app.get(PlaybookRunFunction).fn,
+        app.get(TradeOrderCheckFunction).fn,
       ],
     }),
   );

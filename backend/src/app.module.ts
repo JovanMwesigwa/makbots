@@ -31,6 +31,7 @@ import { OrganisationsModule } from './organisations/organisations.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { PlaybooksModule } from './playbooks/playbooks.module.js';
 import { SchedulesModule } from './schedules/schedules.module.js';
+import { TradingModule } from './trading/trading.module.js';
 import { TeamChatModule } from './team-chat/team-chat.module.js';
 import { TelegramModule } from './telegram/telegram.module.js';
 
@@ -86,6 +87,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AaveModule,
     TextileModule,
     SchedulesModule,
+    TradingModule,
     PlaybooksModule,
     TelegramModule,
     TeamChatModule,

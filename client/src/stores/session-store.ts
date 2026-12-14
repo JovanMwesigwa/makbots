@@ -1,12 +1,15 @@
 "use client"
 
+import * as React from "react"
 import { create } from "zustand"
+import { createJSONStorage, persist } from "zustand/middleware"
 
 /**
  * Where a conversation's run is, live: from the chat watching it
  * (useConversation, which follows the backend's run over Inngest
  * Realtime), for anything in the app to read. Never persisted: the
  * backend is the truth, and a run may end while the tab is closed.
+ * The layout (split view, the panel beside a chat) is: see its persist options.
  *
  * Server data (agents, conversations, activity) stays in TanStack Query.
  */
@@ -37,7 +40,7 @@ interface SessionState {
   setRun: (conversationId: string, run: ConversationRun) => void
   /** The chat closed: nobody's watching it any more. */
   dropRun: (conversationId: string) => void
-  /** The chat open beside the page's (split view), for this visit: an agent's id, or "team". */
+  /** The chat open beside the page's (split view): an agent's id, or "team". */
   splitChat: string | null
   /** Opens that chat beside the page's, focused (or closes it, with null). */
   setSplit: (chat: string | null) => void
@@ -45,16 +48,21 @@ interface SessionState {
   splitFocus: SplitPane
   setSplitFocus: (pane: SplitPane) => void
   /**
-   * The chat whose agent's memory is shown, for this visit. Alone, it's a
-   * sidebar beside the chat; in split view, that chat takes the window with
-   * the memory on its right until it's hidden.
+   * The panel each agent's chat has open beside it, by agent id: its
+   * memory, its playbooks, or its orders. Each agent keeps its own, so
+   * opening another agent's chat shows that one's panel (or none).
+   */
+  panels: Record<string, PanelKind>
+  /**
+   * In split view, the chat whose panel is shown: it takes the window,
+   * with the panel on its right, until the panel is closed. Opening or
+   * closing split view puts it away (the agents keep their panels for
+   * when they're alone again).
    */
   memoryPane: SplitPane | null
-  setMemoryPane: (pane: SplitPane | null) => void
-  /** What the panel beside that chat shows: the agent's memory, or its playbooks. */
-  panelKind: "memory" | "playbooks"
-  setPlaybooksPane: (pane: SplitPane | null) => void
-  /** A conversation to open in a chat (from its playbooks panel); `n` tells one ask from the next. */
+  /** Opens that panel beside an agent's chat (in that pane), or closes it with null. */
+  setPanel: (agentId: string, pane: SplitPane, kind: PanelKind | null) => void
+  /** A conversation to open in a chat (from its playbooks or orders panel); `n` tells one ask from the next. */
   openRequest: { pane: SplitPane; conversationId: string; n: number } | null
   openConversation: (pane: SplitPane, conversationId: string) => void
 }
@@ -62,33 +70,97 @@ interface SessionState {
 /** The page's chat ("main"), or the one beside it ("side"). */
 export type SplitPane = "main" | "side"
 
+/** What the panel beside an agent's chat shows. */
+export type PanelKind = "memory" | "playbooks" | "orders"
+
+let restored = false
+
+/**
+ * localStorage, written only once the saved layout has been read: a chat
+ * can change the store (its run) before it is, which would save the
+ * defaults over it. Unavailable (private mode, blocked): not remembered.
+ */
+const layoutStorage = {
+  getItem: (key: string) => localStorage.getItem(key),
+  setItem: (key: string, value: string) => {
+    if (restored) localStorage.setItem(key, value)
+  },
+  removeItem: (key: string) => localStorage.removeItem(key),
+}
+
 const same = (a: ConversationRun | undefined, b: ConversationRun) =>
   !!a && (Object.keys(b) as (keyof ConversationRun)[]).every((k) => a[k] === b[k])
 
-export const useSessionStore = create<SessionState>()((set) => ({
-  splitChat: null,
-  // Opening or closing a chat beside puts the memory away.
-  setSplit: (splitChat) => set({ splitChat, splitFocus: splitChat ? "side" : "main", memoryPane: null }),
-  splitFocus: "main",
-  memoryPane: null,
-  setMemoryPane: (memoryPane) => set({ memoryPane, panelKind: "memory" }),
-  panelKind: "memory",
-  setPlaybooksPane: (memoryPane) => set({ memoryPane, panelKind: "playbooks" }),
-  openRequest: null,
-  openConversation: (pane, conversationId) =>
-    set((state) => ({ openRequest: { pane, conversationId, n: (state.openRequest?.n ?? 0) + 1 } })),
-  setSplitFocus: (splitFocus) => set((state) => (state.splitFocus === splitFocus ? state : { splitFocus })),
-  runs: {},
-  setRun: (conversationId, run) =>
-    set((state) => (same(state.runs[conversationId], run) ? state : { runs: { ...state.runs, [conversationId]: run } })),
-  dropRun: (conversationId) =>
-    set((state) => {
-      if (!(conversationId in state.runs)) return state
-      const runs = { ...state.runs }
-      delete runs[conversationId]
-      return { runs }
+export const useSessionStore = create<SessionState>()(
+  persist(
+    (set) => ({
+      splitChat: null,
+      // Opening or closing a chat beside puts the memory away.
+      setSplit: (splitChat) => set({ splitChat, splitFocus: splitChat ? "side" : "main", memoryPane: null }),
+      splitFocus: "main",
+      memoryPane: null,
+      panels: {},
+      setPanel: (agentId, pane, kind) =>
+        set((state) => {
+          const panels = { ...state.panels }
+          if (kind) panels[agentId] = kind
+          else delete panels[agentId]
+          return { panels, memoryPane: kind ? pane : state.memoryPane === pane ? null : state.memoryPane }
+        }),
+      openRequest: null,
+      openConversation: (pane, conversationId) =>
+        set((state) => ({ openRequest: { pane, conversationId, n: (state.openRequest?.n ?? 0) + 1 } })),
+      setSplitFocus: (splitFocus) => set((state) => (state.splitFocus === splitFocus ? state : { splitFocus })),
+      runs: {},
+      setRun: (conversationId, run) =>
+        set((state) => (same(state.runs[conversationId], run) ? state : { runs: { ...state.runs, [conversationId]: run } })),
+      dropRun: (conversationId) =>
+        set((state) => {
+          if (!(conversationId in state.runs)) return state
+          const runs = { ...state.runs }
+          delete runs[conversationId]
+          return { runs }
+        }),
     }),
-}))
+    {
+      // The layout, kept in this browser so a reload or reopening the app
+      // shows the same chats and panel. An agent no longer there is ignored
+      // where it's read (useSplitSide, ChatSplit).
+      name: "makbots:layout",
+      version: 2,
+      storage: createJSONStorage(() => layoutStorage),
+      partialize: ({ splitChat, splitFocus, memoryPane, panels }) => ({ splitChat, splitFocus, memoryPane, panels }),
+      // Version 1 had one panel for every agent: start each agent with none.
+      migrate: (saved, version) => {
+        const old = (saved ?? {}) as Partial<SessionState>
+        return version < 2 ? { splitChat: old.splitChat ?? null, splitFocus: old.splitFocus ?? "main" } : old
+      },
+      // Read once on the page (useRestoredLayout), not while the server renders.
+      skipHydration: true,
+    },
+  ),
+)
+
+/** Puts back the layout last left in this browser, once per visit (after the first render, so it matches the server's). */
+export function useRestoredLayout() {
+  React.useEffect(() => {
+    if (restored) return
+    restored = true
+    void useSessionStore.persist.rehydrate()
+  }, [])
+}
+
+/**
+ * The panel open beside an agent's chat in that pane: its own, when it's
+ * alone; in split view, only while it's the chat whose panel is shown.
+ */
+export function usePanel(agentId: string | null, pane: SplitPane, splitView: boolean): PanelKind | null {
+  return useSessionStore((s) => {
+    if (!agentId) return null
+    if (splitView && s.memoryPane !== pane) return null
+    return s.panels[agentId] ?? null
+  })
+}
 
 /** A conversation's run (idle if no chat is watching it). */
 export function useRun(conversationId: string): ConversationRun {

@@ -30,7 +30,7 @@ import { usePins } from "@/components/agents/use-pins"
 import { StatusDot } from "@/components/agents/status-pill"
 import { useAgentActivity } from "@/components/agents/use-agent-activity"
 import { usePreferences } from "@/stores/preferences-store"
-import { useSessionStore } from "@/stores/session-store"
+import { useRestoredLayout, useSessionStore } from "@/stores/session-store"
 import { SPLIT_MEDIA, TEAM, chatOfPath, useSplitSide } from "@/components/agents/use-split"
 import { HireAgentButton } from "@/components/agents/hire-agent-button"
 import { LogoutButton } from "@/components/settings/logout-button"
@@ -69,6 +69,8 @@ import { cn } from "@/lib/utils"
  * it becomes the settings menu (with Back to the last conversation).
  */
 export function AppSidebar() {
+  // On every page: the split view and panel last left, back before anything changes them.
+  useRestoredLayout()
   const pathname = usePathname()
   const { organisation } = useWorkspace()
   const inSettings = pathname.startsWith("/settings")

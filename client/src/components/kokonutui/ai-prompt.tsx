@@ -43,6 +43,14 @@ export interface PromptCommand {
   icon?: React.ReactNode
   /** A mention's handle, shown by its name ("@mak"); typing it finds them too. */
   handle?: string
+  /** A command's arguments, e.g. "[network] [token]": shown in the menu, and greyed after it as it's typed. */
+  hint?: string
+  /** A command as it might be sent, shown under the menu for the highlighted one. */
+  example?: string
+  /** What its first argument can be: a second menu once the command is written. */
+  options?: PromptCommand[]
+  /** Done here instead of being sent (e.g. opening a panel). */
+  run?: () => void
 }
 
 export interface PromptAttachment {
@@ -89,7 +97,11 @@ export interface AIPromptProps {
   /** Stop was pressed and hasn't taken effect yet. */
   stopping?: boolean
   onStop?: () => void
-  /** Shown when the message starts with "/". Empty: no menu. */
+  /**
+   * Shown when the message starts with "/". Picking one writes "/label " in
+   * the message (highlighted, its `hint` greyed after it), or runs it if it
+   * has `run`. Empty: no menu.
+   */
   commands?: PromptCommand[]
   /**
    * Who "@" can name (e.g. the agents in a group chat): typing "@" opens a
@@ -219,6 +231,7 @@ function Key({ children }: { children: React.ReactNode }) {
 function CommandMenu({
   id,
   label = "Commands",
+  prefix = "/",
   commands,
   query,
   activeIndex,
@@ -227,6 +240,8 @@ function CommandMenu({
 }: {
   id: string
   label?: string
+  /** Written before each label: "/" for commands, nothing for a command's options. */
+  prefix?: string
   commands: PromptCommand[]
   query: string | null
   activeIndex: number
@@ -235,9 +250,14 @@ function CommandMenu({
 }) {
   // Opened by typing, so it only fades.
   const fade = useAnimation("fade")
+  const listRef = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" })
+  }, [activeIndex])
+  const active = commands[activeIndex]
   return (
     <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10" {...fade}>
-      <div aria-label={label} id={id} role="listbox">
+      <div aria-label={label} className="max-h-72 overflow-y-auto" id={id} ref={listRef} role="listbox">
         {commands.map((command, i) => (
           <div
             aria-selected={i === activeIndex}
@@ -251,13 +271,28 @@ function CommandMenu({
             tabIndex={-1}
           >
             <span className="flex size-6 shrink-0 items-center justify-center text-g-3 [&_svg]:size-4">{command.icon ?? <Slash />}</span>
-            <span className="shrink-0 text-sm text-g-2">
+            <span className="shrink-0 text-sm text-g-1">
+              {prefix && <span className="text-primary">{prefix}</span>}
               <MatchedLabel label={command.label} query={query ?? ""} />
             </span>
-            {command.description && <span className="min-w-0 truncate text-xs text-g-3">{command.description}</span>}
+            {command.hint && <span className="hidden shrink-0 text-xs text-g-4 sm:inline">{command.hint}</span>}
+            {command.description && <span className="ml-auto min-w-0 truncate pl-2 text-xs text-g-3">{command.description}</span>}
           </div>
         ))}
       </div>
+      {/* What the highlighted one looks like sent, or that it stays here. */}
+      {active && (active.example || active.run) && (
+        <div className="mt-1 flex min-w-0 items-center gap-1.5 border-t border-foreground/5 px-2 pt-1.5 text-xs text-g-3">
+          {active.example ? (
+            <>
+              <span className="shrink-0">For example</span>
+              <span className="truncate rounded-md bg-foreground/5 px-1.5 py-0.5 text-g-1">{active.example}</span>
+            </>
+          ) : (
+            <span className="truncate">Opens here, without messaging the agent</span>
+          )}
+        </div>
+      )}
       <div className="mt-1 flex items-center gap-3 border-t border-foreground/5 px-2 pt-1.5 pb-1 text-[11px] text-g-3">
         <span className="flex items-center gap-1">
           <Key>↑</Key>
@@ -355,50 +390,36 @@ function MentionMenu({
 }
 
 /**
- * What's typed, drawn behind the (see-through) text box with each mention
- * in the primary colour. Same type, padding and wrapping as the box, and
- * scrolled with it, so the caret sits on the letters.
+ * What's typed, drawn behind the (see-through) text box: the "/command" it
+ * starts with and each mention in the primary colour, and the command's
+ * arguments still to type greyed after the text. Same type, padding and
+ * wrapping as the box, and scrolled with it, so the caret sits on the
+ * letters (so colour only: nothing that changes a letter's width).
  */
-const PromptHighlights = React.forwardRef<HTMLDivElement, { value: string; pattern: RegExp; className: string }>(
-  function PromptHighlights({ value, pattern, className }, ref) {
-    const pieces = value.split(pattern)
-    return (
-      <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0 overflow-hidden", className)} data-prompt-highlights ref={ref}>
-        {pieces.map((piece, i) =>
-          i % 2 === 1 ? (
-            <span className="text-primary" key={i}>
-              {piece}
-            </span>
-          ) : (
-            piece
-          ),
-        )}
-        {/* Keeps a last empty line its height. */}
-        {"\u200b"}
-      </div>
-    )
-  },
-)
-
-function CommandPill({ command, onRemove }: { command: PromptCommand; onRemove: () => void }) {
-  const rise = useAnimation("rise")
+const PromptHighlights = React.forwardRef<
+  HTMLDivElement,
+  { value: string; pattern: RegExp | null; commandLength: number; ghost: string; className: string }
+>(function PromptHighlights({ value, pattern, commandLength, ghost, className }, ref) {
+  const rest = value.slice(commandLength)
+  const pieces = pattern ? rest.split(pattern) : [rest]
   return (
-    <li className="flex h-11 items-center gap-1.5 rounded-xl bg-primary/10 pr-1.5 pl-2.5 text-sm text-primary" {...rise}>
-      <span aria-hidden="true" className="opacity-60">
-        /
-      </span>
-      {command.label}
-      <button
-        aria-label={`Remove ${command.label} command`}
-        className="flex size-6 items-center justify-center rounded-full transition-colors duration-150 hover:bg-primary/10 focus-visible:ring-1 focus-visible:ring-primary focus-visible:outline-hidden"
-        onClick={onRemove}
-        type="button"
-      >
-        <X aria-hidden="true" className="size-3.5" />
-      </button>
-    </li>
+    <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0 overflow-hidden", className)} data-prompt-highlights ref={ref}>
+      {commandLength > 0 && <span className="rounded-[4px] bg-primary/10 text-primary">{value.slice(0, commandLength)}</span>}
+      {pieces.map((piece, i) =>
+        i % 2 === 1 ? (
+          <span className="text-primary" key={i}>
+            {piece}
+          </span>
+        ) : (
+          piece
+        ),
+      )}
+      {ghost && <span className="text-g-4">{ghost}</span>}
+      {/* Keeps a last empty line its height. */}
+      {"\u200b"}
+    </div>
   )
-}
+})
 
 function SendButton({
   responding,
@@ -604,6 +625,32 @@ function matchMentions(mentions: PromptCommand[], query: string): PromptCommand[
     .map(({ m }) => m)
 }
 
+/** Commands whose label starts with what's typed after "/", then any containing it. */
+function matchCommands(commands: PromptCommand[], query: string): PromptCommand[] {
+  const starting = commands.filter((c) => c.label.toLowerCase().startsWith(query))
+  return [...starting, ...commands.filter((c) => !starting.includes(c) && c.label.toLowerCase().includes(query))]
+}
+
+/** The command a message starts with, written out in full: "/deposit" or "/deposit base". */
+function commandOf(commands: PromptCommand[], text: string): PromptCommand | null {
+  const typed = /^\/(\S+)(?=\s|$)/.exec(text)?.[1].toLowerCase()
+  return (typed && commands.find((c) => c.label.toLowerCase() === typed)) || null
+}
+
+/**
+ * The arguments still to type, greyed after the text: all of the hint
+ * after "/deposit", what's left of it after "/deposit base ". Nothing once
+ * the line goes on, or past the first line.
+ */
+function ghostOf(command: PromptCommand, value: string): string {
+  if (!command.hint || value.includes("\n")) return ""
+  const typed = value.slice(command.label.length + 1)
+  if (typed === "") return ` ${command.hint}`
+  if (!typed.endsWith(" ")) return ""
+  const words = typed.trim().split(/\s+/).filter(Boolean).length
+  return command.hint.split(" ").slice(words).join(" ")
+}
+
 export function AIPrompt({
   models,
   defaultModel,
@@ -626,8 +673,9 @@ export function AIPrompt({
   className,
 }: AIPromptProps) {
   const [value, setValue] = React.useState("")
-  const [command, setCommand] = React.useState<PromptCommand | null>(null)
   const [menuIndex, setMenuIndex] = React.useState(0)
+  // Moved through with the arrows since the last keystroke: Enter then picks even with nothing typed to filter by.
+  const [navigated, setNavigated] = React.useState(false)
   const [menuDismissed, setMenuDismissed] = React.useState(false)
   // Where the caret is: an "@" just before it opens the mention menu.
   const [caret, setCaret] = React.useState(0)
@@ -679,14 +727,24 @@ export function AIPrompt({
   }
 
   // "/" at the very start opens the menu; the text after it filters it.
-  const slashQuery = !command && value.startsWith("/") && !WHITESPACE.test(value) ? value.slice(1).toLowerCase() : null
-  const slashMatches = slashQuery === null ? [] : commands.filter((c) => c.label.toLowerCase().includes(slashQuery))
+  const slashQuery = value.startsWith("/") && !WHITESPACE.test(value) ? value.slice(1).toLowerCase() : null
+  const slashMatches = slashQuery === null ? [] : matchCommands(commands, slashQuery)
+  // The command the message starts with, once written out ("/deposit …").
+  const command = commandOf(commands, value)
+  // Its first argument being typed, caret at the end: its options' menu.
+  const optionTyped = command?.options && caret === value.length ? /^\/\S+ (\S*)$/.exec(value) : null
+  const optionQuery = optionTyped ? optionTyped[1].toLowerCase() : null
+  const optionMatches =
+    optionQuery === null || !command?.options
+      ? []
+      : command.options.filter((o) => o.label.toLowerCase().startsWith(optionQuery) || o.description?.toLowerCase().startsWith(optionQuery))
+  const choosingOption = slashMatches.length === 0 && optionMatches.length > 0
   // "@" starting a word, up to the caret, opens the mentions; what follows filters them.
-  const mention = slashMatches.length === 0 && mentions.length > 0 ? /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret)) : null
+  const mention = slashMatches.length === 0 && !choosingOption && mentions.length > 0 ? /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret)) : null
   const mentionQuery = mention ? mention[2].toLowerCase() : null
   const mentionMatches = mentionQuery === null ? [] : matchMentions(mentions, mentionQuery)
   const mentioning = mentionMatches.length > 0
-  const matches = mentioning ? mentionMatches : slashMatches
+  const matches = mentioning ? mentionMatches : choosingOption ? optionMatches : slashMatches
   const menuOpen = matches.length > 0 && !menuDismissed
   const activeIndex = Math.min(menuIndex, matches.length - 1)
 
@@ -708,14 +766,28 @@ export function AIPrompt({
     })
   }
 
-  const pick = (picked: PromptCommand) => (mentioning ? pickMention(picked) : pickCommand(picked))
+  const pick = (picked: PromptCommand) => {
+    if (mentioning) pickMention(picked)
+    else if (choosingOption && command) write(`/${command.label} ${picked.label} `)
+    else if (picked.run) {
+      picked.run()
+      write("")
+    } else write(`/${picked.label} `)
+  }
 
-  const pickCommand = (picked: PromptCommand) => {
-    setCommand(picked)
-    setValue("")
+  /** Puts the whole message in the box, caret at its end. */
+  const write = (next: string) => {
+    setValue(next)
+    setCaret(next.length)
     setMenuIndex(0)
-    adjustHeight(true)
-    textareaRef.current?.focus()
+    setNavigated(false)
+    setMenuDismissed(false)
+    requestAnimationFrame(() => {
+      const el = textareaRef.current
+      el?.focus()
+      el?.setSelectionRange(next.length, next.length)
+      adjustHeight(next === "")
+    })
   }
 
   // A dropped screenshot with no text is still a message.
@@ -726,12 +798,17 @@ export function AIPrompt({
     const controller = new AbortController()
     abortRef.current = controller
     const text = value.trim()
+    const sentCommand = commandOf(commands, text)
+    // A command of the app's own ("/orders") does its thing here; nothing is sent.
+    if (sentCommand?.run && attachments.length === 0) {
+      sentCommand.run()
+      write("")
+      return
+    }
     const files = attachments.map((a) => a.file)
-    const sentCommand = command
     lastSentRef.current = text
     setValue("")
     setAttachments([])
-    setCommand(null)
     adjustHeight(true)
     setPending(true)
     try {
@@ -762,8 +839,11 @@ export function AIPrompt({
     if (step) {
       e.preventDefault()
       setMenuIndex((activeIndex + step + matches.length) % matches.length)
+      setNavigated(true)
       return true
     }
+    // "/deposit " with no network typed yet can be sent as it is: Enter picks one only once it's chosen.
+    if (e.key === "Enter" && choosingOption && optionQuery === "" && !navigated) return false
     if (e.key === "Enter" || e.key === "Tab") {
       e.preventDefault()
       pick(matches[activeIndex])
@@ -793,12 +873,6 @@ export function AIPrompt({
       recallLast()
       return true
     }
-    // Backspace in an empty prompt takes the command off first.
-    if (e.key === "Backspace" && command) {
-      e.preventDefault()
-      setCommand(null)
-      return true
-    }
     return false
   }
 
@@ -818,7 +892,11 @@ export function AIPrompt({
 
   const hasFiles = (e: React.DragEvent) => Boolean(onAttach) && Array.from(e.dataTransfer.types).includes("Files")
   const efforts = effortsOf(currentModel)
-  const hasTray = attachments.length > 0 || command !== null
+  const hasTray = attachments.length > 0
+  // Drawn in colour behind the box: the "/command" written out, and mentions.
+  const highlighting = pattern !== null || commands.length > 0
+  const commandLength = command ? command.label.length + 1 : 0
+  const ghost = command ? ghostOf(command, value) : ""
 
   return (
     <div data-ai-prompt className={cn("w-full", className)}>
@@ -862,16 +940,6 @@ export function AIPrompt({
         >
           {hasTray && (
             <ul aria-label="Attachments" className="flex flex-wrap gap-2 px-3 pt-3">
-              {command && (
-                <CommandPill
-                  command={command}
-                  key={`command-${command.id}`}
-                  onRemove={() => {
-                    setCommand(null)
-                    textareaRef.current?.focus()
-                  }}
-                />
-              )}
               {attachments.map((attachment) => (
                 <AttachmentChip attachment={attachment} key={attachment.id} onRemove={() => removeAttachment(attachment.id)} />
               ))}
@@ -895,13 +963,24 @@ export function AIPrompt({
               activeIndex={activeIndex}
               commands={matches}
               id={menuId}
+              label={choosingOption && command ? `${command.label} options` : "Commands"}
               onHover={setMenuIndex}
               onSelect={pick}
-              query={slashQuery}
+              prefix={choosingOption ? "" : "/"}
+              query={choosingOption ? optionQuery : slashQuery}
             />
           )}
           <div className="relative">
-            {pattern && <PromptHighlights className={cn("text-g-1", TEXT_BOX)} pattern={pattern} ref={highlightsRef} value={value} />}
+            {highlighting && (
+              <PromptHighlights
+                className={cn("text-g-1", TEXT_BOX)}
+                commandLength={commandLength}
+                ghost={ghost}
+                pattern={pattern}
+                ref={highlightsRef}
+                value={value}
+              />
+            )}
             <Textarea
               aria-activedescendant={menuOpen ? `${menuId}-${matches[activeIndex].id}` : undefined}
               aria-autocomplete={commands.length > 0 || mentions.length > 0 ? "list" : undefined}
@@ -911,7 +990,7 @@ export function AIPrompt({
                 "min-h-[56px] w-full resize-none rounded-none border-none bg-transparent text-g-1 caret-primary shadow-none placeholder:text-g-3 focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent",
                 TEXT_BOX,
                 // The highlights behind draw the text; the box keeps the caret and selection.
-                pattern && "text-transparent [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                highlighting && "text-transparent [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
               )}
               disabled={disabled}
               id={textareaId}
@@ -922,6 +1001,7 @@ export function AIPrompt({
                 setCaret(e.target.selectionStart)
                 setMenuDismissed(false)
                 setMenuIndex(0)
+                setNavigated(false)
                 adjustHeight()
               }}
               onFocus={() => setMenuDismissed(false)}

@@ -639,3 +639,36 @@ export interface Playbook {
   conversationId: string | null
   createdAt: string
 }
+
+/** An order an agent placed for the user that fills later, e.g. a CoW Protocol limit order (GET /organisations/:id/orders). */
+export interface TradeOrder {
+  id: string
+  /** The exchange: "cow". */
+  provider: string
+  providerName: string
+  /** "base". */
+  chain: string
+  chainName: string
+  kind: "market" | "limit"
+  status: "open" | "filled" | "cancelled" | "expired"
+  sellSymbol: string
+  buySymbol: string
+  /** "10 USDC". */
+  sell: string
+  /** The least it gets: "0.005 WETH". */
+  atLeast: string
+  /** "1 WETH ≈ 2,000 USDC". */
+  limitPrice?: string
+  /** Once filled: what traded, and at what price. */
+  sold?: string
+  bought?: string
+  filledPrice?: string
+  /** Its page on the exchange's explorer. */
+  link: string
+  expiresAt: string
+  closedAt: string | null
+  createdAt: string
+  /** The chat it was placed from, where its notices go. */
+  conversationId: string | null
+  agent: { id: string; name: string; avatar: string | null; role: string } | null
+}
