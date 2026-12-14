@@ -10,6 +10,7 @@ import {
   HistoryIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
+  ReceiptTextIcon,
   SettingsIcon,
   SquarePenIcon,
   Trash2Icon,
@@ -37,7 +38,7 @@ import { useAnimation } from "@/hooks/use-animation"
 import { effectiveModel, useAgent } from "@/components/agents/use-workspace"
 import { displayName } from "@/lib/agents"
 import type { ConversationSummary } from "@/lib/api/types"
-import { useSessionStore } from "@/stores/session-store"
+import { usePanel, useSessionStore, type PanelKind } from "@/stores/session-store"
 import { useTRPC } from "@/trpc/client"
 
 /** Which conversation is open: a saved one, or a new one (its id picked here; its first message creates it). */
@@ -118,11 +119,21 @@ export function AgentChat({
 
   // This chat's agent's memory, beside it.
   const pane = side ? "side" : "main"
-  const memoryShown = useSessionStore((s) => s.memoryPane === pane && s.panelKind === "memory")
-  const playbooksShown = useSessionStore((s) => s.memoryPane === pane && s.panelKind === "playbooks")
-  const setMemoryPane = useSessionStore((s) => s.setMemoryPane)
-  const setPlaybooksPane = useSessionStore((s) => s.setPlaybooksPane)
-  // A playbook's chat, opened from the panel beside this one.
+  // This agent's own panel: each agent keeps theirs.
+  const panel = usePanel(agentId, pane, side || splitting)
+  const memoryShown = panel === "memory"
+  const playbooksShown = panel === "playbooks"
+  const ordersShown = panel === "orders"
+  const setPanel = useSessionStore((s) => s.setPanel)
+  const toggle = (kind: PanelKind) => setPanel(agentId, pane, panel === kind ? null : kind)
+  // What "/new", "/orders", "/playbooks" and "/memory" do: open it (not toggle: it was asked for).
+  const slashActions = {
+    newChat,
+    showOrders: () => setPanel(agentId, pane, "orders"),
+    showPlaybooks: () => setPanel(agentId, pane, "playbooks"),
+    showMemory: () => setPanel(agentId, pane, "memory"),
+  }
+  // A playbook's or an order's chat, opened from the panel beside this one.
   const openRequest = useSessionStore((s) => s.openRequest)
   const [handled, setHandled] = React.useState(openRequest?.n ?? 0)
   if (openRequest && openRequest.pane === pane && openRequest.n !== handled) {
@@ -159,13 +170,17 @@ export function AgentChat({
                     <SquarePenIcon />
                     New chat
                   </DropdownMenuItem>
-                  <DropdownMenuItem className={ITEM} onClick={() => setMemoryPane(memoryShown ? null : pane)}>
+                  <DropdownMenuItem className={ITEM} onClick={() => toggle("memory")}>
                     <BrainIcon />
                     {memoryShown ? "Hide memory" : "Show memory"}
                   </DropdownMenuItem>
-                  <DropdownMenuItem className={ITEM} onClick={() => setPlaybooksPane(playbooksShown ? null : pane)}>
+                  <DropdownMenuItem className={ITEM} onClick={() => toggle("playbooks")}>
                     <BookOpenIcon />
                     {playbooksShown ? "Hide playbooks" : "Show playbooks"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={ITEM} onClick={() => toggle("orders")}>
+                    <ReceiptTextIcon />
+                    {ordersShown ? "Hide current orders" : "Show current orders"}
                   </DropdownMenuItem>
                   <DropdownMenuItem className={ITEM} render={<Link href={profile} />}>
                     <SettingsIcon />
@@ -238,6 +253,7 @@ export function AgentChat({
           agentAvatar={agent.avatar}
           agentRole={agent.role}
           model={effectiveModel(agent, workspace)}
+          slashActions={slashActions}
           // A new chat stays open as itself once it exists (not reloaded as "the latest").
           onStarted={() => {
             setPicked((current) => current ?? open)

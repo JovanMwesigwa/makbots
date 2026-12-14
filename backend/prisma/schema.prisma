@@ -49,6 +49,7 @@ model User {
   telegramBots         TelegramBot[]
   slackChat            SlackChat?
   teamChats            TeamChat[]
+  tradeOrders          TradeOrder[]
 
   @@map("users")
 }
@@ -90,6 +91,7 @@ model Organisation {
   telegramBots    TelegramBot[]
   slackChats      SlackChat[]
   teamChats       TeamChat[]
+  tradeOrders     TradeOrder[]
 
   @@map("organisations")
 }
@@ -177,6 +179,7 @@ model Agent {
   playbooks           Playbook[]
   telegramBots        TelegramBot[]
   slackChats          SlackChat[]
+  tradeOrders         TradeOrder[]
 
   @@unique([organisationId, name])
   @@map("agents")
@@ -262,6 +265,7 @@ model Conversation {
   messages      Message[]
   toolApprovals ToolApproval[]
   agentTasks    AgentTask[]
+  tradeOrders   TradeOrder[]
   /// Set when this is a team chat: the user with several agents at once.
   teamChat      TeamChat?
 
@@ -820,4 +824,61 @@ model DesktopSignIn {
 
   @@index([expiresAt])
   @@map("desktop_sign_ins")
+}
+
+enum TradeOrderStatus {
+  OPEN
+  FILLED
+  CANCELLED
+  EXPIRED
+}
+
+/// An order an agent placed for the user on an exchange that fills it
+/// later (a CoW Protocol market or limit order), once the user approved it.
+/// Watched until it closes (trade-order-check): when it fills, expires or is
+/// cancelled elsewhere, the agent says so in the chat it was placed from.
+model TradeOrder {
+  id             String           @id @default(uuid()) @db.Uuid
+  organisationId String           @map("organisation_id") @db.Uuid
+  /// Whose wallet it's from.
+  userId         String           @map("user_id") @db.Uuid
+  /// The agent that placed it, and the chat it reports in (null once deleted).
+  agentId        String?          @map("agent_id") @db.Uuid
+  conversationId String?          @map("conversation_id") @db.Uuid
+  /// The exchange ("cow"), the network ("base"), and its id for the order there.
+  provider       String
+  chain          String
+  externalId     String           @map("external_id")
+  /// market | limit
+  kind           String
+  status         TradeOrderStatus @default(OPEN)
+  /// The token sold and how much, in its units.
+  sellToken      String           @map("sell_token")
+  sellSymbol     String           @map("sell_symbol")
+  sellDecimals   Int              @map("sell_decimals")
+  sellAmount     String           @map("sell_amount")
+  /// The token bought and the least the order gets, in its units.
+  buyToken       String           @map("buy_token")
+  buySymbol      String           @map("buy_symbol")
+  buyDecimals    Int              @map("buy_decimals")
+  buyAmount      String           @map("buy_amount")
+  /// What actually traded, once it filled.
+  soldAmount     String?          @map("sold_amount")
+  boughtAmount   String?          @map("bought_amount")
+  /// Its page on the exchange's explorer.
+  link           String
+  expiresAt      DateTime         @map("expires_at") @db.Timestamptz(3)
+  /// When it filled, expired or was cancelled.
+  closedAt       DateTime?        @map("closed_at") @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent        Agent?        @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, chain, externalId])
+  @@index([userId, organisationId, createdAt])
+  @@map("trade_orders")
 }

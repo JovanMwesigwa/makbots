@@ -4,13 +4,14 @@ import * as React from "react"
 
 import { AgentChat } from "@/components/agents/agent-chat"
 import { AgentMemory } from "@/components/agents/agent-memory"
+import { AgentOrders } from "@/components/agents/agent-orders"
 import { AgentPlaybooks } from "@/components/agents/agent-playbooks"
 import { TEAM, useSplitSide } from "@/components/agents/use-split"
 import { useWorkspace } from "@/components/agents/use-workspace"
 import { TeamChat } from "@/components/team/team-chat"
 import { cn } from "@/lib/utils"
 import { usePreferences } from "@/stores/preferences-store"
-import { useSessionStore, type SplitPane } from "@/stores/session-store"
+import { useRestoredLayout, useSessionStore, type SplitPane } from "@/stores/session-store"
 
 /** The side panel's width, in pixels: as it comes, and how narrow or wide it can be dragged. */
 const PANEL = { initial: 320, min: 280, max: 720 }
@@ -22,20 +23,25 @@ const PANEL = { initial: 320, min: 280, max: 720 }
  * replaces it. The page's chat keeps its place either way, so opening or
  * closing the other doesn't reload it.
  *
- * An agent's memory, or its playbooks, slides in on the right of its chat. In split view, that
+ * An agent's memory, its playbooks, or its orders, slides in on the right of its chat. In split view, that
  * chat takes the window while it's shown (the other stays loaded, hidden);
  * on small screens, the memory takes the chat's place.
  */
 export function ChatSplit({ main }: { main: string }) {
+  useRestoredLayout()
   const side = useSplitSide(main)
   const focus = useSessionStore((s) => s.splitFocus)
-  const memoryPane = useSessionStore((s) => s.memoryPane)
-  const setMemoryPane = useSessionStore((s) => s.setMemoryPane)
-  const panelKind = useSessionStore((s) => s.panelKind)
+  const panels = useSessionStore((s) => s.panels)
+  const splitPane = useSessionStore((s) => s.memoryPane)
+  const setPanel = useSessionStore((s) => s.setPanel)
   const { agents } = useWorkspace()
 
+  // Alone, the page's agent's own panel; in split view, the one opened there (that chat takes the window).
+  const memoryPane: SplitPane | null = side ? splitPane : "main"
   const memoryChat = memoryPane === "side" ? side : memoryPane === "main" ? main : null
-  const memoryAgent = memoryChat && memoryChat !== TEAM && agents.some((a) => a.id === memoryChat) ? memoryChat : null
+  const known = memoryChat && memoryChat !== TEAM && agents.some((a) => a.id === memoryChat) ? memoryChat : null
+  const panelKind = known ? panels[known] : undefined
+  const memoryAgent = panelKind ? known : null
   const open = !!memoryAgent
   // In split view, the chat whose memory is shown is the only one on screen.
   const alone = open && side ? memoryPane : null
@@ -44,7 +50,11 @@ export function ChatSplit({ main }: { main: string }) {
   if (memoryAgent && memoryAgent !== shown) setShown(memoryAgent)
   // …and which chat it's beside, for opening a playbook's chat there.
   const [shownPane, setShownPane] = React.useState(memoryPane ?? "main")
-  if (memoryPane && memoryPane !== shownPane) setShownPane(memoryPane)
+  if (memoryAgent && memoryPane && memoryPane !== shownPane) setShownPane(memoryPane)
+  // …and what it shows.
+  const [shownKind, setShownKind] = React.useState(panelKind)
+  if (panelKind && panelKind !== shownKind) setShownKind(panelKind)
+  const close = () => shown && setPanel(shown, shownPane, null)
   const shownExists = !!shown && agents.some((a) => a.id === shown)
   const asideRef = React.useRef<HTMLElement>(null)
   const panel = usePanelWidth(asideRef)
@@ -99,10 +109,12 @@ export function ChatSplit({ main }: { main: string }) {
         )}
         <div className="h-full w-full md:w-(--panel-w)">
           {shownExists &&
-            (panelKind === "playbooks" ? (
-              <AgentPlaybooks key={shown} agentId={shown} pane={shownPane} onClose={() => setMemoryPane(null)} />
+            (shownKind === "playbooks" ? (
+              <AgentPlaybooks key={shown} agentId={shown} pane={shownPane} onClose={close} />
+            ) : shownKind === "orders" ? (
+              <AgentOrders key={shown} agentId={shown} pane={shownPane} onClose={close} />
             ) : (
-              <AgentMemory key={shown} agentId={shown} onClose={() => setMemoryPane(null)} />
+              <AgentMemory key={shown} agentId={shown} onClose={close} />
             ))}
         </div>
       </aside>

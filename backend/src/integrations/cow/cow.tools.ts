@@ -4,6 +4,7 @@ import { Can } from '@nestjs/authorization';
 import { ApprovalsService } from '../../tools/approvals.service.js';
 import { currentReply } from '../../tools/reply-context.js';
 import { objectSchema } from '../../tools/tool-schema.js';
+import { TradeOrdersService } from '../../trading/trade-orders.service.js';
 import { IntegrationTools } from '../integration-tools.js';
 import { Cow, type CowOrderInput } from './cow.service.js';
 import { COW_CHAINS } from './cow-network.js';
@@ -67,6 +68,7 @@ export class CowTools {
     private readonly cow: Cow,
     private readonly approvals: ApprovalsService,
     private readonly runner: IntegrationTools,
+    private readonly orders: TradeOrdersService,
   ) {}
 
   @AgentFunction({
@@ -84,7 +86,7 @@ export class CowTools {
   @AgentFunction({
     name: 'cow_place_order',
     description:
-      'Asks the user to approve an order on CoW Protocol from their Privy wallet: a market order (no limitPrice: fills within about 30 minutes, at least at the price now less the slippage) or a limit order (limitPrice: fills when the market reaches that price or better, open for expiresInHours). They see a card with what they sell, the least they get, and when it expires. Only what the user asked for. It answers "pending"; once approved the order is placed (no gas, but a one-time token approval may be sent first) and you are told its id and link. It fills later: check it with cow_list_orders. What is bought arrives in the wallet.',
+      'Asks the user to approve an order on CoW Protocol from their Privy wallet: a market order (no limitPrice: fills within about 30 minutes, at least at the price now less the slippage) or a limit order (limitPrice: fills when the market reaches that price or better, open for expiresInHours). They see a card with what they sell, the least they get, and when it expires. Only what the user asked for. It answers "pending"; once approved the order is placed (no gas, but a one-time token approval may be sent first) and you are told its id and link. It fills later: makbots watches it and posts in this chat when it fills, expires or is cancelled elsewhere, and the user can see and cancel it under Apps → CoW Protocol. What is bought arrives in the wallet.',
     inputSchema: ORDER,
   })
   place(input: CowOrderInput, ctx: AgentFunctionContext) {
@@ -130,8 +132,15 @@ export class CowTools {
     ),
   })
   cancel(input: { chain: string; orderId: string }, ctx: AgentFunctionContext) {
-    return this.runner.run('cow_cancel_order', ctx, () =>
-      this.cow.cancel(currentReply().userId, input.chain, input.orderId),
-    );
+    return this.runner.run('cow_cancel_order', ctx, async () => {
+      const result = await this.cow.cancel(
+        currentReply().userId,
+        input.chain,
+        input.orderId,
+      );
+      // Cancelled on the user's word: no "cancelled elsewhere" notice later.
+      await this.orders.cancelledHere('cow', input.chain, input.orderId);
+      return result;
+    });
   }
 }

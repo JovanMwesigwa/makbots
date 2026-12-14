@@ -16,7 +16,13 @@ import {
   ReplyRunner,
   type ReplySteps,
 } from '../src/conversations/reply-runner.js';
+import { Prisma } from '../src/generated/prisma/client.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import {
+  TradeOrderQueue,
+  type TradeOrderCheck,
+} from '../src/trading/trade-order-queue.js';
+import { TradeOrdersService } from '../src/trading/trade-orders.service.js';
 import {
   decodeFunctionData,
   encodeFunctionData,
@@ -342,6 +348,8 @@ const cow = {
 };
 /** What the Privy wallet lets CoW's vault relayer take now. */
 let cowAllowance = 0n;
+/** Order checks planned with Inngest (run by hand here). */
+const checks: TradeOrderCheck[] = [];
 
 const relayQuotes: Record<string, unknown>[] = [];
 const relay = {
@@ -857,6 +865,8 @@ describe('Privy wallet (e2e)', () => {
       .useValue(zerox)
       .overrideProvider(CowApi)
       .useValue(cow)
+      .overrideProvider(TradeOrderQueue)
+      .useValue({ plan: async (c: TradeOrderCheck) => void checks.push(c) })
       .overrideProvider(AaveChain)
       .useValue(aaveChain)
       .overrideProvider(UniswapChain)
@@ -890,6 +900,7 @@ describe('Privy wallet (e2e)', () => {
     cowCancelled.length = 0;
     cowOrders = [];
     cowAllowance = 0n;
+    checks.length = 0;
     privy = [];
     wallets = {};
     policies = [];
@@ -1716,6 +1727,210 @@ describe('Privy wallet (e2e)', () => {
     });
     expect(placed.validTo - before).toBeGreaterThanOrEqual(7 * 24 * 3600);
     expect(placed.validTo - before).toBeLessThan(7 * 24 * 3600 + 60);
+
+    // Tracked from the chat it was placed in, its first check in 2 minutes.
+    const tracked = await prisma.tradeOrder.findFirstOrThrow({
+      where: { externalId: uid },
+    });
+    expect(tracked).toMatchObject({
+      provider: 'cow',
+      chain: 'base',
+      kind: 'limit',
+      status: 'OPEN',
+      agentId: me.agentId,
+      conversationId: id,
+      sellSymbol: 'USDC',
+      sellAmount: '10000000',
+      buySymbol: 'WETH',
+      buyAmount: '5000000000000000',
+    });
+    expect(checks).toHaveLength(1);
+    expect(checks[0].orderId).toBe(tracked.id);
+    const firstIn = new Date(checks[0].at).getTime() - Date.now();
+    expect(firstIn).toBeGreaterThan(60_000);
+    expect(firstIn).toBeLessThanOrEqual(120_000);
+    const listed = await http()
+      .get(`/organisations/${me.orgId}/orders`)
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(listed.body).toMatchObject([
+      {
+        id: tracked.id,
+        providerName: 'CoW Protocol',
+        chainName: 'Base',
+        kind: 'limit',
+        status: 'open',
+        sell: '10 USDC',
+        atLeast: '0.005 WETH',
+        limitPrice: '1 WETH ≈ 2,000 USDC',
+        link: `https://explorer.cow.fi/base/orders/${uid}`,
+        conversationId: id,
+        agent: { id: me.agentId },
+      },
+    ]);
+
+    // Still open on CoW: checked again soon.
+    const orders = app.get(TradeOrdersService);
+    cowOrders = [{ ...openOrder(uid, 10_000_000n) }];
+    expect(await orders.check(tracked.id)).toEqual(expect.any(String));
+
+    // It fills, for a little more than asked: the agent says so, once.
+    cowOrders = [
+      {
+        ...openOrder(uid, 10_000_000n),
+        status: 'fulfilled',
+        executedSellAmount: '10000000',
+        executedBuyAmount: '5200000000000000',
+      },
+    ];
+    expect(await orders.check(tracked.id)).toBeNull();
+    expect(await orders.check(tracked.id)).toBeNull();
+    await expect(
+      prisma.tradeOrder.findUniqueOrThrow({ where: { id: tracked.id } }),
+    ).resolves.toMatchObject({
+      status: 'FILLED',
+      soldAmount: '10000000',
+      boughtAmount: '5200000000000000',
+      closedAt: expect.any(Date),
+    });
+    const notices = await prisma.message.findMany({
+      where: {
+        conversationId: id,
+        metadata: { path: ['tradeOrderId'], equals: tracked.id },
+      },
+    });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ role: 'ASSISTANT', status: 'DONE' });
+    expect(notices[0].parts).toEqual([
+      {
+        type: 'text',
+        text: `Your limit order on Base filled: sold 10 USDC for 0.0052 WETH (1 WETH ≈ 1,923.07 USDC). That's 0.0002 WETH more than the least you asked for. It's in your wallet. [See it on CoW Protocol](https://explorer.cow.fi/base/orders/${uid})`,
+      },
+    ]);
+  });
+
+  it('cancels a tracked CoW order from the app, and says when one expires', async () => {
+    const me = await account('cow-orders');
+    await connect(me.token).expect(200);
+    await http()
+      .put(`/integrations/cow/grants/${me.agentId}`)
+      .auth(me.token, { type: 'bearer' })
+      .send({ permissions: ['trade'] })
+      .expect(200);
+    cowAllowance = 100_000_000n;
+    const c = chat(me.token, me.orgId, me.agentId);
+    const place = async (uid: string) => {
+      const id = randomUUID();
+      const order = {
+        chain: 'base',
+        from: 'USDC',
+        to: 'WETH',
+        amount: '5',
+        limitPrice: '0.0005',
+      };
+      answers = [
+        { toolCalls: [{ id: 'o-1', name: 'cow_place_order', input: order }] },
+        'Approve it above.',
+      ];
+      cow.place = async (chain: string, b: CowOrderCreation) => {
+        cowPlaced.push({ ...b, chain });
+        return uid;
+      };
+      await c.send(id, 'Sell 5 USDC for WETH at 2,000');
+      const [, reply] = await c.settled(id, 2);
+      answers = ['Placed.'];
+      await http()
+        .post(
+          `${c.base}/${id}/approvals/${output(reply, 'cow_place_order')!.approvalId as string}`,
+        )
+        .auth(me.token, { type: 'bearer' })
+        .send({ approved: true })
+        .expect(201);
+      await c.settled(id, 3);
+      return {
+        conversationId: id,
+        order: await prisma.tradeOrder.findFirstOrThrow({
+          where: { externalId: uid },
+        }),
+      };
+    };
+    const placeAs = cow.place;
+    try {
+      const one = `0x${'a1'.repeat(56)}`;
+      const two = `0x${'b2'.repeat(56)}`;
+      const first = await place(one);
+      const second = await place(two);
+
+      // Cancelled from the app: signed by the wallet, closed, no notice.
+      cowOrders = [openOrder(one, 5_000_000n), openOrder(two, 5_000_000n)];
+      const cancelled = await http()
+        .post(`/organisations/${me.orgId}/orders/${first.order.id}/cancel`)
+        .auth(me.token, { type: 'bearer' })
+        .expect(200);
+      expect(cancelled.body).toMatchObject({
+        id: first.order.id,
+        status: 'cancelled',
+      });
+      expect(cowCancelled.at(-1)).toMatchObject({ orderUids: [one] });
+      await http()
+        .post(`/organisations/${me.orgId}/orders/${first.order.id}/cancel`)
+        .auth(me.token, { type: 'bearer' })
+        .expect(409);
+
+      // Someone else's order can't be seen or cancelled.
+      const other = await account('cow-orders-other');
+      await http()
+        .post(`/organisations/${me.orgId}/orders/${second.order.id}/cancel`)
+        .auth(other.token, { type: 'bearer' })
+        .expect(403);
+      await http()
+        .get(`/organisations/${other.orgId}/orders`)
+        .auth(other.token, { type: 'bearer' })
+        .expect(200)
+        .expect([]);
+
+      // The other expires on CoW: the agent says nothing was traded.
+      cowOrders = [{ ...openOrder(two, 5_000_000n), status: 'expired' }];
+      const orders = app.get(TradeOrdersService);
+      expect(await orders.check(first.order.id)).toBeNull();
+      expect(await orders.check(second.order.id)).toBeNull();
+      const mine = await prisma.message.findMany({
+        where: {
+          conversationId: {
+            in: [first.conversationId, second.conversationId],
+          },
+          metadata: { path: ['tradeOrderId'], not: Prisma.AnyNull },
+        },
+        select: { conversationId: true, parts: true, metadata: true },
+      });
+      expect(mine).toEqual([
+        {
+          conversationId: second.conversationId,
+          metadata: { tradeOrderId: second.order.id },
+          parts: [
+            {
+              type: 'text',
+              text: `Your limit order on Base to sell 5 USDC for at least 0.0025 WETH expired without filling. Nothing was traded: the USDC stayed in your wallet. [See it on CoW Protocol](https://explorer.cow.fi/base/orders/${two})`,
+            },
+          ],
+        },
+      ]);
+      const listed = await http()
+        .get(`/organisations/${me.orgId}/orders`)
+        .auth(me.token, { type: 'bearer' })
+        .expect(200);
+      expect(
+        (listed.body as { id: string; status: string }[]).map((o) => [
+          o.id,
+          o.status,
+        ]),
+      ).toEqual([
+        [second.order.id, 'expired'],
+        [first.order.id, 'cancelled'],
+      ]);
+    } finally {
+      cow.place = placeAs;
+    }
   });
 
   it('places a CoW market order without a new approval, lists the orders, and cancels one', async () => {

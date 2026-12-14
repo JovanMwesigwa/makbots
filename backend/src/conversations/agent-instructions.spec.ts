@@ -46,4 +46,13 @@ describe('nameOf', () => {
     expect(nameOf({ name: ' Jo ', email: 'x@y.z' })).toBe('Jo');
     expect(nameOf({ name: null, email: 'jovan@example.com' })).toBe('jovan');
   });
+
+  it('says what the chat\'s "/" shortcuts mean', () => {
+    const text = instructionsFor(agent, { userName: 'Jo' });
+    expect(text).toContain('starts with "/" is a shortcut');
+    expect(text).toContain(
+      '- /deposit [network] [token]: show the deposit card',
+    );
+    expect(text).toContain('/limit <amount> <token> to <token> at <price>');
+  });
 });

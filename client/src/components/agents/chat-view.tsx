@@ -118,6 +118,7 @@ import { AgentModelSelector } from "@/components/agents/agent-model-selector";
 import { errorInfo } from "@/lib/api/errors";
 import type { Agent, AltanaChainKey, ApprovalOutput, ChatMessage } from "@/lib/api/types";
 import { EVERYONE, mentionPattern } from "@/lib/mentions";
+import { slashCommands, slashPrefixLength, type SlashActions } from "@/lib/slash-commands";
 import { toolLabel } from "@/lib/tool-labels";
 
 type Part = ChatMessage["parts"][number];
@@ -141,6 +142,7 @@ export function ChatView({
   onStarted,
   onReplyFinished,
   group,
+  slashActions,
 }: {
   organisationId: string;
   agentId: string;
@@ -163,6 +165,8 @@ export function ChatView({
    * agent (`agentId`) is its lead, who answers what names no one.
    */
   group?: { name: string; members: Agent[] };
+  /** What the "/" shortcuts that open something here do (a chat with one agent). */
+  slashActions?: SlashActions;
 }) {
   const chat = useConversation({
     organisationId,
@@ -233,6 +237,7 @@ export function ChatView({
                       <UserMessage
                         message={message}
                         names={mentionNames}
+                        shortcuts={!group}
                       />
                     ) : (
                       <AgentTurn
@@ -300,6 +305,7 @@ export function ChatView({
         onSend={chat.send}
         onStop={chat.stop}
         group={group}
+        slashActions={slashActions}
       />
     </div>
   );
@@ -484,22 +490,32 @@ function withMentions(text: string, names: string[]): React.ReactNode {
 
 /**
  * The user's message. In a team chat, the members it names ("@Koko")
- * stand out.
+ * stand out; in an agent's chat, the "/" shortcut it starts with does, as
+ * it did in the composer.
  */
 function UserMessage({
   message,
   names,
+  shortcuts,
 }: {
   message: ChatMessage;
   names?: string[];
+  shortcuts?: boolean;
 }) {
   const text = textOf(message);
+  const prefix = shortcuts ? slashPrefixLength(text) : 0;
+  const rest = text.slice(prefix);
   return (
     <Message align="end">
       <MessageContent>
         <Bubble variant="muted" align="end">
           <BubbleContent className="whitespace-pre-wrap">
-            {names?.length ? withMentions(text, names) : text}
+            {prefix > 0 && (
+              <span className="rounded-[4px] bg-primary/10 px-1 py-px font-medium text-primary">
+                {text.slice(0, prefix)}
+              </span>
+            )}
+            {names?.length ? withMentions(rest, names) : rest}
           </BubbleContent>
         </Bubble>
       </MessageContent>
@@ -1383,6 +1399,7 @@ function Composer({
   onSend,
   onStop,
   group,
+  slashActions,
 }: {
   organisationId: string;
   agentId: string;
@@ -1395,7 +1412,14 @@ function Composer({
   onStop: () => void;
   /** A team chat: its members can be named with "@". */
   group?: { name: string; members: Agent[] };
+  /** What the "/" shortcuts that stay in the app do. Without them, no "/" menu (team chats). */
+  slashActions?: SlashActions;
 }) {
+  // A chat with one agent: "/" offers its shortcuts.
+  const commands = React.useMemo(
+    () => (slashActions && !group ? slashCommands(slashActions) : []),
+    [slashActions, group],
+  );
   // Who's being talked to: the agent, or the whole team.
   const name = group ? group.name : displayName(agentName);
   const mentions = React.useMemo(
@@ -1459,6 +1483,7 @@ function Composer({
           )
         }
         mentions={mentions}
+        commands={commands}
         label={`Message ${name}`}
         placeholder={
           !model
@@ -1469,7 +1494,7 @@ function Composer({
                 ? `Answer ${name}'s request above, or stop`
                 : busy
                   ? `${name} is working…`
-                  : `Message ${name}`
+                  : `Message ${name}, or type / for shortcuts`
         }
         // Nothing to write while the run goes on: it opens again once it's over.
         disabled={!model || busy}
