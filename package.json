@@ -1,0 +1,12 @@
+{
+  "name": "makbots",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "scripts": {
+    "bootstrap": "node scripts/bootstrap.mjs",
+    "dev": "node scripts/dev.mjs",
+    "services:up": "docker compose -f backend/docker-compose.yml up -d && docker compose -f inngest/docker-compose.yml up -d",
+    "services:down": "docker compose -f inngest/docker-compose.yml down && docker compose -f backend/docker-compose.yml down"
+  }
+}
