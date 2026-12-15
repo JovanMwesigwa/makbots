@@ -64,6 +64,34 @@ jobs:
         working-directory: desktop
         run: pnpm install --frozen-lockfile
 
+      # macOS: with the Developer ID secrets set, the app is signed with that
+      # certificate and notarized by Apple, so it opens like any download. Without
+      # them it's signed ad hoc (tauri.conf.json's signingIdentity "-"): macOS asks
+      # to allow it in Privacy & Security, instead of calling it "damaged". Only
+      # set when present: an empty APPLE_SIGNING_IDENTITY would override "-".
+      # The CLI imports the certificate into a temporary keychain itself.
+      - name: Apple signing (when set up)
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE" ] || [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            echo "No Developer ID secrets: signing ad hoc."
+            exit 0
+          fi
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            value="${!name}"
+            [ -n "$value" ] || continue
+            delimiter="EOF_$(openssl rand -hex 8)"
+            { echo "$name<<$delimiter"; echo "$value"; echo "$delimiter"; } >> "$GITHUB_ENV"
+          done
+          echo "Signing with the Developer ID certificate, and notarizing."
+
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}

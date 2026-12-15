@@ -39,6 +39,13 @@ Installed apps check `latest.json` on the repository's latest GitHub release (`p
 
 The updater key is `~/.tauri/makbots-updater.key` (no password) on the machine that made it, and the repository secret `TAURI_SIGNING_PRIVATE_KEY` holds the same contents. Back it up: without it, installed apps can't be updated again. Its public half is in `tauri.conf.json`.
 
+The macOS builds are signed with the Developer ID certificate and notarized by Apple when these repository secrets are set. Without them, the app is signed ad hoc (`bundle.macOS.signingIdentity` is `"-"`): macOS then asks to allow it once, in System Settings → Privacy & Security → Open Anyway. Unsigned, it would call the download "damaged".
+
+- `APPLE_CERTIFICATE`: the Developer ID Application certificate and its key, exported as a `.p12`, base64 (`base64 -i cert.p12 | gh secret set APPLE_CERTIFICATE`).
+- `APPLE_CERTIFICATE_PASSWORD`: the `.p12`'s password.
+- `APPLE_SIGNING_IDENTITY`: the certificate's name, e.g. `Developer ID Application: Your Name (TEAMID)`.
+- `APPLE_ID`, `APPLE_PASSWORD` (an app-specific password from account.apple.com) and `APPLE_TEAM_ID`, for notarizing.
+
 Updates come from the repository's *latest* release, so other kinds of releases on this repository must be published as pre-releases (or the endpoint changed).
 
 ## Security
