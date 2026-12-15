@@ -114,7 +114,8 @@ export const config = {
   matcher: [
     // tRPC calls (their paths have dots, e.g. /api/trpc/auth.me, so list them explicitly).
     "/api/trpc/:path*",
-    // Pages: not other /api routes, Next's assets, or files in /public (paths ending in .ext).
-    "/((?!api/|_next/static|_next/image|favicon\\.ico|.*\\.[a-zA-Z0-9]+$).*)",
+    // Pages: not other /api routes, Next's assets, files in /public (paths ending in .ext), or
+    // the shared-link images (opengraph-image.tsx): sites fetch those signed out.
+    "/((?!api/|_next/static|_next/image|favicon\\.ico|opengraph-image|twitter-image|.*\\.[a-zA-Z0-9]+$).*)",
   ],
 }
