@@ -60,7 +60,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     // Must come before AuthorizationModule, whose guard reads the user it sets.
     AuthenticationModule.forRoot({
       accessToken: { key: requiredEnv('JWT_SECRET'), ttl: '15m' },
-      refreshToken: { ttl: '30d', absoluteTtl: '90d' },
+      // Signed in until they sign out: a token unused for 90 days expires,
+      // and a sign-in lasts a year at most however often it's renewed.
+      refreshToken: { ttl: '90d', absoluteTtl: '365d' },
     }),
     // Global guard: denies any route without @Can(), @Can.Anyone() or @Public().
     AuthorizationModule.forRoot(),
