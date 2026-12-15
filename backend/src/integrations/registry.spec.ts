@@ -6,6 +6,7 @@ import { UNISWAP } from './uniswap/uniswap-network.js';
 import { PRIVY_RELAY_ORIGINS, RELAY_ORIGINS } from './relay/relay-network.js';
 import { ZEROX_NETWORKS } from './zerox/zerox-network.js';
 import { COW_PATHS } from './cow/cow-network.js';
+import { HYPERLIQUID_DAPP } from './hyperliquid/hyperliquid-network.js';
 
 describe('INTEGRATIONS', () => {
   it('gives every app a category, and each dapp the networks it is deployed on', () => {
@@ -22,6 +23,10 @@ describe('INTEGRATIONS', () => {
       // From either wallet.
       // The Privy wallet's networks CoW runs on.
       cow: COW_PATHS,
+      // Deposits from the Privy wallet's network Hyperliquid's bridge is on.
+      hyperliquid: Object.fromEntries(
+        HYPERLIQUID_DAPP.networks.privy.map((k) => [k, true]),
+      ),
       zerox: Object.fromEntries(
         [...ZEROX_NETWORKS.altana, ...ZEROX_NETWORKS.privy].map((k) => [
           k,
@@ -38,6 +43,7 @@ describe('INTEGRATIONS', () => {
       'jupiter',
       'zerox',
       'cow',
+      'hyperliquid',
     ]);
     for (const d of dapps) {
       expect(d.chains.length).toBeGreaterThan(0);
@@ -61,6 +67,7 @@ describe('INTEGRATIONS', () => {
       jupiter: 'dapp',
       zerox: 'dapp',
       cow: 'dapp',
+      hyperliquid: 'dapp',
     });
   });
 });

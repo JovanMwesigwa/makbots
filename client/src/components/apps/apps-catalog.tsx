@@ -350,6 +350,34 @@ export const APPS: AppInfo[] = [
     ],
   },
   {
+    key: "hyperliquid",
+    runsOn: "wallet",
+    dapp: true,
+    name: "Hyperliquid",
+    description:
+      "Trade perpetuals from your Privy wallet's Hyperliquid account: go long or short with leverage on crypto, and on gold, silver, stocks and FX, with take profit and stop loss. Your agents trade only within the rules you set for each of them.",
+    category: "trading",
+    capabilities: [
+      "Long or short BTC, ETH, SOL and more, or gold, silver, oil, stocks and FX on builder markets (xyz:GOLD)",
+      "Market or limit entries with take profit and stop loss, closed in part or in full",
+      "Your rules for each agent: markets, sides, leverage, position sizes, open positions, daily loss and stop losses",
+      "Deposit USDC from your wallet on Base, Ethereum, Arbitrum, Optimism or Polygon, and withdraw it back to any of them",
+    ],
+    safeguard:
+      "Every new position waits for your approval and must fit the rules you set for that agent, checked in code when it's asked and again when it opens; an agent with no rules can't open any. Closing, take profit, stop loss and cancelling happen at once, since they only lower risk. makbots trades with a key of its own that your wallet approves, which can't withdraw: withdrawals go only to your wallet, after you approve.",
+    connectReason: "so agents can trade perps",
+    permissions: [
+      { key: "read", label: "See markets and positions", description: "Prices, funding, your account and positions" },
+      {
+        key: "trade",
+        label: "Trade within your rules",
+        description: "Each new position after you approve; closing and TP/SL at once",
+        requires: ["read"],
+      },
+      { key: "funds", label: "Deposit and withdraw", description: "Each one after you approve", requires: ["read"] },
+    ],
+  },
+  {
     key: "slack",
     name: "Slack",
     description: "Your own Slack app, made in a few minutes: agents read channels and post updates, and you message an agent right from Slack.",
@@ -426,6 +454,8 @@ export const LIVE_APPS: Record<string, { provider: ConnectionProvider; alsoVia?:
   zerox: { provider: "privy", alsoVia: ["altana"] },
   // Comes with the Privy wallet: nothing of its own to connect.
   cow: { provider: "privy" },
+  // Comes with the Privy wallet (its Hyperliquid account): nothing of its own to connect.
+  hyperliquid: { provider: "privy" },
 }
 
 /** What each account is called ("your Google account"). */
@@ -492,6 +522,20 @@ export function appColor(appKey: string): string | undefined {
 /** An app's mark alone, in the current colour (e.g. white on its brand colour). */
 export function AppMark({ appKey, className }: { appKey: string; className?: string }) {
   const icon = ICONS[appKey]
+  const monogram = MONOGRAMS[appKey]
+  if (!icon && monogram)
+    return (
+      <span
+        aria-hidden="true"
+        className={cn(
+          "inline-flex size-[22px] shrink-0 items-center justify-center rounded-[30%] text-[8px] leading-none font-semibold tracking-tight",
+          monogram.className,
+          className,
+        )}
+      >
+        {monogram.text}
+      </span>
+    )
   if (!icon) return <span className={cn("text-[11px] font-semibold", className)}>{appKey.charAt(0).toUpperCase()}</span>
   if ("src" in icon)
     return <Image src={icon.src} alt="" aria-hidden="true" width={44} height={44} className={cn("size-[22px] object-contain", className)} />
@@ -500,6 +544,7 @@ export function AppMark({ appKey, className }: { appKey: string; className?: str
 
 /** Apps without a mark in react-icons: initials on their brand colour. */
 const MONOGRAMS: Record<string, { text: string; className: string }> = {
+  hyperliquid: { text: "HL", className: "bg-[#0F1A1F] text-[#97FCE4]" },
 }
 
 /** An app's mark: bare in lists, on a tile (`tile`) in cards. */

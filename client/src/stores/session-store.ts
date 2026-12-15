@@ -71,7 +71,7 @@ interface SessionState {
 export type SplitPane = "main" | "side"
 
 /** What the panel beside an agent's chat shows. */
-export type PanelKind = "memory" | "playbooks" | "orders"
+export type PanelKind = "memory" | "playbooks" | "orders" | "positions"
 
 let restored = false
 

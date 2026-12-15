@@ -12,6 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { NotConnectedError } from '../connections/connections.service.js';
 import { IntegrationApiError } from '../integration-tools.js';
 import { COW_CHAIN_IDS, COW_SETTLEMENT } from '../cow/cow-network.js';
+import { HYPERLIQUID_SIGNING } from '../hyperliquid/hyperliquid-network.js';
 import {
   cardNetwork,
   type DepositNetworkKey,
@@ -78,9 +79,10 @@ const USDC_PAYS = {
  * rules change, and connections on an older one get it brought up to date
  * on their own (the wallet page, a bridge), once. 2: Privy Bridge's rule.
  * 3: signing CoW Protocol orders. 4: those as a rule per network (Privy
- * takes only `eq` on the signing domain's chainId).
+ * takes only `eq` on the signing domain's chainId). 5: Hyperliquid's
+ * account actions (approving makbots' trading key, withdrawals).
  */
-const POLICY_VERSION = 4;
+const POLICY_VERSION = 5;
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 export const USDC_DECIMALS = 6;
@@ -589,8 +591,9 @@ export class Wallets {
 
   /**
    * Signs EIP-712 typed data with the user's EVM wallet (a CoW order or
-   * its cancellation), without sending anything. The wallet's policy lets
-   * it sign only for CoW's settlement contract on CoW's networks: Privy
+   * its cancellation, a Hyperliquid account action), without sending
+   * anything. The wallet's policy lets it sign only for CoW's settlement
+   * contract on CoW's networks and Hyperliquid's account actions: Privy
    * refuses anything else.
    */
   async signTypedData(
@@ -868,6 +871,29 @@ async function policyIn(privy: PrivyClient) {
         ],
       })),
     ),
+    // Hyperliquid's account actions, signed by the wallet that owns the
+    // account: approving makbots' trading key (which can't withdraw), and
+    // withdrawals to this same wallet. Hyperliquid signs them for Arbitrum's
+    // chain id, with no verifying contract.
+    {
+      name: 'Hyperliquid account actions',
+      method: 'eth_signTypedData_v4' as const,
+      action: 'ALLOW' as const,
+      conditions: [
+        {
+          field_source: 'ethereum_typed_data_domain' as const,
+          field: 'verifyingContract' as const,
+          operator: 'eq' as const,
+          value: HYPERLIQUID_SIGNING.verifyingContract,
+        },
+        {
+          field_source: 'ethereum_typed_data_domain' as const,
+          field: 'chainId' as const,
+          operator: 'eq' as const,
+          value: String(HYPERLIQUID_SIGNING.chainId),
+        },
+      ],
+    },
   ];
   for await (const found of privy.policies().list())
     if (found.name === POLICY_NAME && found.chain_type === 'ethereum')

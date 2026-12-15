@@ -40,6 +40,8 @@ import { PlaybookReport } from "@/components/apps/playbooks-center";
 import { ConnectRequest } from "@/components/agents/connect-request";
 import {
   BridgeApproval,
+  PositionApproval,
+  positionOf,
   bridgeOf,
   LendingApproval,
   lendingOf,
@@ -53,6 +55,18 @@ import { WalletLimits } from "@/components/agents/wallet-limits";
 import { EmailApproval, draftOf } from "@/components/agents/email-approval";
 import { CalendarOffer, offerOf } from "@/components/agents/calendar-offer";
 import { ScheduleProposal, proposalOf } from "@/components/agents/schedule-proposal";
+import { RulesProposal, rulesProposalOf } from "@/components/agents/perps-cards";
+import {
+  AccountCard,
+  BookCard,
+  QuotesCard,
+  bookOf,
+  perpAccountOf,
+  quotesOf,
+  type AccountAnswer,
+  type BookAnswer,
+  type Quotes,
+} from "@/components/agents/market-cards";
 import { useWorkspace } from "@/components/agents/use-workspace";
 import {
   AIHandoff,
@@ -118,7 +132,9 @@ import { AgentModelSelector } from "@/components/agents/agent-model-selector";
 import { errorInfo } from "@/lib/api/errors";
 import type { Agent, AltanaChainKey, ApprovalOutput, ChatMessage } from "@/lib/api/types";
 import { EVERYONE, mentionPattern } from "@/lib/mentions";
-import { slashCommands, slashPrefixLength, type SlashActions } from "@/lib/slash-commands";
+import { useQuery } from "@tanstack/react-query";
+import { useTRPC } from "@/trpc/client";
+import { marketCommandOptions, slashCommands, slashPrefixLength, type SlashActions } from "@/lib/slash-commands";
 import { toolLabel } from "@/lib/tool-labels";
 
 type Part = ChatMessage["parts"][number];
@@ -690,6 +706,13 @@ function AgentTurn({
               proposal={group.proposal}
               onDecide={decide}
             />
+          ) : group.kind === "rules" ? (
+            <RulesProposal
+              key={group.approval.approvalId}
+              approval={group.approval}
+              proposal={group.rules}
+              onDecide={decide}
+            />
           ) : group.kind === "email" ? (
             <EmailApproval
               key={group.approval.approvalId}
@@ -718,6 +741,13 @@ function AgentTurn({
               bridge={group.bridge}
               onDecide={decide}
             />
+          ) : group.kind === "position" ? (
+            <PositionApproval
+              key={group.approval.approvalId}
+              approval={group.approval}
+              position={group.position}
+              onDecide={decide}
+            />
           ) : group.kind === "payment" ? (
             <PaymentApproval
               key={group.approval.approvalId}
@@ -731,6 +761,12 @@ function AgentTurn({
             <WalletLimits key={index} agentId={agentId} agentName={sender} />
           ) : group.kind === "deposit" ? (
             <WalletDeposit key={index} deposit={group.deposit} />
+          ) : group.kind === "quotes" ? (
+            <QuotesCard key={index} quotes={group.quotes} />
+          ) : group.kind === "book" ? (
+            <BookCard key={index} book={group.book} />
+          ) : group.kind === "account" ? (
+            <AccountCard key={index} account={group.account} />
           ) : group.kind === "connect" ? (
             <ConnectRequest
               key={group.approval.approvalId}
@@ -837,6 +873,9 @@ type PartGroup =
   | { kind: "limits" }
   /** Depositing into a wallet (any wallet's deposit tool): its address as a QR code, to copy. */
   | { kind: "deposit"; deposit: Deposit }
+  | { kind: "quotes"; quotes: Quotes }
+  | { kind: "book"; book: BookAnswer }
+  | { kind: "account"; account: AccountAnswer }
   /** An agent asking to connect an app (request_connect): a card of its own. */
   | { kind: "connect"; approval: ApprovalOutput; integration: string; repos?: boolean }
   /** A task handed to a teammate (hand_off). */
@@ -849,6 +888,8 @@ type PartGroup =
       approval: ApprovalOutput;
       offer: NonNullable<ReturnType<typeof offerOf>>;
     }
+  /** Trading rules an agent proposed: a form to complete and save. */
+  | { kind: "rules"; approval: ApprovalOutput; rules: NonNullable<ReturnType<typeof rulesProposalOf>> }
   /** A schedule an agent proposed (schedule_create): change it if you like, and create it. */
   | {
       kind: "schedule";
@@ -878,6 +919,12 @@ type PartGroup =
       kind: "bridge";
       approval: ApprovalOutput;
       bridge: NonNullable<ReturnType<typeof bridgeOf>>;
+    }
+  /** A new perps position waiting for the user (any venue): a checkout to approve. */
+  | {
+      kind: "position";
+      approval: ApprovalOutput;
+      position: NonNullable<ReturnType<typeof positionOf>>;
     }
   /** A payment waiting for the user (any wallet's send tool): a checkout to approve. */
   | {
@@ -969,6 +1016,8 @@ function groupParts(parts: Part[]): PartGroup[] {
       });
     } else if (approval?.action === "schedule_create" && proposalOf(approval.input)) {
       groups.push({ kind: "schedule", approval, proposal: proposalOf(approval.input)! });
+    } else if (approval && rulesProposalOf(approval.input)) {
+      groups.push({ kind: "rules", approval, rules: rulesProposalOf(approval.input)! });
     } else if (
       approval?.action === "gmail_send_email" &&
       isToolUIPart(part) &&
@@ -981,6 +1030,8 @@ function groupParts(parts: Part[]): PartGroup[] {
       groups.push({ kind: "swap", approval, swap: swapOf(approval.input)! });
     } else if (approval && lendingOf(approval.input)) {
       groups.push({ kind: "lending", approval, lending: lendingOf(approval.input)! });
+    } else if (approval && positionOf(approval.input)) {
+      groups.push({ kind: "position", approval, position: positionOf(approval.input)! });
     } else if (approval && bridgeOf(approval.input)) {
       groups.push({ kind: "bridge", approval, bridge: bridgeOf(approval.input)! });
     } else if (approval && paymentOf(approval.input)) {
@@ -998,6 +1049,13 @@ function groupParts(parts: Part[]): PartGroup[] {
       depositOf(part.output)
     ) {
       groups.push({ kind: "deposit", deposit: depositOf(part.output)! });
+    // Market data a trading app answered: cards by the answer's shape.
+    } else if (isToolUIPart(part) && part.state === "output-available" && quotesOf(part.output)) {
+      groups.push({ kind: "quotes", quotes: quotesOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && bookOf(part.output)) {
+      groups.push({ kind: "book", book: bookOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && perpAccountOf(part.output)) {
+      groups.push({ kind: "account", account: perpAccountOf(part.output)! });
     } else if (approval && isToolUIPart(part)) {
       const item = { approval, tool: getToolName(part) };
       if (previous?.kind === "approvals") previous.approvals.push(item);
@@ -1043,6 +1101,7 @@ function toolIcon(name: string): React.ReactNode {
   if (name.startsWith("jupiter_")) return <AppMark appKey="jupiter" className="size-4" />;
   if (name.startsWith("zerox_")) return <AppMark appKey="zerox" className="size-4" />;
   if (name.startsWith("cow_")) return <AppMark appKey="cow" className="size-4" />;
+  if (name.startsWith("hyperliquid_")) return <AppMark appKey="hyperliquid" className="size-4" />;
   if (name === "find_best_swap") return <ArrowLeftRightIcon />;
   if (name.startsWith("wallet_")) return <WalletIcon />;
   if (name === "remember") return <BookmarkIcon />;
@@ -1415,10 +1474,24 @@ function Composer({
   /** What the "/" shortcuts that stay in the app do. Without them, no "/" menu (team chats). */
   slashActions?: SlashActions;
 }) {
+  // Every market on Hyperliquid for /price and /book, loaded once one of
+  // them is typed (and kept a minute).
+  const trpc = useTRPC();
+  const [typedCommand, setTypedCommand] = React.useState<string | null>(null);
+  const wantsMarkets = typedCommand === "price" || typedCommand === "book";
+  const allMarkets = useQuery({
+    ...trpc.hyperliquid.allMarkets.queryOptions(),
+    enabled: wantsMarkets,
+    staleTime: 60_000,
+  });
+  const marketOptions = React.useMemo(
+    () => (allMarkets.data ? marketCommandOptions(allMarkets.data.markets) : undefined),
+    [allMarkets.data],
+  );
   // A chat with one agent: "/" offers its shortcuts.
   const commands = React.useMemo(
-    () => (slashActions && !group ? slashCommands(slashActions) : []),
-    [slashActions, group],
+    () => (slashActions && !group ? slashCommands(slashActions, marketOptions) : []),
+    [slashActions, group, marketOptions],
   );
   // Who's being talked to: the agent, or the whole team.
   const name = group ? group.name : displayName(agentName);
@@ -1484,6 +1557,7 @@ function Composer({
         }
         mentions={mentions}
         commands={commands}
+        onCommandChange={setTypedCommand}
         label={`Message ${name}`}
         placeholder={
           !model

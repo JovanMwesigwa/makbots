@@ -3,6 +3,9 @@
 import {
   ArrowLeftRightIcon,
   ArrowRightIcon,
+  CrosshairIcon,
+  GaugeIcon,
+  OctagonXIcon,
   CirclePlusIcon,
   ClockIcon,
   DropletIcon,
@@ -20,10 +23,12 @@ import {
 
 import { APPS, AppMark, walletBrand } from "@/components/apps/apps-catalog"
 import { AddressMark, ChainLogo, TokenLogo } from "@/components/apps/crypto-logos"
+import { PositionTicketCard } from "@/components/agents/perps-cards"
 import { AICheckout, type CheckoutLine, type CheckoutStatus } from "@/components/kokonutui/ai-checkout"
-import type { ApprovalOutput } from "@/lib/api/types"
+import type { ApprovalOutput, PositionTicket } from "@/lib/api/types"
+import { cn } from "@/lib/utils"
 
-type Decide = (approvalId: string, approved: boolean) => Promise<boolean>
+type Decide = (approvalId: string, approved: boolean, edit?: { input?: Record<string, unknown> }) => Promise<boolean>
 
 /** A token not added to the wallet yet: approving adds it first (the backend's TokenToAdd). */
 export interface TokenToAdd {
@@ -560,6 +565,170 @@ export function LendingApproval({
           href: done.link,
           linkLabel: "Transaction",
         }
+      }
+      onPay={approve(onDecide, approval.approvalId)}
+      onDecline={() => void onDecide(approval.approvalId, false)}
+    />
+  )
+}
+
+/**
+ * What a perps venue stores to approve a new position under `position`
+ * (hyperliquid_open_position…): any approval with it gets the position card.
+ */
+export interface PositionCheckout {
+  venue: string
+  venueName: string
+  market: string
+  link: string
+  side: "long" | "short"
+  orderType: "market" | "limit"
+  size: string
+  unit: string
+  value: string
+  price: string
+  leverage: string
+  margin: string
+  marginMode: "cross" | "isolated"
+  liquidation?: string
+  takeProfit?: string
+  stopLoss?: string
+  gainAtTarget?: string
+  lossAtStop?: string
+  maxSlippage?: string
+  available: string
+  account: string
+  rules: string[]
+  warning?: string
+  /** Lets the user change the order before approving it. */
+  ticket?: PositionTicket
+}
+
+export function positionOf(input: unknown): PositionCheckout | null {
+  const p = (input as { position?: Partial<PositionCheckout> } | null)?.position
+  return p && p.venue && p.market && p.side && p.size && p.margin ? (p as PositionCheckout) : null
+}
+
+/**
+ * A new perps position waiting for the user (any venue), as a checkout in
+ * the chat: the margin it puts up, the position it opens, its entry,
+ * leverage, liquidation, take profit and stop loss, checked against the
+ * user's rules. Approve opens it; "Not now" turns it down. Then it folds to
+ * the fill.
+ */
+export function PositionApproval({
+  approval,
+  position: p,
+  onDecide,
+}: {
+  approval: ApprovalOutput
+  position: PositionCheckout
+  onDecide: Decide
+}) {
+  const result = approval.result as
+    | { status?: "opened" | "waiting"; position?: string; averagePrice?: string; note?: string; link?: string }
+    | undefined
+  const { status, error } = statusOf(approval, !!result?.status)
+  const long = p.side === "long"
+  const limit = p.orderType === "limit"
+  // Waiting for the user: an order ticket they can change before opening it.
+  if (approval.status === "pending" && p.ticket)
+    return (
+      <PositionTicketCard
+        approval={approval}
+        market={p.market}
+        venue={p.venue}
+        venueName={p.venueName}
+        rules={p.rules}
+        ticket={p.ticket}
+        onDecide={onDecide}
+      />
+    )
+  return (
+    <AICheckout
+      checkout={{
+        merchant: p.venueName,
+        merchantIcon: <AppMark appKey={p.venue} className="size-5" />,
+        badge: (
+          <span
+            className={cn(
+              "rounded-full px-2 py-0.5 text-[11px] font-medium",
+              long ? "bg-(--g-st-done-soft) text-(--g-st-done-text)" : "bg-(--g-danger-soft) text-(--g-danger)",
+            )}
+          >
+            {long ? "Long" : "Short"} {p.leverage}
+          </span>
+        ),
+        pay: {
+          label: `Margin (${p.marginMode})`,
+          amount: p.margin.replace(/^\$/, ""),
+          symbol: "USD",
+          icon: <TokenLogo symbol="USDC" />,
+        },
+        receive: {
+          label: `${long ? "Long" : "Short"} ${p.market}`,
+          amount: p.size,
+          symbol: p.unit,
+          icon: <TokenLogo symbol={p.unit} />,
+          note: `Worth ${p.value}`,
+        },
+        lines: [
+          {
+            label: limit ? "Limit price" : "Entry (market)",
+            value: limit ? p.price : `≈ ${p.price}`,
+            icon: limit ? <TargetIcon /> : <ArrowLeftRightIcon />,
+          },
+          { label: "Leverage", value: `${p.leverage} ${p.marginMode}`, icon: <GaugeIcon /> },
+          ...(p.liquidation ? [{ label: "Liquidation", value: p.liquidation, icon: <HeartPulseIcon /> }] : []),
+          ...(p.takeProfit
+            ? [
+                {
+                  label: "Take profit",
+                  value: p.gainAtTarget ? `${p.takeProfit} (${p.gainAtTarget})` : p.takeProfit,
+                  icon: <CrosshairIcon />,
+                },
+              ]
+            : []),
+          ...(p.stopLoss
+            ? [
+                {
+                  label: "Stop loss",
+                  value: p.lossAtStop ? `${p.stopLoss} (${p.lossAtStop})` : p.stopLoss,
+                  icon: <OctagonXIcon />,
+                },
+              ]
+            : []),
+          ...(p.maxSlippage ? [{ label: "Max slippage", value: p.maxSlippage, icon: <PercentIcon /> }] : []),
+          { label: "Free to trade", value: p.available, icon: <WalletIcon /> },
+          { label: "Your rules", value: "Within them", icon: <ShieldCheckIcon /> },
+        ],
+        total: { label: "Position value", value: p.value },
+        payer: {
+          label: short(p.account),
+          icon: <AppMark appKey={p.venue} className="size-4" />,
+          note: `${p.venueName} account`,
+        },
+        action: limit ? "Place limit order" : `Open ${p.side}`,
+        warning: p.warning,
+      }}
+      status={status}
+      error={error}
+      receipt={
+        result?.status === "opened"
+          ? {
+              title: `Opened ${result.position ?? `${p.side} ${p.size} ${p.unit}`}${result.averagePrice ? ` at ${result.averagePrice}` : ""}`,
+              subtitle: `${p.leverage} ${p.marginMode} on ${p.venueName}`,
+              href: result.link ?? p.link,
+              linkLabel: "Market",
+            }
+          : result?.status === "waiting"
+            ? {
+                title: `Limit order placed: ${p.side} ${p.size} ${p.unit} at ${p.price}`,
+                subtitle: result.note,
+                href: result.link ?? p.link,
+                linkLabel: "Market",
+              }
+            : undefined
       }
       onPay={approve(onDecide, approval.approvalId)}
       onDecline={() => void onDecide(approval.approvalId, false)}

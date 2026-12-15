@@ -19,6 +19,7 @@ import { RelayModule } from './integrations/relay/relay.module.js';
 import { JupiterModule } from './integrations/jupiter/jupiter.module.js';
 import { ZeroXModule } from './integrations/zerox/zerox.module.js';
 import { CowModule } from './integrations/cow/cow.module.js';
+import { HyperliquidModule } from './integrations/hyperliquid/hyperliquid.module.js';
 import { UniswapModule } from './integrations/uniswap/uniswap.module.js';
 import { AaveModule } from './integrations/aave/aave.module.js';
 import { TextileModule } from './integrations/textile/textile.module.js';
@@ -82,6 +83,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     JupiterModule,
     ZeroXModule,
     CowModule,
+    HyperliquidModule,
     AltanaModule,
     UniswapModule,
     AaveModule,

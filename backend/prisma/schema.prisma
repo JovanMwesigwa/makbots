@@ -50,6 +50,9 @@ model User {
   slackChat            SlackChat?
   teamChats            TeamChat[]
   tradeOrders          TradeOrder[]
+  hyperliquidAgent     HyperliquidAgent?
+  perpsRules           PerpsRules[]
+  perpsPositions       PerpsPosition[]
 
   @@map("users")
 }
@@ -92,6 +95,7 @@ model Organisation {
   slackChats      SlackChat[]
   teamChats       TeamChat[]
   tradeOrders     TradeOrder[]
+  perpsPositions  PerpsPosition[]
 
   @@map("organisations")
 }
@@ -180,6 +184,8 @@ model Agent {
   telegramBots        TelegramBot[]
   slackChats          SlackChat[]
   tradeOrders         TradeOrder[]
+  perpsRules          PerpsRules[]
+  perpsPositions      PerpsPosition[]
 
   @@unique([organisationId, name])
   @@map("agents")
@@ -259,15 +265,16 @@ model Conversation {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organisation  Organisation   @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  agent         Agent          @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages      Message[]
-  toolApprovals ToolApproval[]
-  agentTasks    AgentTask[]
-  tradeOrders   TradeOrder[]
+  organisation   Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  agent          Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages       Message[]
+  toolApprovals  ToolApproval[]
+  agentTasks     AgentTask[]
+  tradeOrders    TradeOrder[]
+  perpsPositions PerpsPosition[]
   /// Set when this is a team chat: the user with several agents at once.
-  teamChat      TeamChat?
+  teamChat       TeamChat?
 
   @@index([userId, agentId, lastMessageAt(sort: Desc)])
   @@index([organisationId])
@@ -881,4 +888,96 @@ model TradeOrder {
   @@unique([provider, chain, externalId])
   @@index([userId, organisationId, createdAt])
   @@map("trade_orders")
+}
+
+/// The key makbots trades with on a user's Hyperliquid account: an API
+/// wallet ("agent") their Privy wallet approved. It can place and cancel
+/// orders but can't withdraw or move funds; renewed before it expires.
+model HyperliquidAgent {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  /// The account it trades for: the Privy wallet's address (lowercase).
+  account      String
+  /// The agent's own address, and its private key (SecretsService).
+  agentAddress String   @map("agent_address")
+  encryptedKey String   @map("encrypted_key")
+  /// Hyperliquid stops honouring it then (valid_until in its name).
+  validUntil   DateTime @map("valid_until") @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("hyperliquid_agents")
+}
+
+/// The rules a user set for one agent's perpetuals trading on a venue
+/// ("hyperliquid"). Nothing is filled in for them: until a row exists the
+/// agent can't open positions. Checked in code when a position is asked
+/// for and again when it's opened.
+model PerpsRules {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  agentId            String   @map("agent_id") @db.Uuid
+  venue              String
+  /// The markets it may trade, as the venue names them ("BTC", "xyz:GOLD").
+  markets            String[]
+  /// both | long | short
+  sides              String
+  /// cross | isolated
+  marginMode         String   @map("margin_mode")
+  maxLeverage        Int      @map("max_leverage")
+  /// The most one position may be worth (size x price), in USD.
+  maxPositionUsd     String   @map("max_position_usd")
+  /// The most all its positions together may be worth, in USD.
+  maxTotalUsd        String   @map("max_total_usd")
+  maxOpenPositions   Int      @map("max_open_positions")
+  /// No new positions once the day's (UTC) realised loss reaches this, in USD.
+  dailyLossUsd       String   @map("daily_loss_usd")
+  requireStopLoss    Boolean  @map("require_stop_loss")
+  /// The most one position may lose at its stop loss, in USD (null: no cap).
+  maxLossPerTradeUsd String?  @map("max_loss_per_trade_usd")
+  /// How the user wants it to trade, in their words: for the agent, not enforced.
+  strategy           String?
+  /// Paused: no new positions (closing still works).
+  paused             Boolean  @default(false)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, agentId, venue])
+  @@index([agentId])
+  @@map("perps_rules")
+}
+
+/// A position an agent opened for the user, watched while it's open
+/// (hyperliquid-watch): when it closes (take profit, stop loss, closed on
+/// the venue, liquidated) or nears liquidation, the agent says so in the
+/// chat it was opened from.
+model PerpsPosition {
+  id             String    @id @default(uuid()) @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  agentId        String?   @map("agent_id") @db.Uuid
+  conversationId String?   @map("conversation_id") @db.Uuid
+  venue          String
+  market         String
+  /// long | short
+  side           String
+  /// open | closed
+  status         String    @default("open")
+  openedAt       DateTime  @default(now()) @map("opened_at") @db.Timestamptz(3)
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
+  /// When the agent last warned it was near liquidation.
+  warnedAt       DateTime? @map("warned_at") @db.Timestamptz(3)
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent        Agent?        @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, venue, status])
+  @@map("perps_positions")
 }
