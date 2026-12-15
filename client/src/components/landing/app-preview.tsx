@@ -62,7 +62,7 @@ const CHATS: Chat[] = [
   {
     id: "mak",
     name: "Mak",
-    role: "Chief of staff",
+    role: "Trader",
     time: "22:00",
     history: [
       {

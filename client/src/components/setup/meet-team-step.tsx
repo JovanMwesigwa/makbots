@@ -54,7 +54,7 @@ export function MeetTeamStep({ onContinue }: { onContinue: () => void }) {
             delay={1300}
             speed={TYPING_SPEED}
             onDone={() => setTyped(true)}
-            className="max-w-xl t-side text-g-2"
+            className="max-w-xl whitespace-pre-line t-side text-g-2"
           />
         </Describe>
       </section>
