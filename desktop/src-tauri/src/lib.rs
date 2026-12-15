@@ -11,6 +11,7 @@
 //! authenticated channel and ask the user here, never from the remote page.
 
 mod browser;
+mod external;
 mod signin;
 mod updates;
 
@@ -135,11 +136,14 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("/api/desktop/start".into()))
         .title("Makbots")
         .initialization_script(updates::BANNER_JS)
-        // Signing in and connecting apps continue in the browser; the
-        // update banner's buttons are makbots-desktop:// links.
+        .initialization_script(external::LINKS_JS)
+        // Signing in, connecting apps and links that leave makbots continue
+        // in the browser; the update banner's buttons are makbots-desktop://
+        // links.
         .on_navigation(move |url| {
             signin::navigate(&navigator, url)
                 && browser::navigate(&navigator, url)
+                && external::navigate(&navigator, url)
                 && updates::navigate(&navigator, url)
         })
         .on_page_load(move |_window, payload| {
