@@ -11,10 +11,36 @@ import "./globals.css"
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] })
 const bricolage = Bricolage_Grotesque({ variable: "--font-bricolage", subsets: ["latin"] })
 
+const TITLE = "Makbots · AI agents for Web3 teams"
+const DESCRIPTION =
+  "AI agents for Web3 companies: they run your ops and work onchain, paying, swapping, lending and bridging across dApps like Uniswap, Aave and Relay, from wallets you control, each move approved by you."
+/** Shorter, for link cards (X cuts long ones). */
+const SHARE_DESCRIPTION =
+  "They run your ops and work onchain: pay, swap, lend and bridge across dApps, from wallets you control. You approve what matters."
+
+/** The site's own address, for links and the shared card's image (Vercel's production domain, or local). */
+const SITE = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  : "http://localhost:3001"
+
+// The card a shared link shows comes from these and app/opengraph-image.tsx.
 export const metadata: Metadata = {
-  title: "Makbots · AI agents for Web3 teams",
-  description:
-    "AI agents for Web3 companies: they run your ops and work onchain, paying, swapping, lending and bridging across dApps like Uniswap, Aave and Relay, from wallets you control, each move approved by you.",
+  metadataBase: new URL(SITE),
+  title: TITLE,
+  description: DESCRIPTION,
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: "Makbots",
+    title: TITLE,
+    description: SHARE_DESCRIPTION,
+    locale: "en_US",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: TITLE,
+    description: SHARE_DESCRIPTION,
+  },
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

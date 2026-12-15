@@ -5,7 +5,7 @@ import { ArrowUp, Check, ChevronDown, ChevronRight, Columns2, Ellipsis, LayoutGr
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AppIcon } from "@/components/apps/apps-catalog"
-import { ChainLogo } from "@/components/apps/crypto-logos"
+import { ChainLogo, TokenLogo } from "@/components/apps/crypto-logos"
 import { cn } from "@/lib/utils"
 
 /**
@@ -29,9 +29,21 @@ interface Payment {
   limit: string
   sent: string
 }
+/** A swap waiting for the user's approval, as the app asks for one. */
+interface Swap {
+  app: string
+  appName: string
+  chain: string
+  chainName: string
+  pay: { amount: string; symbol: string }
+  get: { amount: string; symbol: string }
+  rate: string
+  fee: string
+  sent: string
+}
 type Message =
   | { from: "you"; text: string }
-  | { from: string; text: string; tools?: Tool[]; payment?: Payment }
+  | { from: string; text: string; tools?: Tool[]; payment?: Payment; swap?: Swap }
 interface Suggestion {
   prompt: string
   reply: Extract<Message, { tools?: Tool[] }>
@@ -57,11 +69,25 @@ const CHATS: Chat[] = [
         from: "mak",
         text: "Thanks for connecting Google Calendar. You have one event this week: an **intro call with Ama** on Monday, 14:00 to 14:30 on Google Meet. The rest of your week is clear.",
       },
-      { from: "you", text: "Do I have anything on Tuesday?" },
+      { from: "you", text: "Swap 500 USDC to WETH on Base" },
       {
         from: "mak",
-        tools: [{ app: "google_calendar", label: "Listed your events for Tuesday" }],
-        text: "No, your Tuesday is completely free. Want me to block off some time, or set something up?",
+        tools: [
+          { app: "wallet", label: "Checked your wallet's USDC on Base" },
+          { app: "uniswap", label: "Found the best price on Uniswap" },
+        ],
+        text: "Uniswap has the best price right now. Approve it and I'll swap:",
+        swap: {
+          app: "uniswap",
+          appName: "Uniswap",
+          chain: "base",
+          chainName: "Base",
+          pay: { amount: "500", symbol: "USDC" },
+          get: { amount: "0.1987", symbol: "WETH" },
+          rate: "1 WETH = 2,516.4 USDC",
+          fee: "Under $0.01",
+          sent: "Swapped. 0.1991 WETH is in your wallet on Base, a little more than the least you approved.",
+        },
       },
     ],
     suggestions: [
@@ -237,8 +263,73 @@ function ToolRow({ tools }: { tools: Tool[] }) {
   )
 }
 
-function PaymentCard({ payment, onApprove }: { payment: Payment; onApprove?: () => void }) {
+/** Approve or Decline, then what was decided. */
+function Decision({ onApprove }: { onApprove?: () => void }) {
   const [state, setState] = React.useState<"asking" | "sent" | "declined">("asking")
+  return state === "asking" ? (
+    <div className="flex gap-2">
+      <button
+        type="button"
+        onClick={() => {
+          setState("sent")
+          onApprove?.()
+        }}
+        className="h-8 flex-1 rounded-(--g-r-ctl) bg-(--g-primary) t-label text-(--g-on-accent) transition-[background,transform] hover:bg-(--g-primary-hover) active:scale-[.97]"
+      >
+        Approve
+      </button>
+      <button
+        type="button"
+        onClick={() => setState("declined")}
+        className="h-8 flex-1 rounded-(--g-r-ctl) bg-(--g-raised) t-label text-g-1 shadow-(--g-sh-raised) active:scale-[.97]"
+      >
+        Decline
+      </button>
+    </div>
+  ) : (
+    <p className={cn("flex items-center gap-1.5 t-label", state === "sent" ? "text-(--g-st-done-text)" : "text-g-3")}>
+      {state === "sent" ? <Check className="size-4" /> : null}
+      {state === "sent" ? "Approved" : "Declined"}
+    </p>
+  )
+}
+
+/** A swap to approve: what's paid and the least that comes back, on which exchange and network. */
+function SwapCard({ swap, onApprove }: { swap: Swap; onApprove?: () => void }) {
+  return (
+    <div className="flex max-w-[380px] flex-col gap-3 rounded-(--g-r-xl) bg-(--g-raised) p-3.5 shadow-(--g-sh-card)">
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex items-center gap-2 t-label text-g-1">
+          <AppIcon appKey={swap.app} className="size-4" /> Swap on {swap.appName}
+        </span>
+        <span className="flex items-center gap-1.5 t-meta text-g-3">
+          <ChainLogo family={swap.chain} className="size-4" /> {swap.chainName}
+        </span>
+      </div>
+      <div className="flex flex-col gap-1 rounded-(--g-r-lg) bg-(--g-well) p-2.5">
+        {[
+          { label: "You pay", ...swap.pay },
+          { label: "You get at least", ...swap.get },
+        ].map((row) => (
+          <div key={row.label} className="flex items-center justify-between gap-3">
+            <span className="t-meta text-g-3">{row.label}</span>
+            <span className="flex items-center gap-1.5 t-label text-g-1 tabular-nums">
+              <TokenLogo symbol={row.symbol} className="size-4" />
+              {row.amount} {row.symbol}
+            </span>
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between t-meta text-g-3">
+        <span>{swap.rate}</span>
+        <span>Network fee {swap.fee}</span>
+      </div>
+      <Decision onApprove={onApprove} />
+    </div>
+  )
+}
+
+function PaymentCard({ payment, onApprove }: { payment: Payment; onApprove?: () => void }) {
   return (
     <div className="flex max-w-[380px] flex-col gap-3 rounded-(--g-r-xl) bg-(--g-raised) p-3.5 shadow-(--g-sh-card)">
       <div className="flex items-center justify-between gap-3">
@@ -251,32 +342,7 @@ function PaymentCard({ payment, onApprove }: { payment: Payment; onApprove?: () 
         <span>To {payment.to}</span>
       </div>
       <p className="t-meta text-g-3">{payment.limit}</p>
-      {state === "asking" ? (
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setState("sent")
-              onApprove?.()
-            }}
-            className="h-8 flex-1 rounded-(--g-r-ctl) bg-(--g-primary) t-label text-(--g-on-accent) transition-[background,transform] hover:bg-(--g-primary-hover) active:scale-[.97]"
-          >
-            Approve
-          </button>
-          <button
-            type="button"
-            onClick={() => setState("declined")}
-            className="h-8 flex-1 rounded-(--g-r-ctl) bg-(--g-raised) t-label text-g-1 shadow-(--g-sh-raised) active:scale-[.97]"
-          >
-            Decline
-          </button>
-        </div>
-      ) : (
-        <p className={cn("flex items-center gap-1.5 t-label", state === "sent" ? "text-(--g-st-done-text)" : "text-g-3")}>
-          {state === "sent" ? <Check className="size-4" /> : null}
-          {state === "sent" ? "Approved" : "Declined"}
-        </p>
-      )}
+      <Decision onApprove={onApprove} />
     </div>
   )
 }
@@ -293,6 +359,7 @@ function AgentMessage({ message, onPaid }: { message: Extract<Message, { tools?:
         <Rich text={message.text} />
       </div>
       {message.payment && <PaymentCard payment={message.payment} onApprove={() => onPaid?.(message.payment!.sent)} />}
+      {message.swap && <SwapCard swap={message.swap} onApprove={() => onPaid?.(message.swap!.sent)} />}
     </div>
   )
 }
@@ -303,6 +370,8 @@ function statusOf(chat: Chat, messages: Message[], working: boolean) {
   if (chat.members) return { label: "", detail: chat.role, tone: "" }
   const last = [...messages].reverse().find((m) => m.from !== "you")
   if (!last) return { label: "Ready", detail: "", tone: "text-g-2" }
+  // Waiting on an approval: the user's turn.
+  if ("swap" in last && last.swap) return { label: "Needs you", detail: "Approve a swap", tone: "text-(--g-st-needs)" }
   return { label: "Done", detail: last.text.replace(/\*\*/g, ""), tone: "text-(--g-st-done-text)" }
 }
 
