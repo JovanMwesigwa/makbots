@@ -1198,3 +1198,79 @@ button[data-slot="input-group-button"]:disabled {
     opacity: 0.35;
   }
 }
+
+/* ---------- 6. Desktop app density ----------
+   The desktop app marks every page (html[data-desktop], from its window's
+   start-up script). There, makbots is set like a native app: smaller type
+   and tighter spacing, closer to VS Code or Finder than to a website. Unlayered,
+   so it wins over the utilities above. */
+html[data-desktop] {
+  --spacing: 0.21875rem; /* Tailwind's step: 3.5px, not 4px (p-4 = 14px) */
+  --text-xs: 11px;
+  --text-sm: 12.5px;
+  --text-base: 13.5px;
+  --text-lg: 15px;
+  --g-shell-gutter: 8px;
+  --g-chat-measure: 680px;
+}
+html[data-desktop] .t-display-sm {
+  font-size: 20px;
+  line-height: 26px;
+}
+html[data-desktop] .t-lead {
+  font-size: 15px;
+  line-height: 22px;
+}
+html[data-desktop] .t-title {
+  font-size: 15px;
+  line-height: 20px;
+}
+html[data-desktop] .t-page {
+  font-size: 14px;
+  line-height: 20px;
+}
+html[data-desktop] .t-heading {
+  font-size: 13.5px;
+  line-height: 19px;
+}
+html[data-desktop] .t-read {
+  font-size: 13.5px;
+  line-height: 20px;
+}
+html[data-desktop] .t-body,
+html[data-desktop] .t-body-strong {
+  font-size: 13px;
+  line-height: 18px;
+}
+html[data-desktop] .t-label,
+html[data-desktop] .t-name,
+html[data-desktop] .t-side {
+  font-size: 12.5px;
+  line-height: 17px;
+}
+html[data-desktop] .t-meta {
+  font-size: 11.5px;
+  line-height: 15px;
+}
+html[data-desktop] .t-caption {
+  font-size: 10.5px;
+  line-height: 13px;
+}
+html[data-desktop] [data-slot="sidebar-wrapper"] {
+  --sidebar-width: 15rem !important; /* from 16rem */
+}
+html[data-desktop] [data-search][data-slot="input-group"] {
+  height: 32px;
+}
+html[data-desktop] [data-search] input {
+  font-size: 12.5px;
+  line-height: 17px;
+}
+/* Native controls show the arrow, not the hand. */
+html[data-desktop] button,
+html[data-desktop] [role="button"],
+html[data-desktop] [role="tab"],
+html[data-desktop] [role="menuitem"],
+html[data-desktop] [role="option"] {
+  cursor: default;
+}
