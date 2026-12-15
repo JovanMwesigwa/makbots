@@ -13,7 +13,7 @@ import { BrandMark } from "@/components/brand-mark"
 
 /** The starting crew every organisation gets (backend/src/agents/default-agents.ts). */
 const CREW = [
-  { name: "mak", role: "Chief of staff", job: "Writes your Monday brief, routes work to the right agent and follows up until it's done." },
+  { name: "mak", role: "Trader", job: "Watches your wallets and positions, briefs you each morning, and sets up trades for you to approve." },
   { name: "koko", role: "Customer support", job: "Answers your users by email, checks their transactions onchain, and never asks for a seed phrase." },
   { name: "boki", role: "Partnerships and BD", job: "Keeps your partnerships pipeline moving and drafts the intros and follow-ups for you to send." },
   { name: "tiko", role: "Engineering ops", job: "Triages GitHub issues into Linear, watches CI and writes release notes from merged pull requests." },

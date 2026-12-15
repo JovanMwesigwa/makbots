@@ -709,8 +709,6 @@ export function AIPrompt({
 }: AIPromptProps) {
   const [value, setValue] = React.useState("")
   const [menuIndex, setMenuIndex] = React.useState(0)
-  // Moved through with the arrows since the last keystroke: Enter then picks even with nothing typed to filter by.
-  const [navigated, setNavigated] = React.useState(false)
   const [menuDismissed, setMenuDismissed] = React.useState(false)
   // Where the caret is: an "@" just before it opens the mention menu.
   const [caret, setCaret] = React.useState(0)
@@ -817,7 +815,6 @@ export function AIPrompt({
     setValue(next)
     setCaret(next.length)
     setMenuIndex(0)
-    setNavigated(false)
     setMenuDismissed(false)
     requestAnimationFrame(() => {
       const el = textareaRef.current
@@ -876,11 +873,10 @@ export function AIPrompt({
     if (step) {
       e.preventDefault()
       setMenuIndex((activeIndex + step + matches.length) % matches.length)
-      setNavigated(true)
       return true
     }
-    // "/deposit " with no network typed yet can be sent as it is: Enter picks one only once it's chosen.
-    if (e.key === "Enter" && choosingOption && optionQuery === "" && !navigated) return false
+    // Enter picks the highlighted one, typed to or not ("/balance " → "/balance base ").
+    // Esc closes the menu, to send the command without one.
     if (e.key === "Enter" || e.key === "Tab") {
       e.preventDefault()
       pick(matches[activeIndex])
@@ -1038,7 +1034,6 @@ export function AIPrompt({
                 setCaret(e.target.selectionStart)
                 setMenuDismissed(false)
                 setMenuIndex(0)
-                setNavigated(false)
                 adjustHeight()
               }}
               onFocus={() => setMenuDismissed(false)}

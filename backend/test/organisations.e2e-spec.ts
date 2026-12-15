@@ -81,11 +81,11 @@ describe('Organisations roles', () => {
     const agents = await agentsService.list(maya, org.id);
     expect(agents.map((a) => a.name)).toEqual(['mak', 'koko', 'boki', 'tiko']);
     expect(agents[0]).toMatchObject({
-      role: 'Chief of staff',
+      role: 'Trader',
       memory: '',
       createdById: maya.id,
       instructions: expect.stringMatching(
-        /^You run Maya's week at TeamShifts\. .*Maya reads you on Telegram/,
+        /^You run Maya's trading and wallets at TeamShifts\.\n\n.*Maya reads you on Telegram/s,
       ),
     });
     for (const agent of agents) {
@@ -108,7 +108,7 @@ describe('Organisations roles', () => {
     const org = await newOrg(admin);
     const [mak] = await agentsService.list(admin, org.id);
     expect(mak.instructions).toMatch(
-      /^You run the founder's week at Acme\. .*The founder reads you/,
+      /^You run the founder's trading and wallets at Acme\.\n\n.*The founder reads you/s,
     );
   });
 

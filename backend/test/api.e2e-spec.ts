@@ -225,7 +225,7 @@ describe('API (e2e)', () => {
           expect(res.body).toHaveLength(4);
           expect(res.body[0]).toMatchObject({
             name: 'mak',
-            role: 'Chief of staff',
+            role: 'Trader',
           });
         });
 
@@ -445,7 +445,7 @@ describe('API (e2e)', () => {
           expect(res.body).toMatchObject({
             memory: 'Board meeting moved to Thursdays.',
             tools: ['telegram'],
-            role: 'Chief of staff',
+            role: 'Trader',
           }),
         );
 

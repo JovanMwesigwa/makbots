@@ -108,7 +108,7 @@ export default async function Image() {
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <img src={mak} width={36} height={36} alt="" />
               <span style={{ fontSize: 22, fontWeight: 600 }}>Mak</span>
-              <span style={{ fontSize: 18, color: TEXT_3 }}>· Chief of staff</span>
+              <span style={{ fontSize: 18, color: TEXT_3 }}>· Trader</span>
             </div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 22, fontWeight: 600 }}>
