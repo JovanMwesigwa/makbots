@@ -100,6 +100,19 @@ describe('API (e2e)', () => {
         .post('/auth/refresh')
         .send({ refreshToken })
         .expect(200);
+      // A reuse moments later is the same client's requests racing (e.g.
+      // across serverless instances): it gets its own successor.
+      const raced = await http()
+        .post('/auth/refresh')
+        .send({ refreshToken })
+        .expect(200);
+      expect(raced.body.refreshToken).not.toBe(refreshed.body.refreshToken);
+
+      // After the grace, a reuse is a theft: 401 and the family is revoked.
+      await prisma.refreshToken.updateMany({
+        where: { userId: user.id, usedAt: { not: null } },
+        data: { usedAt: new Date(Date.now() - 2 * 60_000) },
+      });
       await http().post('/auth/refresh').send({ refreshToken }).expect(401); // reuse
       await http()
         .post('/auth/refresh')

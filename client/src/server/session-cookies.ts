@@ -1,7 +1,7 @@
 /**
  * The session lives in two httpOnly cookies (JavaScript can't read them):
  * the short-lived access token (15 min, sent to the API) and the refresh
- * token (30 days, swapped for a new pair by the proxy when the access token
+ * token (90 days, swapped for a new pair by the proxy when the access token
  * runs out). Shared by the tRPC auth router and src/proxy.ts.
  */
 export const ACCESS_TOKEN_COOKIE = "makbots_access_token"
@@ -9,7 +9,7 @@ export const REFRESH_TOKEN_COOKIE = "makbots_refresh_token"
 /** Which of the user's organisations the dashboard shows (an id; checked against membership). */
 export const ACTIVE_ORGANISATION_COOKIE = "makbots_organisation"
 
-const REFRESH_MAX_AGE = 30 * 24 * 60 * 60 // the backend's refresh token lifetime
+const REFRESH_MAX_AGE = 90 * 24 * 60 * 60 // the backend's refresh token lifetime
 
 export interface Tokens {
   accessToken: string

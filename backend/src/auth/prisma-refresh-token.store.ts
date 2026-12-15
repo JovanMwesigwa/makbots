@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   AuthenticationStorage,
   type RefreshTokenRecord,
@@ -9,23 +9,56 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Provider token: how long a spent refresh token may be spent again (ms). */
+export const REFRESH_REUSE_GRACE = Symbol('REFRESH_REUSE_GRACE');
+/**
+ * The app's grace: a page load (or the desktop app opening) sends several
+ * requests at once, and on serverless they reach different servers, which
+ * each refresh the same token. Within this window that's the same client,
+ * not a theft: each gets a valid successor in the same family.
+ */
+export const REUSE_GRACE_MS = 60_000;
+
 /**
  * Keeps @nestjs/authentication's refresh tokens in Postgres, so sign-ins
  * survive restarts and work across instances. Checked by the package's
- * contract suite in `test/prisma-refresh-token.store.e2e-spec.ts`.
+ * contract suite in `test/prisma-refresh-token.store.e2e-spec.ts` (with no
+ * grace, as the package expects by default).
+ *
+ * With a grace (REFRESH_REUSE_GRACE), a token spent moments ago still
+ * looks unspent: refreshing it again gives another successor instead of
+ * revoking the family and signing the user out. After the grace, a reuse
+ * is a theft again, as before.
  */
 @Injectable()
 export class PrismaRefreshTokenStore implements RefreshTokenStore {
+  private readonly graceMs: number;
+
   constructor(
     private readonly prisma: PrismaService,
     storage: AuthenticationStorage,
+    @Optional() @Inject(REFRESH_REUSE_GRACE) graceMs?: number,
   ) {
+    this.graceMs = graceMs ?? 0;
     storage.registerSource({ refreshTokens: this });
   }
 
   async getRefreshToken(id: string): Promise<RefreshTokenRecord | undefined> {
     const row = await this.prisma.refreshToken.findUnique({ where: { id } });
-    return row ? toRecord(row) : undefined;
+    if (!row) return undefined;
+    const record = toRecord(row);
+    return this.inGrace(row.usedAt, new Date())
+      ? { ...record, usedAt: undefined }
+      : record;
+  }
+
+  /** Spent so recently that spending it again is the same client's requests racing. */
+  private inGrace(usedAt: Date | null, now: Date): boolean {
+    return (
+      !!usedAt &&
+      this.graceMs > 0 &&
+      now.getTime() - usedAt.getTime() < this.graceMs
+    );
   }
 
   async saveRefreshToken(record: RefreshTokenRecord): Promise<void> {
@@ -47,12 +80,19 @@ export class PrismaRefreshTokenStore implements RefreshTokenStore {
   }
 
   async markRefreshTokenUsed(id: string, at: Date): Promise<boolean> {
-    // One conditional write: of concurrent refreshes, exactly one wins.
+    // One conditional write: of concurrent refreshes, exactly one wins…
     const { count } = await this.prisma.refreshToken.updateMany({
       where: { id, usedAt: null },
       data: { usedAt: at },
     });
-    return count === 1;
+    if (count === 1 || this.graceMs <= 0) return count === 1;
+    // …and, within the grace, the others go through too (the first
+    // spend's time is kept, so the grace isn't extended).
+    const row = await this.prisma.refreshToken.findUnique({
+      where: { id },
+      select: { usedAt: true },
+    });
+    return this.inGrace(row?.usedAt ?? null, at);
   }
 
   async revokeRefreshTokenFamily(familyId: string): Promise<void> {

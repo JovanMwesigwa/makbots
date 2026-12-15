@@ -6,7 +6,11 @@ import { AuthService } from './auth.service.js';
 import { GoogleSignIn } from './google-sign-in.js';
 import { AgentCallerAuth } from './agent-caller.provider.js';
 import { JwtAuth } from './jwt-auth.provider.js';
-import { PrismaRefreshTokenStore } from './prisma-refresh-token.store.js';
+import {
+  PrismaRefreshTokenStore,
+  REFRESH_REUSE_GRACE,
+  REUSE_GRACE_MS,
+} from './prisma-refresh-token.store.js';
 
 @Module({
   // OrganisationsModule: registration creates the user's default organisation.
@@ -19,6 +23,7 @@ import { PrismaRefreshTokenStore } from './prisma-refresh-token.store.js';
     JwtAuth,
     AgentCallerAuth,
     PrismaRefreshTokenStore,
+    { provide: REFRESH_REUSE_GRACE, useValue: REUSE_GRACE_MS },
   ],
 })
 export class AuthModule {}
