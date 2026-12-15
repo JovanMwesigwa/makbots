@@ -252,20 +252,40 @@ export class TradeOrdersService {
       },
       outcome,
     );
-    if (order.conversationId) await this.post(order, text);
+    await this.announce(order, text, { tradeOrderId: order.id });
+  }
+
+  /**
+   * A notice from the agent that acted, written by code (an order filled, a
+   * position closed): in the chat it acted from (pushed live), and on each
+   * app the user is paired with (Telegram, Slack).
+   */
+  async announce(
+    target: Pick<
+      TradeOrder,
+      'organisationId' | 'userId' | 'agentId' | 'conversationId'
+    >,
+    text: string,
+    metadata: Record<string, string>,
+  ) {
+    if (target.conversationId) await this.post(target, text, metadata);
     for (const app of await this.notifiers.ready(
-      order.userId,
-      order.organisationId,
+      target.userId,
+      target.organisationId,
     ))
       await this.notifiers.send(
         app.key,
-        order.userId,
-        order.organisationId,
+        target.userId,
+        target.organisationId,
         text,
       );
   }
 
-  private async post(order: TradeOrder, text: string) {
+  private async post(
+    order: Pick<TradeOrder, 'agentId' | 'conversationId'>,
+    text: string,
+    metadata: Record<string, string>,
+  ) {
     const conversationId = order.conversationId!;
     const message = await this.prisma.$transaction(async (tx) => {
       const conversation = await tx.conversation.findUnique({
@@ -280,7 +300,7 @@ export class TradeOrdersService {
           parts: [{ type: 'text', text }] as Prisma.InputJsonValue,
           status: MessageStatus.DONE,
           metadata: {
-            tradeOrderId: order.id,
+            ...metadata,
             // A teammate placed it (in a team chat, say): it's theirs to say.
             ...(order.agentId &&
               order.agentId !== conversation.agentId && {

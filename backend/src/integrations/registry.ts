@@ -12,6 +12,7 @@ import { RELAY } from './relay/relay.integration.js';
 import { JUPITER } from './jupiter/jupiter.integration.js';
 import { ZEROX } from './zerox/zerox.integration.js';
 import { COW } from './cow/cow.integration.js';
+import { HYPERLIQUID } from './hyperliquid/hyperliquid.integration.js';
 import { GOOGLE_CALENDAR } from './google-calendar/google-calendar.integration.js';
 import { toolsOf, type Integration } from './integration.js';
 
@@ -39,6 +40,7 @@ export const INTEGRATIONS: readonly Integration[] = [
   ZEROX,
   // Market and limit orders, from the Privy wallet.
   COW,
+  HYPERLIQUID,
 ];
 
 export const INTEGRATION_KEYS = INTEGRATIONS.map((i) => i.key);

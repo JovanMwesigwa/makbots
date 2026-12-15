@@ -6,20 +6,28 @@
  */
 
 import {
+  ActivityIcon,
+  ArrowDownToLineIcon,
   ArrowLeftRightIcon,
   BookOpenIcon,
+  BookTextIcon,
   BrainIcon,
   CalendarClockIcon,
   ChartCandlestickIcon,
+  ChartNoAxesColumnIcon,
+  PercentIcon,
   QrCodeIcon,
   ReceiptTextIcon,
   SendIcon,
   SquarePenIcon,
+  TrendingDownIcon,
+  TrendingUpIcon,
   WalletIcon,
 } from "lucide-react"
 
 import { ChainLogo } from "@/components/apps/crypto-logos"
 import type { PromptCommand } from "@/components/kokonutui/ai-prompt"
+import type { PerpMarket } from "@/lib/api/types"
 
 const NETWORKS: [id: string, label: string][] = [
   ["base", "Base"],
@@ -42,11 +50,79 @@ const networkOptions: PromptCommand[] = NETWORKS.map(([id, label]) => ({
 export interface SlashActions {
   newChat: () => void
   showOrders: () => void
+  showPositions: () => void
   showPlaybooks: () => void
   showMemory: () => void
 }
 
-export function slashCommands(actions: SlashActions): PromptCommand[] {
+const MARKETS: [id: string, label: string][] = [
+  ["BTC", "Bitcoin"],
+  ["ETH", "Ether"],
+  ["SOL", "Solana"],
+  ["HYPE", "Hyperliquid"],
+  ["xyz:GOLD", "Gold"],
+  ["xyz:SILVER", "Silver"],
+  ["xyz:TSLA", "Tesla"],
+  ["xyz:ANT", "Anthropic"],
+]
+
+const marketOptions: PromptCommand[] = MARKETS.map(([id, label]) => ({
+  id,
+  label: id,
+  description: label,
+  icon: <ChartCandlestickIcon />,
+}))
+
+const WALLET = "Wallet"
+const TRADING = "Trading"
+const AGENT = "This agent"
+
+const CATEGORIES: Record<string, string> = {
+  crypto: "Crypto",
+  stocks: "Stocks",
+  preipo: "Pre-IPO",
+  commodities: "Commodities",
+  indices: "Indices",
+  fx: "FX",
+}
+
+/**
+ * Every market on Hyperliquid as options for /price and /book: in
+ * sections by what it is (crypto, stocks, pre-IPO…), busiest first, each
+ * found by its ticker or what it's known by ("anthropic" finds xyz:ANT).
+ */
+export function marketCommandOptions(markets: PerpMarket[]): PromptCommand[] {
+  const order = Object.values(CATEGORIES)
+  const section = (m: PerpMarket) =>
+    !m.category ? "Crypto" : (CATEGORIES[m.category] ?? m.category.charAt(0).toUpperCase() + m.category.slice(1))
+  const rank = (m: PerpMarket) => {
+    const i = order.indexOf(section(m))
+    return i < 0 ? order.length : i
+  }
+  return [...markets]
+    .sort((a, b) => rank(a) - rank(b) || (b.dayVolumeUsd ?? 0) - (a.dayVolumeUsd ?? 0))
+    .map((m) => {
+      const price = m.midPx ?? m.markPx
+      const change = m.prevDayPx ? ((m.markPx - m.prevDayPx) / m.prevDayPx) * 100 : undefined
+      const changeText = change === undefined ? "" : ` · ${change > 0 ? "+" : ""}${change.toFixed(2)}%`
+      return {
+        id: m.name,
+        label: m.name,
+        hint: m.keywords?.slice(0, 3).join(" · "),
+        description: `$${price.toLocaleString("en-US", { maximumSignificantDigits: 6 })}${changeText}`,
+        keywords: m.keywords,
+        icon: <ChartCandlestickIcon />,
+        group: section(m),
+      }
+    })
+}
+
+/**
+ * The menu's shortcuts, in sections: the wallet's, trading's, then the
+ * agent's own. `markets`: every market (marketCommandOptions), once
+ * loaded, for /price and /book; a few well-known ones until then.
+ */
+export function slashCommands(actions: SlashActions, markets?: PromptCommand[]): PromptCommand[] {
   return [
     {
       id: "deposit",
@@ -56,6 +132,16 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       example: "/deposit base USDC",
       icon: <QrCodeIcon />,
       options: networkOptions,
+      group: WALLET,
+    },
+    {
+      id: "withdraw",
+      label: "withdraw",
+      hint: "<amount> [network]",
+      description: "Move USDC from Hyperliquid back to your wallet",
+      example: "/withdraw 50 base",
+      icon: <ArrowDownToLineIcon />,
+      group: WALLET,
     },
     {
       id: "balance",
@@ -65,6 +151,7 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       example: "/balance solana",
       icon: <WalletIcon />,
       options: networkOptions,
+      group: WALLET,
     },
     {
       id: "send",
@@ -73,6 +160,7 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       description: "Send tokens, after you approve",
       example: "/send 5 USDC to 0x1f…a9c2 base",
       icon: <SendIcon />,
+      group: WALLET,
     },
     {
       id: "swap",
@@ -81,6 +169,54 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       description: "Swap at the best price found",
       example: "/swap 20 USDC to WETH base",
       icon: <ArrowLeftRightIcon />,
+      group: WALLET,
+    },
+    {
+      id: "price",
+      label: "price",
+      hint: "<market> [market…]",
+      description: "Perp prices on Hyperliquid, as a card",
+      example: "/price BTC ETH SOL",
+      icon: <ChartNoAxesColumnIcon />,
+      options: markets?.length ? markets : marketOptions,
+      group: TRADING,
+    },
+    {
+      id: "book",
+      label: "book",
+      hint: "<market>",
+      description: "A market's order book on Hyperliquid",
+      example: "/book BTC",
+      icon: <BookTextIcon />,
+      options: markets?.length ? markets : marketOptions,
+      group: TRADING,
+    },
+    {
+      id: "funding",
+      label: "funding",
+      hint: "[xyz]",
+      description: "Perps with the highest funding now",
+      example: "/funding",
+      icon: <PercentIcon />,
+      group: TRADING,
+    },
+    {
+      id: "long",
+      label: "long",
+      hint: "<market> <size in USD> [leverage]x [sl <price>] [tp <price>]",
+      description: "Open a long on Hyperliquid, after you approve",
+      example: "/long BTC 500 5x sl 95000 tp 110000",
+      icon: <TrendingUpIcon />,
+      group: TRADING,
+    },
+    {
+      id: "short",
+      label: "short",
+      hint: "<market> <size in USD> [leverage]x [sl <price>] [tp <price>]",
+      description: "Open a short on Hyperliquid, after you approve",
+      example: "/short xyz:GOLD 300 3x sl 2800",
+      icon: <TrendingDownIcon />,
+      group: TRADING,
     },
     {
       id: "limit",
@@ -89,6 +225,23 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       description: "A limit order that fills at your price or better",
       example: "/limit 100 USDC to WETH at 2500 base",
       icon: <ChartCandlestickIcon />,
+      group: TRADING,
+    },
+    {
+      id: "positions",
+      label: "positions",
+      description: "Show your open positions and P&L",
+      icon: <ActivityIcon />,
+      run: actions.showPositions,
+      group: TRADING,
+    },
+    {
+      id: "orders",
+      label: "orders",
+      description: "Show this agent's current orders",
+      icon: <ReceiptTextIcon />,
+      run: actions.showOrders,
+      group: TRADING,
     },
     {
       id: "schedule",
@@ -97,13 +250,7 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       description: "Put a job on a schedule",
       example: "/schedule check my balances every Monday at 9am",
       icon: <CalendarClockIcon />,
-    },
-    {
-      id: "orders",
-      label: "orders",
-      description: "Show this agent's current orders",
-      icon: <ReceiptTextIcon />,
-      run: actions.showOrders,
+      group: AGENT,
     },
     {
       id: "playbooks",
@@ -111,6 +258,7 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       description: "Show this agent's playbooks",
       icon: <BookOpenIcon />,
       run: actions.showPlaybooks,
+      group: AGENT,
     },
     {
       id: "memory",
@@ -118,6 +266,7 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       description: "Show what this agent remembers",
       icon: <BrainIcon />,
       run: actions.showMemory,
+      group: AGENT,
     },
     {
       id: "new",
@@ -125,11 +274,12 @@ export function slashCommands(actions: SlashActions): PromptCommand[] {
       description: "Start a new chat",
       icon: <SquarePenIcon />,
       run: actions.newChat,
+      group: AGENT,
     },
   ]
 }
 
-const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
+const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
 
 /** How long the "/command" a sent message starts with is ("/balance" of "/balance base"); 0 if none. */
 export function slashPrefixLength(text: string): number {

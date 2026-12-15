@@ -672,3 +672,137 @@ export interface TradeOrder {
   conversationId: string | null
   agent: { id: string; name: string; avatar: string | null; role: string } | null
 }
+
+/** A perps position open on the user's Hyperliquid account (GET /integrations/hyperliquid/account). */
+export interface PerpPosition {
+  /** "BTC", or "xyz:GOLD" on a builder exchange. */
+  market: string
+  isLong: boolean
+  size: number
+  entryPx: number
+  markPx: number
+  valueUsd: number
+  unrealizedPnl: number
+  /** On the margin, as a fraction. */
+  returnOnEquity: number
+  liquidationPx: number | null
+  marginUsed: number
+  leverage: number
+  marginMode: "cross" | "isolated"
+  takeProfit?: number
+  stopLoss?: number
+  fundingSinceOpen: number
+}
+
+/** An order waiting on the account: a limit entry, or a take profit / stop loss. */
+export interface PerpOrder {
+  market: string
+  orderId: number
+  side: "buy" | "sell"
+  /** Hyperliquid's name: "Limit", "Stop Market", "Take Profit Market"… */
+  kind: string
+  price: number
+  size: number
+  triggerPx?: number
+  reduceOnly: boolean
+  placedAt: string
+}
+
+export interface PerpAccount {
+  address: string
+  link: string
+  accountValue: number
+  withdrawable: number
+  marginUsed: number
+  positions: PerpPosition[]
+  orders: PerpOrder[]
+  todayPnlUsd: number
+}
+
+/** The rules an agent trades perps by, all set by the user (none has a default). */
+export interface PerpsRules {
+  markets: string[]
+  sides: "both" | "long" | "short"
+  marginMode: "cross" | "isolated"
+  maxLeverage: number
+  maxPositionUsd: string
+  maxTotalUsd: string
+  maxOpenPositions: number
+  dailyLossUsd: string
+  requireStopLoss: boolean
+  maxLossPerTradeUsd: string | null
+  strategy: string | null
+  paused: boolean
+}
+
+/** An agent with access to Hyperliquid, and its rules (null: not set, so it can't open positions). */
+export interface AgentPerpsRules {
+  agentId: string
+  canTrade: boolean
+  rules: PerpsRules | null
+}
+
+/** A perps market with prices now. */
+/** An order as numbers, and the limits it must stay within: what a position card needs to let the user change it. */
+export interface PositionTicket {
+  /** The market's price when it was asked. */
+  price: number
+  szDecimals: number
+  /** The market's most leverage. */
+  maxLeverage: number
+  marginMode: "cross" | "isolated"
+  /** USDC free to trade. */
+  available: number
+  minOrderUsd: number
+  maxSlippagePercent: number
+  order: {
+    side: "long" | "short"
+    sizeUsd: number
+    leverage: number
+    limitPrice?: number
+    takeProfit?: number
+    stopLoss?: number
+  }
+  /** The agent's rules as numbers (none when the user trades in the app). */
+  limits?: {
+    sides: "both" | "long" | "short"
+    maxLeverage: number
+    maxPositionUsd: number
+    /** Already open on this market, toward maxPositionUsd. */
+    heldUsd: number
+    requireStopLoss: boolean
+    maxLossPerTradeUsd?: number
+  }
+}
+
+/** A market's order book: the best levels each side, best first. */
+/** One of Hyperliquid's exchanges: "" (its own) or a builder-deployed one ("xyz"), and its name. */
+export interface PerpExchange {
+  dex: string
+  name: string
+}
+
+export interface PerpBook {
+  market: string
+  bids: { price: number; size: number; orders: number }[]
+  asks: { price: number; size: number; orders: number }[]
+}
+
+export interface PerpMarket {
+  name: string
+  dex: string
+  assetId: number
+  szDecimals: number
+  maxLeverage: number
+  isolatedOnly: boolean
+  markPx: number
+  midPx?: number
+  prevDayPx?: number
+  funding?: number
+  openInterest?: number
+  dayVolumeUsd?: number
+  /** Hyperliquid's own details (builder exchanges'): "stocks", "preipo", "commodities"… */
+  category?: string
+  /** Words it's known by, e.g. ["anthropic", "claude"] for xyz:ANT. */
+  keywords?: string[]
+}

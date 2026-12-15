@@ -162,6 +162,12 @@
   --g-primary-press: #6e2f8e;
   --g-danger: #d33a3c;
   --g-danger-soft: #ffebea;
+  /* Trading: Buy / Long and Sell / Short buttons, solid in both themes, white text. */
+  --g-buy: #1f8959;
+  --g-buy-hover: #1a7a4f;
+  --g-sell: #d33a3c;
+  --g-sell-hover: #bf3133;
+  --g-on-trade: #fff;
 
   --g-st-working: #4371d0;
   --g-st-working-text: #335eb7;
@@ -255,6 +261,11 @@
   --g-primary-press: #823aa6;
   --g-danger: #f47a79;
   --g-danger-soft: #f47a7921;
+  --g-buy: #23a26a;
+  --g-buy-hover: #29b376;
+  --g-sell: #e0484b;
+  --g-sell-hover: #ea5a5d;
+  --g-on-trade: #fff;
 
   --g-st-working: #6d9ff0;
   --g-st-working-text: #9ac0f8;

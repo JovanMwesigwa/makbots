@@ -3,13 +3,17 @@
  * lib/slash-commands.tsx lists the same ones): a message starting with one
  * is sent as typed ("/deposit base"), and the agent's instructions say
  * what each means, so it does it straight away with its tools. Shortcuts
- * that only open something in the app (/orders, /playbooks) never reach
+ * that only open something in the app (/orders, /positions, /playbooks) never reach
  * the agent.
  */
 export const SLASH_COMMANDS: { usage: string; does: string }[] = [
   {
     usage: '/deposit [network] [token]',
     does: "show the deposit card (the show_deposit tool of the user's wallet on that network) for that network and token. No network given: ask which, in one line.",
+  },
+  {
+    usage: '/withdraw <amount> [network]',
+    does: 'ask to withdraw that much USDC from the Hyperliquid account back to the Privy wallet (hyperliquid_withdraw), on that network (base, arbitrum, optimism, ethereum or polygon), or Base if none is given.',
   },
   {
     usage: '/balance [network]',
@@ -26,6 +30,27 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
   {
     usage: '/limit <amount> <token> to <token> at <price> [network]',
     does: 'place a CoW Protocol limit order (cow_place_order with limitPrice). The price may be given either way round ("at 2500" to buy WETH with USDC means 2,500 USDC a WETH): turn it into limitPrice, the least to get for 1 of the token sold, in the token bought.',
+  },
+  {
+    usage: '/price <market> [market…]',
+    does: 'show those Hyperliquid perps markets on a card (hyperliquid_markets with markets, e.g. ["BTC","ETH"]; commodities, stocks and FX with their exchange, e.g. "xyz:GOLD"). Then a line or two on what stands out.',
+  },
+  {
+    usage: '/book <market>',
+    does: "show that market's order book on a card (hyperliquid_order_book). Then a line on the spread and where the size sits.",
+  },
+  {
+    usage: '/funding [dex]',
+    does: 'show the Hyperliquid markets with the highest funding now on a card (hyperliquid_markets with sortBy "funding", on that exchange if one is given, e.g. "xyz"). Then a line on what it means for longs and shorts.',
+  },
+  {
+    usage: '/long <market> <size in USD> [leverage]x [tp <price>] [sl <price>]',
+    does: 'ask to open a long on Hyperliquid (hyperliquid_open_position, sizeUsd from the size): read the account and your trading rules first (hyperliquid_account); anything the rules require that is missing (a stop loss, say), ask for in one line.',
+  },
+  {
+    usage:
+      '/short <market> <size in USD> [leverage]x [tp <price>] [sl <price>]',
+    does: 'the same as /long, for a short.',
   },
   {
     usage: '/schedule <what> <when>',

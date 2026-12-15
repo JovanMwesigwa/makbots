@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
+  ActivityIcon,
   BookOpenIcon,
   BrainIcon,
   HistoryIcon,
@@ -124,12 +125,14 @@ export function AgentChat({
   const memoryShown = panel === "memory"
   const playbooksShown = panel === "playbooks"
   const ordersShown = panel === "orders"
+  const positionsShown = panel === "positions"
   const setPanel = useSessionStore((s) => s.setPanel)
   const toggle = (kind: PanelKind) => setPanel(agentId, pane, panel === kind ? null : kind)
   // What "/new", "/orders", "/playbooks" and "/memory" do: open it (not toggle: it was asked for).
   const slashActions = {
     newChat,
     showOrders: () => setPanel(agentId, pane, "orders"),
+    showPositions: () => setPanel(agentId, pane, "positions"),
     showPlaybooks: () => setPanel(agentId, pane, "playbooks"),
     showMemory: () => setPanel(agentId, pane, "memory"),
   }
@@ -181,6 +184,10 @@ export function AgentChat({
                   <DropdownMenuItem className={ITEM} onClick={() => toggle("orders")}>
                     <ReceiptTextIcon />
                     {ordersShown ? "Hide current orders" : "Show current orders"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={ITEM} onClick={() => toggle("positions")}>
+                    <ActivityIcon />
+                    {positionsShown ? "Hide positions" : "Show positions"}
                   </DropdownMenuItem>
                   <DropdownMenuItem className={ITEM} render={<Link href={profile} />}>
                     <SettingsIcon />

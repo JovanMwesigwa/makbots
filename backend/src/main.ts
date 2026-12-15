@@ -8,6 +8,7 @@ import { functions, inngest } from './inngest/index.js';
 import { PlaybookRunFunction } from './playbooks/playbook-run.function.js';
 import { ScheduleRunFunction } from './schedules/schedule-run.function.js';
 import { TradeOrderCheckFunction } from './trading/trade-order-check.function.js';
+import { PerpsWatchFunction } from './integrations/hyperliquid/perps-watch.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -28,6 +29,7 @@ async function bootstrap() {
         app.get(ScheduleRunFunction).fn,
         app.get(PlaybookRunFunction).fn,
         app.get(TradeOrderCheckFunction).fn,
+        app.get(PerpsWatchFunction).fn,
       ],
     }),
   );

@@ -1,0 +1,1197 @@
+import { randomUUID } from 'node:crypto';
+import type { INestApplication } from '@nestjs/common';
+import { PasswordHasher } from '@nestjs/authentication';
+import { FakeModel, type FakeAnswer } from '@nestjs/ai/testing';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { decodeFunctionData, erc20Abi, pad } from 'viem';
+import { AgentModels } from '../src/ai/agent-models.service.js';
+import { AppModule } from '../src/app.module.js';
+import {
+  ChatQueue,
+  type ReplyRequest,
+} from '../src/conversations/chat-queue.js';
+import { ChatRealtime } from '../src/conversations/chat-realtime.js';
+import {
+  ReplyRunner,
+  type ReplySteps,
+} from '../src/conversations/reply-runner.js';
+import { HyperliquidApi } from '../src/integrations/hyperliquid/hyperliquid.api.js';
+import {
+  CCTP_FORWARDER,
+  CircleIris,
+  DEPOSIT_FOR_BURN_WITH_HOOK,
+  forwardHook,
+  TOKEN_MESSENGER_V2,
+} from '../src/integrations/hyperliquid/hyperliquid-cctp.js';
+import {
+  PerpsWatchQueue,
+  PerpsWatcher,
+  type PerpsWatchCheck,
+} from '../src/integrations/hyperliquid/perps-watch.js';
+import { EvmChains } from '../src/integrations/wallet/evm-chains.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+
+interface Part {
+  type: string;
+  text?: string;
+  output?: Record<string, unknown>;
+}
+interface Message {
+  role: string;
+  parts: Part[];
+  metadata: { status: string };
+}
+
+const APP_ID = 'user-privy-app-hl';
+const APP_SECRET = 'privy_app_secret_users_own_hl_1234';
+const ADDRESS = '0x1111111111111111111111111111111111111111';
+const USDC_BASE = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
+const irisAsked: number[][] = [];
+
+/** Hyperliquid, faked at the SDK's transport: BTC at $100,000 on the main exchange, GOLD on xyz. */
+type Position = {
+  coin: string;
+  szi: string;
+  entryPx: string;
+  leverage: number;
+};
+let positions: Position[] = [];
+let fills: Record<string, unknown>[] = [];
+let withdrawable = '1000';
+const exchanged: { action: Record<string, unknown>; signature: unknown }[] = [];
+
+const universe = {
+  '': [
+    { name: 'BTC', szDecimals: 5, maxLeverage: 40 },
+    { name: 'ETH', szDecimals: 4, maxLeverage: 25 },
+  ],
+  xyz: [{ name: 'xyz:GOLD', szDecimals: 4, maxLeverage: 25 }],
+} as Record<
+  string,
+  { name: string; szDecimals: number; maxLeverage: number }[]
+>;
+const PRICES: Record<string, string> = {
+  BTC: '100000',
+  ETH: '4000',
+  'xyz:GOLD': '2650',
+};
+
+const transport = {
+  isTestnet: false,
+  request: async (endpoint: string, payload: Record<string, unknown>) => {
+    if (endpoint === 'info') return info(payload);
+    const action = payload.action as Record<string, unknown>;
+    exchanged.push({ action, signature: payload.signature });
+    if (action.type === 'order') {
+      const orders = action.orders as {
+        a: number;
+        b: boolean;
+        s: string;
+        r: boolean;
+        t: { limit?: { tif: string } };
+      }[];
+      return {
+        status: 'ok',
+        response: {
+          type: 'order',
+          data: {
+            statuses: orders.map((o, i) => {
+              if (!o.t.limit) return 'waitingForTrigger';
+              if (o.t.limit.tif !== 'Ioc') return { resting: { oid: 100 + i } };
+              const coin = o.a === 0 ? 'BTC' : o.a === 1 ? 'ETH' : 'xyz:GOLD';
+              const signed = Number(o.s) * (o.b ? 1 : -1);
+              const held = positions.find((p) => p.coin === coin);
+              if (held) {
+                held.szi = String(Number(held.szi) + signed);
+                if (Number(held.szi) === 0)
+                  positions = positions.filter((p) => p !== held);
+              } else
+                positions.push({
+                  coin,
+                  szi: String(signed),
+                  entryPx: PRICES[coin],
+                  leverage: 5,
+                });
+              return {
+                filled: { totalSz: o.s, avgPx: PRICES[coin], oid: 7 + i },
+              };
+            }),
+          },
+        },
+      };
+    }
+    return { status: 'ok', response: { type: 'default' } };
+  },
+};
+
+function info(payload: Record<string, unknown>) {
+  const dex = (payload.dex as string | undefined) ?? '';
+  switch (payload.type) {
+    case 'perpDexs':
+      return [
+        null,
+        {
+          name: 'xyz',
+          fullName: 'XYZ',
+          deployer: ADDRESS,
+          oracleUpdater: null,
+          feeRecipient: null,
+          assetToStreamingOiCap: [],
+          assetToFundingMultiplier: [],
+        },
+      ];
+    case 'metaAndAssetCtxs':
+      return [
+        { universe: universe[dex], marginTables: [] },
+        universe[dex].map((m) => ({
+          markPx: PRICES[m.name],
+          midPx: PRICES[m.name],
+          prevDayPx: PRICES[m.name],
+          funding: '0.0000125',
+          openInterest: '100',
+          dayNtlVlm: '1000000',
+          oraclePx: PRICES[m.name],
+          premium: '0',
+          impactPxs: null,
+          dayBaseVlm: '10',
+        })),
+      ];
+    case 'clearinghouseState': {
+      const mine = positions.filter((p) =>
+        dex ? p.coin.startsWith(`${dex}:`) : !p.coin.includes(':'),
+      );
+      return {
+        marginSummary: {
+          accountValue: dex ? '0' : withdrawable,
+          totalNtlPos: '0',
+          totalRawUsd: '0',
+          totalMarginUsed: '0',
+        },
+        crossMarginSummary: {
+          accountValue: '0',
+          totalNtlPos: '0',
+          totalRawUsd: '0',
+          totalMarginUsed: '0',
+        },
+        crossMaintenanceMarginUsed: '0',
+        withdrawable: dex ? '0' : withdrawable,
+        assetPositions: mine.map((p) => {
+          const value = Math.abs(Number(p.szi)) * Number(PRICES[p.coin]);
+          return {
+            type: 'oneWay',
+            position: {
+              coin: p.coin,
+              szi: p.szi,
+              leverage: { type: 'isolated', value: p.leverage, rawUsd: '0' },
+              entryPx: p.entryPx,
+              positionValue: String(value),
+              unrealizedPnl: '0',
+              returnOnEquity: '0',
+              liquidationPx: String(Number(PRICES[p.coin]) * 0.97),
+              marginUsed: String(value / p.leverage),
+              maxLeverage: 40,
+              cumFunding: { allTime: '0', sinceOpen: '0', sinceChange: '0' },
+            },
+          };
+        }),
+        time: Date.now(),
+      };
+    }
+    case 'perpConciseAnnotations':
+      return [
+        ['xyz:GOLD', { category: 'commodities', keywords: ['xau', 'bullion'] }],
+      ];
+    case 'frontendOpenOrders':
+      return [];
+    case 'userFillsByTime':
+      return fills;
+    case 'l2Book':
+      return {
+        coin: payload.coin,
+        time: Date.now(),
+        levels: [
+          [{ px: '99990', sz: '1', n: 2 }],
+          [{ px: '100010', sz: '2', n: 3 }],
+        ],
+      };
+    default:
+      throw new Error(`The fake Hyperliquid has no ${String(payload.type)}`);
+  }
+}
+
+class FakeHyperliquidApi extends HyperliquidApi {
+  override readonly transport = transport as never;
+}
+
+// Perpetuals on Hyperliquid from the user's Privy wallet: rules the user
+// sets for the agent first, a position opened once approved (makbots' key
+// approved by the wallet the first time), closed from the app, and the
+// agent's notice when it closes. Hyperliquid is faked at its transport,
+// Privy at fetch.
+describe('Hyperliquid perps (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  const emails: string[] = [];
+  let answers: FakeAnswer[] = [];
+  const model = new FakeModel(() => answers.shift() ?? 'No answer queued.', {
+    modelId: 'fake-model',
+  });
+  const runs: Promise<unknown>[] = [];
+  const checks: PerpsWatchCheck[] = [];
+  const signed: Record<string, unknown>[] = [];
+  const sent: Record<string, unknown>[] = [];
+  const realFetch = globalThis.fetch;
+  const http = () => request(app.getHttpServer());
+
+  function fakePrivy() {
+    return vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input, init) => {
+        const url = new URL(
+          input instanceof Request ? input.url : input.toString(),
+        );
+        if (url.hostname !== 'api.privy.io') return realFetch(input, init);
+        const method = init?.method ?? 'GET';
+        const body =
+          typeof init?.body === 'string'
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined;
+        if (url.pathname === '/v1/policies' && method === 'GET')
+          return Response.json({ data: [], next_cursor: null });
+        if (url.pathname === '/v1/policies' && method === 'POST')
+          return Response.json({ ...body, id: 'policy-1' });
+        if (url.pathname === '/v1/wallets' && method === 'GET')
+          return Response.json({ data: [], next_cursor: null });
+        if (url.pathname === '/v1/wallets' && method === 'POST') {
+          const chain = body!.chain_type as string;
+          return Response.json(
+            chain === 'ethereum'
+              ? { id: 'wallet-1', address: ADDRESS, chain_type: chain }
+              : {
+                  id: `${chain}-1`,
+                  address: `${chain}-address`,
+                  chain_type: chain,
+                },
+          );
+        }
+        if (url.pathname === '/v1/wallets/wallet-1' && method === 'PATCH')
+          return Response.json({ id: 'wallet-1', address: ADDRESS, ...body });
+        if (url.pathname.endsWith('/balance'))
+          return Response.json({ balances: [] });
+        if (
+          url.pathname === '/v1/wallets/wallet-1/rpc' &&
+          body!.method === 'eth_signTypedData_v4'
+        ) {
+          signed.push(body!);
+          return Response.json({
+            method: 'eth_signTypedData_v4',
+            data: { encoding: 'hex', signature: `0x${'11'.repeat(64)}1b` },
+          });
+        }
+        if (url.pathname === '/v1/wallets/wallet-1/rpc') {
+          sent.push(body!);
+          return Response.json({
+            method: 'eth_sendTransaction',
+            data: { hash: '0xdeposit', caip2: body!.caip2 },
+          });
+        }
+        return Response.json({ error: 'Not found' }, { status: 404 });
+      });
+  }
+
+  async function account(label: string) {
+    const email = `${label}-${randomUUID()}@test.local`;
+    emails.push(email);
+    const { body } = await http()
+      .post('/auth/register')
+      .send({ email, password: 'password123' })
+      .expect(201);
+    const token = body.accessToken as string;
+    const orgs = await http()
+      .get('/organisations')
+      .auth(token, { type: 'bearer' });
+    const orgId = orgs.body[0].id as string;
+    const agents = await http()
+      .get(`/organisations/${orgId}/agents`)
+      .auth(token, { type: 'bearer' });
+    const agentId = agents.body[0].id as string;
+    await prisma.agent.update({
+      where: { id: agentId },
+      data: { tools: ['wallet', 'hyperliquid'] },
+    });
+    const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+    await http()
+      .put('/integrations/wallet/keys')
+      .auth(token, { type: 'bearer' })
+      .send({ appId: APP_ID, appSecret: APP_SECRET })
+      .expect(200);
+    await http()
+      .put(`/integrations/hyperliquid/grants/${agentId}`)
+      .auth(token, { type: 'bearer' })
+      .send({ permissions: ['trade', 'funds'] })
+      .expect(200);
+    return { token, orgId, agentId, userId: user.id };
+  }
+
+  function chat(token: string, orgId: string, agentId: string) {
+    const base = `/organisations/${orgId}/agents/${agentId}/conversations`;
+    return {
+      base,
+      send: async (id: string, text: string) => {
+        for (let i = 0; i < 200; i++) {
+          const res = await http()
+            .get(`${base}/${id}`)
+            .auth(token, { type: 'bearer' });
+          if (res.status === 404 || !res.body.running) break;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        return http()
+          .post(`${base}/${id}/messages`)
+          .auth(token, { type: 'bearer' })
+          .send({ text, timeZone: 'Europe/Berlin' })
+          .expect(202);
+      },
+      settled: async (id: string, n: number) => {
+        for (let i = 0; i < 200; i++) {
+          const { body } = await http()
+            .get(`${base}/${id}`)
+            .auth(token, { type: 'bearer' })
+            .expect(200);
+          const messages = body.messages as Message[];
+          if (
+            messages.length >= n &&
+            messages.every((m) => m.metadata.status !== 'streaming')
+          )
+            return messages;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error('The thread never settled');
+      },
+      approve: (id: string, approvalId: string) =>
+        http()
+          .post(`${base}/${id}/approvals/${approvalId}`)
+          .auth(token, { type: 'bearer' })
+          .send({ approved: true })
+          .expect(201),
+      /** Approving with the card changed (its form, or the order ticket). */
+      approveWith: (id: string, approvalId: string, input: object) =>
+        http()
+          .post(`${base}/${id}/approvals/${approvalId}`)
+          .auth(token, { type: 'bearer' })
+          .send({ approved: true, input }),
+    };
+  }
+
+  /** The tool's last call in the message (earlier ones may have been refused). */
+  const output = (m: Message, tool: string) =>
+    m.parts.findLast((p) => p.type === `tool-${tool}`)?.output;
+
+  const RULES = {
+    markets: ['btc', 'xyz:GOLD'],
+    sides: 'both',
+    marginMode: 'isolated',
+    maxLeverage: 5,
+    maxPositionUsd: '1000',
+    maxTotalUsd: '1500',
+    maxOpenPositions: 2,
+    dailyLossUsd: '100',
+    requireStopLoss: true,
+    strategy: 'Only trade breakouts on the 4h chart.',
+  };
+
+  beforeAll(async () => {
+    const steps: ReplySteps = {
+      run: (_id, fn) => fn(),
+      waitForDecision: () => new Promise((r) => setTimeout(r, 25)),
+      maxWaits: 400,
+    };
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PasswordHasher)
+      .useValue(new PasswordHasher({ logN: 10 }))
+      .overrideProvider(AgentModels)
+      .useValue({
+        forAgent: async () => ({
+          model,
+          provider: 'ANTHROPIC',
+          modelId: 'fake-model',
+        }),
+        fallbacksFor: async () => [],
+      })
+      .overrideProvider(ChatQueue)
+      .useFactory({
+        factory: (runner: ReplyRunner) => ({
+          enqueue: async (req: ReplyRequest) => {
+            runs.push(runner.run(req, steps));
+          },
+          decided: async () => undefined,
+        }),
+        inject: [ReplyRunner],
+      })
+      .overrideProvider(HyperliquidApi)
+      .useValue(new FakeHyperliquidApi())
+      .overrideProvider(CircleIris)
+      .useValue({
+        // Circle's fees: 1 bp fast, the forwarder 0.2 USDC (0.25 at most).
+        fees: async (source: number, destination: number) => {
+          irisAsked.push([source, destination]);
+          return [
+            {
+              finalityThreshold: 1000,
+              minimumFee: 1,
+              forwardFee: { low: 200_000, med: 200_000, high: 250_000 },
+            },
+            {
+              finalityThreshold: 2000,
+              minimumFee: 0,
+              forwardFee: { low: 200_000, med: 200_000, high: 250_000 },
+            },
+          ];
+        },
+      })
+      .overrideProvider(PerpsWatchQueue)
+      .useValue({ plan: async (c: PerpsWatchCheck) => void checks.push(c) })
+      .overrideProvider(EvmChains)
+      .useValue({
+        // 20 USDC on Base.
+        balances: async (
+          _network: unknown,
+          _wallet: string,
+          tokens: { address: string }[],
+        ) => ({
+          native: 0n,
+          tokens: Object.fromEntries(
+            tokens.map((t) => [
+              t.address.toLowerCase(),
+              t.address.toLowerCase() === USDC_BASE.toLowerCase()
+                ? 20_000_000n
+                : 0n,
+            ]),
+          ),
+        }),
+        tokenInfo: async () => {
+          throw new Error('No token there.');
+        },
+        simulate: async () => ({ ok: true, changes: {} }),
+        confirmed: async () => true,
+        allowance: async () => 0n,
+      })
+      .overrideProvider(ChatRealtime)
+      .useValue({
+        publish: async () => undefined,
+        publishRun: async () => undefined,
+        replyStarted: () => undefined,
+        token: async () => ({}),
+      })
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    prisma = app.get(PrismaService);
+  });
+
+  beforeEach(() => {
+    positions = [];
+    fills = [];
+    withdrawable = '1000';
+    exchanged.length = 0;
+    irisAsked.length = 0;
+    checks.length = 0;
+    signed.length = 0;
+    sent.length = 0;
+    fakePrivy();
+  });
+
+  afterEach(async () => {
+    await Promise.allSettled(runs.splice(0));
+    answers = [];
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await prisma.organisation.deleteMany({
+      where: { members: { some: { user: { email: { in: emails } } } } },
+    });
+    await prisma.user.deleteMany({ where: { email: { in: emails } } });
+    await app.close();
+  });
+
+  it('opens nothing until the user has set the rules, then takes them once approved', async () => {
+    const me = await account('hl-rules');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    const open = {
+      market: 'BTC',
+      side: 'long',
+      sizeUsd: '500',
+      leverage: 5,
+      stopLoss: '98000',
+    };
+    answers = [
+      {
+        toolCalls: [
+          { id: 'o-1', name: 'hyperliquid_open_position', input: open },
+        ],
+      },
+      {
+        toolCalls: [{ id: 'r-1', name: 'hyperliquid_set_rules', input: RULES }],
+      },
+      'Approve the rules above.',
+    ];
+    await c.send(id, 'Go long BTC');
+    const [, reply] = await c.settled(id, 2);
+    expect(output(reply, 'hyperliquid_open_position')).toMatchObject({
+      error: expect.stringMatching(/hasn't set this agent's trading rules/),
+    });
+    const card = output(reply, 'hyperliquid_set_rules')!;
+    expect(card).toMatchObject({
+      status: 'pending',
+      title: 'Set my Hyperliquid trading rules',
+      input: { rules: { markets: ['BTC', 'xyz:GOLD'], maxLeverage: 5 } },
+    });
+    expect(card.detail).toContain('Leverage: up to 5x');
+    expect(card.detail).toContain(
+      'Strategy: Only trade breakouts on the 4h chart.',
+    );
+
+    answers = ['Saved.'];
+    await c.approve(id, card.approvalId as string);
+    await c.settled(id, 3);
+    const { body } = await http()
+      .get('/integrations/hyperliquid/rules')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(body).toEqual([
+      {
+        agentId: me.agentId,
+        canTrade: true,
+        rules: expect.objectContaining({
+          markets: ['BTC', 'xyz:GOLD'],
+          sides: 'both',
+          requireStopLoss: true,
+          paused: false,
+        }),
+      },
+    ]);
+  });
+
+  it('opens a long once approved, within the rules: the key approved by the wallet, leverage set, the stop loss with it', async () => {
+    const me = await account('hl-open');
+    await http()
+      .put(`/integrations/hyperliquid/rules/${me.agentId}`)
+      .auth(me.token, { type: 'bearer' })
+      .send(RULES)
+      .expect(200);
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    const tooMuch = {
+      market: 'BTC',
+      side: 'long',
+      sizeUsd: '500',
+      leverage: 10,
+      stopLoss: '98000',
+    };
+    const noStop = { market: 'BTC', side: 'long', sizeUsd: '500', leverage: 5 };
+    const open = { ...noStop, stopLoss: '98000', takeProfit: '105000' };
+    answers = [
+      {
+        toolCalls: [
+          { id: 'o-1', name: 'hyperliquid_open_position', input: tooMuch },
+        ],
+      },
+      {
+        toolCalls: [
+          { id: 'o-2', name: 'hyperliquid_open_position', input: noStop },
+        ],
+      },
+      {
+        toolCalls: [
+          { id: 'o-3', name: 'hyperliquid_open_position', input: open },
+        ],
+      },
+      'Approve it above.',
+    ];
+    await c.send(id, 'Long BTC, $500');
+    const [, reply] = await c.settled(id, 2);
+    const parts = reply.parts.filter(
+      (p) => p.type === 'tool-hyperliquid_open_position',
+    );
+    expect(parts[0].output!.error).toMatch(
+      /10x leverage is over the user's limit of 5x/,
+    );
+    expect(parts[1].output!.error).toMatch(/requires a stop loss/);
+    const card = parts[2].output!;
+    expect(card).toMatchObject({
+      status: 'pending',
+      title: 'Open a 5x long on BTC: 0.005 BTC ($500.00)',
+      input: {
+        market: 'BTC',
+        size: '0.005',
+        position: {
+          venue: 'hyperliquid',
+          side: 'long',
+          orderType: 'market',
+          size: '0.005',
+          unit: 'BTC',
+          value: '$500.00',
+          leverage: '5x',
+          margin: '$100.00',
+          marginMode: 'isolated',
+          stopLoss: '$98,000',
+          takeProfit: '$105,000',
+          lossAtStop: 'about -$10.00',
+          gainAtTarget: 'about +$25.00',
+          available: '$1,000.00',
+        },
+      },
+    });
+    // Nothing on Hyperliquid before the user approves.
+    expect(exchanged).toHaveLength(0);
+
+    answers = ['Opened.'];
+    await c.approve(id, card.approvalId as string);
+    const thread = await c.settled(id, 3);
+    expect(output(thread[1], 'hyperliquid_open_position')).toMatchObject({
+      status: 'approved',
+      result: {
+        status: 'opened',
+        position: 'long 0.005 BTC',
+        averagePrice: '$100,000',
+        stopLoss: '$98,000',
+      },
+    });
+    // The trading key approved by the Privy wallet (for Arbitrum's chain
+    // id, Hyperliquid's account actions), then the trades signed by it.
+    expect(signed).toHaveLength(1);
+    expect(signed[0]).toMatchObject({
+      params: {
+        typed_data: {
+          primary_type: 'HyperliquidTransaction:ApproveAgent',
+          domain: { name: 'HyperliquidSignTransaction', chainId: 42161 },
+        },
+      },
+    });
+    const key = await prisma.hyperliquidAgent.findUniqueOrThrow({
+      where: { userId: me.userId },
+    });
+    expect(key.encryptedKey).not.toMatch(/^0x/);
+    expect(exchanged.map((e) => e.action.type)).toEqual([
+      'approveAgent',
+      'agentEnableDexAbstraction',
+      'updateLeverage',
+      'order',
+    ]);
+    expect(exchanged[0].action).toMatchObject({
+      agentAddress: key.agentAddress,
+      agentName: expect.stringMatching(/^makbots valid_until \d+$/),
+    });
+    expect(exchanged[2].action).toMatchObject({
+      asset: 0,
+      isCross: false,
+      leverage: 5,
+    });
+    expect(exchanged[3].action).toMatchObject({
+      grouping: 'normalTpsl',
+      orders: [
+        {
+          a: 0,
+          b: true,
+          p: '101000',
+          s: '0.005',
+          r: false,
+          t: { limit: { tif: 'Ioc' } },
+        },
+        {
+          a: 0,
+          b: false,
+          s: '0.005',
+          r: true,
+          t: { trigger: { isMarket: true, triggerPx: '105000', tpsl: 'tp' } },
+        },
+        {
+          a: 0,
+          b: false,
+          s: '0.005',
+          r: true,
+          t: { trigger: { isMarket: true, triggerPx: '98000', tpsl: 'sl' } },
+        },
+      ],
+    });
+    // Watched from now on.
+    expect(checks).toHaveLength(1);
+    expect(
+      await prisma.perpsPosition.findMany({ where: { userId: me.userId } }),
+    ).toMatchObject([
+      { market: 'BTC', side: 'long', status: 'open', venue: 'hyperliquid' },
+    ]);
+
+    // In the app: the position, then closed by hand (reduce-only, at market).
+    const { body } = await http()
+      .get('/integrations/hyperliquid/account')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(body.account.positions).toMatchObject([
+      {
+        market: 'BTC',
+        isLong: true,
+        size: 0.005,
+        entryPx: 100000,
+        valueUsd: 500,
+      },
+    ]);
+    exchanged.length = 0;
+    await http()
+      .post('/integrations/hyperliquid/positions/close')
+      .auth(me.token, { type: 'bearer' })
+      .send({ market: 'BTC' })
+      .expect(200);
+    expect(exchanged[0].action).toMatchObject({
+      type: 'order',
+      orders: [{ a: 0, b: false, p: '95000', s: '0.005', r: true }],
+    });
+    // The key is used again, not approved again.
+    expect(signed).toHaveLength(1);
+
+    // The watcher sees it closed and the agent says so in the chat.
+    fills = [
+      {
+        coin: 'BTC',
+        px: '100500',
+        sz: '0.005',
+        side: 'A',
+        time: Date.now(),
+        startPosition: '0.005',
+        dir: 'Close Long',
+        closedPnl: '2.5',
+        hash: `0x${'00'.repeat(32)}`,
+        oid: 9,
+        crossed: true,
+        fee: '0.25',
+        tid: 1,
+        feeToken: 'USDC',
+        twapId: null,
+      },
+    ];
+    expect(await app.get(PerpsWatcher).check(me.userId)).toBeNull();
+    const after = await c.settled(id, 4);
+    expect(after[3].parts[0].text).toBe(
+      'My long on BTC closed at $100,500. Result: +$2.25, fees included.',
+    );
+  });
+
+  it('answers quotes, the order book and the account as numbers the chat shows as cards', async () => {
+    const me = await account('hl-cards');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'q-1',
+            name: 'hyperliquid_markets',
+            input: { markets: ['btc', 'xyz:gold'] },
+          },
+          {
+            id: 'q-2',
+            name: 'hyperliquid_order_book',
+            input: { market: 'BTC' },
+          },
+          { id: 'q-3', name: 'hyperliquid_account', input: {} },
+        ],
+      },
+      'BTC is near $100k.',
+    ];
+    await c.send(id, 'BTC and gold, the book, and my account');
+    const [, reply] = await c.settled(id, 2);
+    expect(output(reply, 'hyperliquid_markets')).toMatchObject({
+      shown: expect.any(String),
+      venue: 'hyperliquid',
+      quotes: [
+        {
+          market: 'BTC',
+          price: 100000,
+          change24hPercent: 0,
+          fundingHourlyPercent: 0.00125,
+          openInterestUsd: 10000000,
+          volume24hUsd: 1000000,
+          maxLeverage: 40,
+        },
+        { market: 'xyz:GOLD', price: 2650 },
+      ],
+    });
+    expect(output(reply, 'hyperliquid_order_book')).toMatchObject({
+      venue: 'hyperliquid',
+      market: 'BTC',
+      bids: [{ price: 99990, size: 1, orders: 2 }],
+      asks: [{ price: 100010, size: 2, orders: 3 }],
+    });
+    expect(output(reply, 'hyperliquid_account')).toMatchObject({
+      venue: 'hyperliquid',
+      account: { accountValue: expect.any(Number), positions: [], orders: [] },
+      rulesSet: false,
+    });
+  });
+
+  it('finds a market on any exchange: named without its exchange, or searched across all of them', async () => {
+    const me = await account('hl-find');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'f-1',
+            name: 'hyperliquid_order_book',
+            input: { market: 'gold' },
+          },
+          { id: 'f-2', name: 'hyperliquid_markets', input: { search: 'gol' } },
+          {
+            id: 'f-3',
+            name: 'hyperliquid_order_book',
+            input: { market: 'goldfish' },
+          },
+          {
+            id: 'f-4',
+            name: 'hyperliquid_markets',
+            input: { search: 'bullion' },
+          },
+        ],
+      },
+      'Here.',
+    ];
+    await c.send(id, 'Gold');
+    const [, reply] = await c.settled(id, 2);
+    const parts = reply.parts.filter((p) =>
+      p.type.startsWith('tool-hyperliquid'),
+    );
+    expect(parts[0].output).toMatchObject({ market: 'xyz:GOLD' });
+    expect(parts[1].output).toMatchObject({
+      quotes: [{ market: 'xyz:GOLD' }],
+      exchanges: [
+        { dex: 'main', name: 'Hyperliquid' },
+        { dex: 'xyz', name: 'XYZ' },
+      ],
+    });
+    expect(parts[2].output!.error).toMatch(/Close ones: xyz:GOLD \(XYZ/);
+    // Found by what it's known by, with Hyperliquid's details on it.
+    expect(parts[3].output).toMatchObject({
+      quotes: [
+        {
+          market: 'xyz:GOLD',
+          category: 'commodities',
+          knownAs: ['xau', 'bullion'],
+        },
+      ],
+    });
+  });
+
+  it('proposes the rules on a form card with what the user said, completed by the user before saving', async () => {
+    const me = await account('hl-rules-form');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'r-1',
+            name: 'hyperliquid_set_rules',
+            input: { markets: ['btc'], sides: 'long', maxPositionUsd: '$50' },
+          },
+        ],
+      },
+      'Fill in the rest on the card.',
+    ];
+    await c.send(id, 'Open a $50 long on BTC at 3x with a stop at 90000');
+    const [, reply] = await c.settled(id, 2);
+    const card = output(reply, 'hyperliquid_set_rules')!;
+    // Only what was given in a valid form ("$50" isn't a plain amount).
+    expect(card).toMatchObject({
+      status: 'pending',
+      input: {
+        venue: 'hyperliquid',
+        venueName: 'Hyperliquid',
+        rules: { markets: ['BTC'], sides: 'long' },
+        missing: expect.arrayContaining(['maxPositionUsd', 'dailyLossUsd']),
+      },
+    });
+    expect((card.input as { rules: object }).rules).not.toHaveProperty(
+      'maxPositionUsd',
+    );
+    expect(card.detail).toContain('To fill in on the card:');
+
+    // Saved as filled in, and only once it's complete.
+    await c
+      .approveWith(id, card.approvalId as string, {
+        rules: { markets: ['BTC'], sides: 'long' },
+      })
+      .expect(400);
+    answers = ['Rules set. Now the position.'];
+    await c
+      .approveWith(id, card.approvalId as string, {
+        rules: { ...RULES, markets: ['BTC'], sides: 'long', maxLeverage: 3 },
+      })
+      .expect(201);
+    await c.settled(id, 3);
+    const rules = await prisma.perpsRules.findFirstOrThrow({
+      where: { userId: me.userId, agentId: me.agentId },
+    });
+    expect(rules).toMatchObject({
+      markets: ['BTC'],
+      sides: 'long',
+      maxLeverage: 3,
+      requireStopLoss: true,
+    });
+  });
+
+  it('opens the order as the user changed it on the card, within the rules', async () => {
+    const me = await account('hl-ticket');
+    await http()
+      .put(`/integrations/hyperliquid/rules/${me.agentId}`)
+      .auth(me.token, { type: 'bearer' })
+      .send(RULES)
+      .expect(200);
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'o-1',
+            name: 'hyperliquid_open_position',
+            input: {
+              market: 'BTC',
+              side: 'long',
+              sizeUsd: '500',
+              leverage: 5,
+              stopLoss: '98000',
+            },
+          },
+        ],
+      },
+      'Approve it above.',
+    ];
+    await c.send(id, 'Long BTC');
+    const [, reply] = await c.settled(id, 2);
+    const card = output(reply, 'hyperliquid_open_position')!;
+    expect(
+      (card.input as { position: { ticket: unknown } }).position.ticket,
+    ).toMatchObject({
+      price: 100000,
+      szDecimals: 5,
+      marginMode: 'isolated',
+      order: { side: 'long', sizeUsd: 500, leverage: 5, stopLoss: 98000 },
+      limits: { maxLeverage: 5, maxPositionUsd: 1000, requireStopLoss: true },
+    });
+
+    // Past the rules on the card: refused, nothing opened.
+    const order = { side: 'long', sizeUsd: 300, leverage: 3, stopLoss: 97000 };
+    const refused = await c
+      .approveWith(id, card.approvalId as string, {
+        order: { ...order, leverage: 10 },
+      })
+      .expect(400);
+    expect(refused.body.message).toMatch(/most 5x/);
+    await c
+      .approveWith(id, card.approvalId as string, {
+        order: { ...order, stopLoss: undefined },
+      })
+      .expect(400);
+    expect(exchanged).toHaveLength(0);
+
+    answers = ['Opened.'];
+    await c
+      .approveWith(id, card.approvalId as string, {
+        order: { ...order, takeProfit: 110000 },
+      })
+      .expect(201);
+    const thread = await c.settled(id, 3);
+    expect(output(thread[1], 'hyperliquid_open_position')).toMatchObject({
+      status: 'approved',
+      input: {
+        size: '0.003',
+        position: { leverage: '3x', value: '$300.00', stopLoss: '$97,000' },
+      },
+      result: { status: 'opened', position: 'long 0.003 BTC' },
+    });
+    const kinds = exchanged.map((e) => e.action.type);
+    expect(kinds.slice(-2)).toEqual(['updateLeverage', 'order']);
+    expect(exchanged.at(-2)!.action).toMatchObject({ leverage: 3 });
+    expect(exchanged.at(-1)!.action).toMatchObject({
+      orders: [
+        { b: true, s: '0.003' },
+        { t: { trigger: { triggerPx: '110000', tpsl: 'tp' } } },
+        { t: { trigger: { triggerPx: '97000', tpsl: 'sl' } } },
+      ],
+    });
+  });
+
+  it("lets the user open a position themselves in the app, with no agent's rules", async () => {
+    const me = await account('hl-manual');
+    const res = await http()
+      .post('/integrations/hyperliquid/positions/open')
+      .auth(me.token, { type: 'bearer' })
+      .send({
+        market: 'BTC',
+        side: 'short',
+        sizeUsd: '200',
+        leverage: 2,
+        marginMode: 'cross',
+        stopLoss: '104000',
+      })
+      .expect(200);
+    expect(res.body).toMatchObject({
+      status: 'opened',
+      position: 'short 0.002 BTC',
+    });
+    expect(
+      exchanged.find((e) => e.action.type === 'updateLeverage')!.action,
+    ).toMatchObject({
+      isCross: true,
+      leverage: 2,
+    });
+    // Its own checks still hold.
+    await http()
+      .post('/integrations/hyperliquid/positions/open')
+      .auth(me.token, { type: 'bearer' })
+      .send({
+        market: 'BTC',
+        side: 'long',
+        sizeUsd: '5',
+        leverage: 2,
+        marginMode: 'cross',
+      })
+      .expect(400);
+  });
+
+  it('deposits USDC from the wallet on Base through CCTP once approved, straight to the Hyperliquid account', async () => {
+    const me = await account('hl-deposit');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          { id: 'd-1', name: 'hyperliquid_deposit', input: { amount: '0.5' } },
+        ],
+      },
+      {
+        toolCalls: [
+          { id: 'd-2', name: 'hyperliquid_deposit', input: { amount: '10' } },
+        ],
+      },
+      'Approve it above.',
+    ];
+    await c.send(id, 'Deposit 10 USDC to Hyperliquid');
+    const [, reply] = await c.settled(id, 2);
+    const parts = reply.parts.filter(
+      (p) => p.type === 'tool-hyperliquid_deposit',
+    );
+    expect(parts[0].output!.error).toMatch(/at least 1 USDC/);
+    const card = parts[1].output!;
+    // Base by default (it holds enough), Circle's fees asked for Base → HyperEVM.
+    expect(irisAsked).toContainEqual([6, 19]);
+    expect(card).toMatchObject({
+      status: 'pending',
+      title: 'Deposit 10 USDC to Hyperliquid from Base',
+      input: {
+        amount: '10',
+        network: 'base',
+        checkout: {
+          app: 'hyperliquid',
+          from: { key: 'base' },
+          to: { key: 'hyperliquid' },
+          send: { symbol: 'USDC', amount: '10' },
+          receive: { symbol: 'USDC', amount: '9.799' },
+        },
+      },
+    });
+    answers = ['Sent.'];
+    await c.approve(id, card.approvalId as string);
+    const thread = await c.settled(id, 3);
+    expect(output(thread[1], 'hyperliquid_deposit')).toMatchObject({
+      status: 'approved',
+      result: { deposited: '10 USDC from Base' },
+    });
+    const calls = sent.flatMap((s) => {
+      const params = s.params as {
+        transaction?: { to: string; data: `0x${string}` };
+        calls?: { to: string; data: `0x${string}` }[];
+      };
+      return params.calls ?? (params.transaction ? [params.transaction] : []);
+    });
+    expect(calls).toHaveLength(2);
+    expect(calls[0].to.toLowerCase()).toBe(USDC_BASE.toLowerCase());
+    expect(
+      decodeFunctionData({ abi: erc20Abi, data: calls[0].data }).args,
+    ).toEqual([TOKEN_MESSENGER_V2, 10_000_000n]);
+    expect(calls[1].to.toLowerCase()).toBe(TOKEN_MESSENGER_V2.toLowerCase());
+    const forwarder = pad(CCTP_FORWARDER, { size: 32 }).toLowerCase();
+    const burn = decodeFunctionData({
+      abi: DEPOSIT_FOR_BURN_WITH_HOOK,
+      data: calls[1].data,
+    }).args;
+    expect([
+      burn[0],
+      burn[1],
+      burn[2].toLowerCase(),
+      burn[3].toLowerCase(),
+      burn[4].toLowerCase(),
+      burn[5],
+      burn[6],
+      burn[7].toLowerCase(),
+    ]).toEqual([
+      10_000_000n,
+      19,
+      forwarder,
+      USDC_BASE.toLowerCase(),
+      forwarder,
+      // 1 bp of 10 USDC, and the forwarder's 0.25 at most.
+      251_000n,
+      1000,
+      forwardHook(ADDRESS).toLowerCase(),
+    ]);
+  });
+
+  it('withdraws to the wallet on Base through CCTP, signed by the wallet', async () => {
+    const me = await account('hl-withdraw');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          { id: 'w-1', name: 'hyperliquid_withdraw', input: { amount: '25' } },
+        ],
+      },
+      'Approve it above.',
+    ];
+    await c.send(id, 'Withdraw 25 USDC to my wallet');
+    const [, reply] = await c.settled(id, 2);
+    const card = output(reply, 'hyperliquid_withdraw')!;
+    expect(irisAsked).toContainEqual([19, 6]);
+    expect(card).toMatchObject({
+      status: 'pending',
+      title: 'Withdraw 25 USDC from Hyperliquid to Base',
+      input: {
+        network: 'base',
+        checkout: {
+          to: { key: 'base' },
+          receive: { symbol: 'USDC', amount: '24.8' },
+        },
+      },
+    });
+    answers = ['Done.'];
+    await c.approve(id, card.approvalId as string);
+    await c.settled(id, 3);
+    const action = exchanged.find(
+      (e) => e.action.type === 'sendToEvmWithData',
+    )!.action;
+    expect(action).toMatchObject({
+      token: 'USDC',
+      amount: '25',
+      sourceDex: '',
+      destinationRecipient: ADDRESS,
+      addressEncoding: 'hex',
+      destinationChainId: 6,
+      data: '0x',
+    });
+  });
+});

@@ -1005,6 +1005,26 @@ describe('Privy wallet (e2e)', () => {
             ],
           })),
         ),
+        // Hyperliquid's account actions (approving makbots' trading key,
+        // withdrawals): signed for Arbitrum's chain id, no contract.
+        {
+          method: 'eth_signTypedData_v4',
+          action: 'ALLOW',
+          conditions: [
+            {
+              field_source: 'ethereum_typed_data_domain',
+              field: 'verifyingContract',
+              operator: 'eq',
+              value: '0x0000000000000000000000000000000000000000',
+            },
+            {
+              field_source: 'ethereum_typed_data_domain',
+              field: 'chainId',
+              operator: 'eq',
+              value: '42161',
+            },
+          ],
+        },
       ],
     });
     // Privy refuses rule names of 50 characters or more.
@@ -2718,8 +2738,8 @@ describe('Privy wallet (e2e)', () => {
     const row = await prisma.connection.findFirstOrThrow({
       where: { userId: me.userId, provider: 'privy' },
     });
-    expect(row.settings).toMatchObject({ policyVersion: 4 });
-    // Connected before Privy Bridge and CoW: its policy has neither rule yet.
+    expect(row.settings).toMatchObject({ policyVersion: 5 });
+    // Connected before Privy Bridge, CoW and Hyperliquid: its policy has none of their rules yet.
     const { policyVersion: _version, ...older } = row.settings as Record<
       string,
       unknown
@@ -2750,6 +2770,8 @@ describe('Privy wallet (e2e)', () => {
         ...Array.from({ length: 8 }, () => ({
           method: 'eth_signTypedData_v4',
         })),
+        // Hyperliquid's account actions.
+        { method: 'eth_signTypedData_v4', name: 'Hyperliquid account actions' },
       ],
     });
     // Its wallets are untouched, and it's noted as current.
@@ -2757,7 +2779,7 @@ describe('Privy wallet (e2e)', () => {
       where: { id: row.id },
     });
     expect(kept.settings).toMatchObject({
-      policyVersion: 4,
+      policyVersion: 5,
       solana: { id: 'sol-wallet-1' },
       sui: { id: 'sui-wallet-1' },
       tron: { id: 'tron-wallet-1' },

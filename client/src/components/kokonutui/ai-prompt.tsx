@@ -51,6 +51,10 @@ export interface PromptCommand {
   options?: PromptCommand[]
   /** Done here instead of being sent (e.g. opening a panel). */
   run?: () => void
+  /** The menu's section it's listed under ("Wallet", "Trading"…), in the order sections first appear. */
+  group?: string
+  /** Other words that find it as an option ("anthropic" for xyz:ANT). */
+  keywords?: string[]
 }
 
 export interface PromptAttachment {
@@ -74,6 +78,8 @@ export interface AIPromptProps {
   /** Name of the model selected at first. */
   defaultModel?: string
   onModelChange?: (model: PromptModel) => void
+  /** The "/command" the message starts with as it's typed ("book"), or null: e.g. to load its options. */
+  onCommandChange?: (command: string | null) => void
   placeholder?: string
   /** Accessible name of the text box. */
   label?: string
@@ -259,11 +265,19 @@ function CommandMenu({
     <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10" {...fade}>
       <div aria-label={label} className="max-h-72 overflow-y-auto" id={id} ref={listRef} role="listbox">
         {commands.map((command, i) => (
+          <React.Fragment key={command.id}>
+          {command.group && command.group !== commands[i - 1]?.group && (
+            <div
+              className={cn("flex h-7 items-end px-2 pb-1 text-[11px] font-medium text-g-4", i > 0 && "mt-1 border-t border-foreground/5")}
+              role="presentation"
+            >
+              {command.group}
+            </div>
+          )}
           <div
             aria-selected={i === activeIndex}
             className={cn("flex h-9 cursor-pointer items-center gap-2 rounded-lg px-2", i === activeIndex && "bg-foreground/5")}
             id={`${id}-${command.id}`}
-            key={command.id}
             onClick={() => onSelect(command)}
             onMouseDown={(e) => e.preventDefault()}
             onPointerMove={() => onHover(i)}
@@ -278,6 +292,7 @@ function CommandMenu({
             {command.hint && <span className="hidden shrink-0 text-xs text-g-4 sm:inline">{command.hint}</span>}
             {command.description && <span className="ml-auto min-w-0 truncate pl-2 text-xs text-g-3">{command.description}</span>}
           </div>
+          </React.Fragment>
         ))}
       </div>
       {/* What the highlighted one looks like sent, or that it stays here. */}
@@ -625,10 +640,29 @@ function matchMentions(mentions: PromptCommand[], query: string): PromptCommand[
     .map(({ m }) => m)
 }
 
-/** Commands whose label starts with what's typed after "/", then any containing it. */
+/**
+ * Commands whose label starts with what's typed after "/", then any
+ * containing it; kept in their sections, in the order those come.
+ */
 function matchCommands(commands: PromptCommand[], query: string): PromptCommand[] {
   const starting = commands.filter((c) => c.label.toLowerCase().startsWith(query))
-  return [...starting, ...commands.filter((c) => !starting.includes(c) && c.label.toLowerCase().includes(query))]
+  const found = [...starting, ...commands.filter((c) => !starting.includes(c) && c.label.toLowerCase().includes(query))]
+  const sections = [...new Set(commands.map((c) => c.group ?? ""))]
+  return found.sort((a, b) => sections.indexOf(a.group ?? "") - sections.indexOf(b.group ?? ""))
+}
+
+/**
+ * A command's options matching what's typed: by name (or its part after
+ * "xyz:"), description or keywords, those starting with it first, then
+ * any containing it; kept in their sections.
+ */
+function matchOptions(options: PromptCommand[], query: string): PromptCommand[] {
+  const words = (o: PromptCommand) =>
+    [o.label, o.label.replace(/^[^:]*:/, ""), o.description ?? "", ...(o.keywords ?? [])].map((w) => w.toLowerCase())
+  const starting = options.filter((o) => words(o).some((w) => w.startsWith(query)))
+  const found = [...starting, ...options.filter((o) => !starting.includes(o) && words(o).some((w) => w.includes(query)))]
+  const sections = [...new Set(options.map((o) => o.group ?? ""))]
+  return found.sort((a, b) => sections.indexOf(a.group ?? "") - sections.indexOf(b.group ?? ""))
 }
 
 /** The command a message starts with, written out in full: "/deposit" or "/deposit base". */
@@ -655,6 +689,7 @@ export function AIPrompt({
   models,
   defaultModel,
   onModelChange,
+  onCommandChange,
   placeholder = "Ask anything",
   label = "Message",
   headerText,
@@ -731,13 +766,15 @@ export function AIPrompt({
   const slashMatches = slashQuery === null ? [] : matchCommands(commands, slashQuery)
   // The command the message starts with, once written out ("/deposit …").
   const command = commandOf(commands, value)
+  const commandLabel = command?.label ?? null
+  React.useEffect(() => onCommandChange?.(commandLabel), [commandLabel, onCommandChange])
   // Its first argument being typed, caret at the end: its options' menu.
   const optionTyped = command?.options && caret === value.length ? /^\/\S+ (\S*)$/.exec(value) : null
   const optionQuery = optionTyped ? optionTyped[1].toLowerCase() : null
   const optionMatches =
     optionQuery === null || !command?.options
       ? []
-      : command.options.filter((o) => o.label.toLowerCase().startsWith(optionQuery) || o.description?.toLowerCase().startsWith(optionQuery))
+      : matchOptions(command.options, optionQuery)
   const choosingOption = slashMatches.length === 0 && optionMatches.length > 0
   // "@" starting a word, up to the caret, opens the mentions; what follows filters them.
   const mention = slashMatches.length === 0 && !choosingOption && mentions.length > 0 ? /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret)) : null
