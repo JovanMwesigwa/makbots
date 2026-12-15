@@ -127,6 +127,9 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     Ok(menu)
 }
 
+/// Marks every page as the desktop app's, for its native density.
+const DESKTOP_MARK_JS: &str = include_str!("desktop-mark.js");
+
 fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let opener = app.clone();
     let navigator = app.clone();
@@ -137,6 +140,7 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
         .title("Makbots")
         .initialization_script(updates::BANNER_JS)
         .initialization_script(external::LINKS_JS)
+        .initialization_script(DESKTOP_MARK_JS)
         // Signing in, connecting apps and links that leave makbots continue
         // in the browser; the update banner's buttons are makbots-desktop://
         // links.
