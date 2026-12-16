@@ -1,6 +1,6 @@
 import Image from "next/image"
 import type { IconType } from "react-icons"
-import { LuCalendarClock } from "react-icons/lu"
+import { LuCalendarClock, LuZap } from "react-icons/lu"
 import { FaSlack } from "react-icons/fa"
 import { SiGithub, SiGmail, SiGooglecalendar, SiLinear, SiTelegram } from "react-icons/si"
 
@@ -364,14 +364,14 @@ export const APPS: AppInfo[] = [
       "Deposit USDC from your wallet on Base, Ethereum, Arbitrum, Optimism or Polygon, and withdraw it back to any of them",
     ],
     safeguard:
-      "Every new position waits for your approval and must fit the rules you set for that agent, checked in code when it's asked and again when it opens; an agent with no rules can't open any. Closing, take profit, stop loss and cancelling happen at once, since they only lower risk. makbots trades with a key of its own that your wallet approves, which can't withdraw: withdrawals go only to your wallet, after you approve.",
+      "Every new position must fit the rules you set for that agent, checked in code when it's asked and again when it opens; an agent with no rules can't open any. On autopilot (the default) it trades within them on its own, including strategies that open a position when the price reaches a level; set it to ask first and you approve each one. Closing, take profit, stop loss and cancelling happen at once, since they only lower risk. makbots trades with a key of its own that your wallet approves, which can't withdraw: withdrawals go only to your wallet, after you approve.",
     connectReason: "so agents can trade perps",
     permissions: [
       { key: "read", label: "See markets and positions", description: "Prices, funding, your account and positions" },
       {
         key: "trade",
         label: "Trade within your rules",
-        description: "Each new position after you approve; closing and TP/SL at once",
+        description: "Positions and strategies within your rules (on autopilot, or after you approve); closing and TP/SL at once",
         requires: ["read"],
       },
       { key: "funds", label: "Deposit and withdraw", description: "Each one after you approve", requires: ["read"] },
@@ -418,6 +418,19 @@ export const APPS: AppInfo[] = [
       "Pause, edit or run a schedule now, and see how each run went",
     ],
     safeguard: "Each run is a message to the agent from you: anything that needs your approval still asks you first.",
+  },
+  {
+    key: "trading_strategies",
+    name: "Trading strategies",
+    description: "Trades that wait for their price: open a position when a market breaks a level or dips to one, live or on paper.",
+    category: "automation",
+    builtIn: true,
+    capabilities: [
+      "Ask an agent for a strategy in words, or with /when",
+      "Stops and take profits placed with it, and trailing stops moved as the price goes",
+      "Paper mode to try a strategy without money; cancel any one here",
+    ],
+    safeguard: "Each opens in code, checked against the agent's trading rules when it fires. On \"Ask me first\" you approve each strategy before it starts.",
   },
 ]
 
@@ -494,6 +507,7 @@ const ICONS: Record<string, { color: string } & ({ Icon: IconType; className: st
   textile: { src: "/assets/textile.svg", color: "#5272FF" },
   telegram: { Icon: SiTelegram, className: "text-[#26A5E4]", color: "#26A5E4" },
   schedules: { Icon: LuCalendarClock, className: "text-primary", color: "#8639AC" },
+  trading_strategies: { Icon: LuZap, className: "text-[#D97706]", color: "#D97706" },
   wallet: { src: "/assets/privy.svg", color: "#010110" },
   privy_bridge: { src: "/assets/privy.svg", color: "#010110" },
   relay: { src: "/assets/relay.svg", color: "#4615C8" },

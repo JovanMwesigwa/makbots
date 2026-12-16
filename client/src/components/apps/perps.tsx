@@ -1,10 +1,12 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ActivityIcon,
   ArrowUpRightIcon,
+  BotIcon,
   ChartCandlestickIcon,
   ChevronRightIcon,
   CircleCheckIcon,
@@ -17,6 +19,7 @@ import {
   PlayIcon,
   PlusIcon,
   ShieldCheckIcon,
+  ZapIcon,
 } from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
@@ -45,7 +48,15 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
-import type { Agent, PerpAccount, PerpExchange, PerpMarket, PerpOrder, PerpPosition, PerpsRules } from "@/lib/api/types"
+import type {
+  Agent,
+  PerpAccount,
+  PerpExchange,
+  PerpMarket,
+  PerpOrder,
+  PerpPosition,
+  PerpsRules,
+} from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 import {
@@ -75,13 +86,13 @@ import {
 } from "@/components/ui/combobox"
 
 /** How often the account is read again while it's on screen. */
-const REFRESH_MS = 15_000
+export const REFRESH_MS = 15_000
 
 const usdFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
 /** "$1,234.56", or "-$12.00". */
 export const money = (n: number) => usdFormat.format(n)
 /** A signed amount: "+$12.40", "-$3.10". */
-const signed = (n: number) => `${n > 0 ? "+" : ""}${money(n)}`
+export const signed = (n: number) => `${n > 0 ? "+" : ""}${money(n)}`
 /** A price with the digits it has: "$97,123", "$2,650.5", "$0.01234". */
 export const price = (n: number) => `$${n.toLocaleString("en-US", { maximumSignificantDigits: 6 })}`
 /** What the market is called, without its exchange: "GOLD" for "xyz:GOLD". */
@@ -719,6 +730,10 @@ export function PerpsCenter({ connected }: { connected: boolean }) {
                 <ArrowUpRightIcon data-icon="inline-start" />
                 Hyperliquid
               </Button>
+              <Button size="sm" variant="ghost" nativeButton={false} render={<Link href="/apps/trading_strategies" />}>
+                <ZapIcon data-icon="inline-start" />
+                Strategies
+              </Button>
               <NewPositionButton available={data.withdrawable} />
             </div>
           )}
@@ -782,8 +797,8 @@ function PerpsRulesSection() {
             Trading rules
           </h2>
           <p className="t-side text-g-3">
-            What each agent may do, checked in code before every new position. An agent without rules can&apos;t open
-            any; it can ask you for them and propose them in its chat.
+            What each agent may do, checked in code before every new position. On autopilot it trades within them on its
+            own; set it to ask first if you&apos;d rather approve each one. An agent without rules can&apos;t open any.
           </p>
         </div>
         {withRules.length > 0 && (
@@ -820,7 +835,7 @@ function AgentRules({ agent, rules, canTrade }: { agent: Agent; rules: PerpsRule
   const name = displayName(agent.name)
   const summary = rules
     ? [
-        rules.paused ? "Paused" : null,
+        rules.paused ? "Paused" : rules.autonomy === "ask" ? "Asks first" : "Autopilot",
         rules.markets.join(", "),
         rules.sides === "both" ? "long & short" : `${rules.sides} only`,
         `up to ${rules.maxLeverage}x`,
@@ -870,6 +885,7 @@ export type RulesDraft = {
   maxLossPerTradeUsd: string
   strategy: string
   paused: boolean
+  autonomy: PerpsRules["autonomy"]
 }
 
 /** A draft from rules as far as they're known: saved ones, or what an agent proposed. */
@@ -886,6 +902,8 @@ export const rulesDraftOf = (r: Partial<PerpsRules> | null | undefined): RulesDr
   maxLossPerTradeUsd: r?.maxLossPerTradeUsd ?? "",
   strategy: r?.strategy ?? "",
   paused: r?.paused ?? false,
+  // Autopilot unless the user chose to be asked.
+  autonomy: r?.autonomy ?? "autopilot",
 })
 
 /** The draft as rules to save, or what's still missing or wrong, in words. */
@@ -920,6 +938,7 @@ export function rulesFrom(d: RulesDraft): { rules: PerpsRules } | { missing: str
       maxLossPerTradeUsd: d.maxLossPerTradeUsd.trim() || null,
       strategy: d.strategy.trim() || null,
       paused: d.paused,
+      autonomy: d.autonomy,
     },
   }
 }
@@ -1409,6 +1428,23 @@ export function RulesFields({
         <p className="t-meta text-g-3">
           After the daily loss limit (UTC day), no new positions until tomorrow. A cap per trade needs a stop loss on
           each.
+        </p>
+      </RuleSection>
+
+      <RuleSection icon={BotIcon} title="Autonomy" hint="Whether it acts on its own within these rules">
+        <Choice
+          label="New positions and strategies"
+          value={d.autonomy}
+          onChange={(v) => set("autonomy", v)}
+          options={[
+            { value: "autopilot", label: "Autopilot" },
+            { value: "ask", label: "Ask me first" },
+          ]}
+        />
+        <p className="t-meta text-g-3">
+          {d.autonomy === "ask"
+            ? "You approve every new position, and every strategy once before it starts."
+            : "It opens positions and starts strategies on its own, only within these rules, and tells you in its chat. Closing and stops never wait."}
         </p>
       </RuleSection>
 

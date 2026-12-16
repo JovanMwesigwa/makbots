@@ -95,5 +95,6 @@ function dataOf(row: PerpsRules): PerpsRulesData {
     maxLossPerTradeUsd: row.maxLossPerTradeUsd,
     strategy: row.strategy,
     paused: row.paused,
+    autonomy: row.autonomy === 'ask' ? 'ask' : 'autopilot',
   };
 }

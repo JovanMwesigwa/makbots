@@ -60,7 +60,7 @@ export function AgentPositions({ agentId, onClose }: { agentId: string; onClose?
         ) : data.accountValue === 0 && !data.positions.length ? (
           <p className="t-side text-g-3">
             Nothing on Hyperliquid yet. Ask {name} to deposit USDC from your wallet (Base or any network it holds USDC on), then
-            e.g. &ldquo;/long BTC 100 3x sl 90000&rdquo;. You approve each new position first.
+            e.g. &ldquo;/long BTC 100 3x sl 90000&rdquo;. It trades only within the rules you set for it.
           </p>
         ) : (
           <>

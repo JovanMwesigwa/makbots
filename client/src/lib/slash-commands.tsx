@@ -14,6 +14,7 @@ import {
   BrainIcon,
   CalendarClockIcon,
   ChartCandlestickIcon,
+  ChartLineIcon,
   ChartNoAxesColumnIcon,
   PercentIcon,
   QrCodeIcon,
@@ -23,6 +24,7 @@ import {
   TrendingDownIcon,
   TrendingUpIcon,
   WalletIcon,
+  ZapIcon,
 } from "lucide-react"
 
 import { ChainLogo } from "@/components/apps/crypto-logos"
@@ -182,6 +184,16 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       group: TRADING,
     },
     {
+      id: "chart",
+      label: "chart",
+      hint: "<market> [5m|15m|1h|4h|1d]",
+      description: "A market's price chart, with its trend and levels",
+      example: "/chart BTC 4h",
+      icon: <ChartLineIcon />,
+      options: markets?.length ? markets : marketOptions,
+      group: TRADING,
+    },
+    {
       id: "book",
       label: "book",
       hint: "<market>",
@@ -204,7 +216,7 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       id: "long",
       label: "long",
       hint: "<market> <size in USD> [leverage]x [sl <price>] [tp <price>]",
-      description: "Open a long on Hyperliquid, after you approve",
+      description: "Open a long on Hyperliquid, within your rules",
       example: "/long BTC 500 5x sl 95000 tp 110000",
       icon: <TrendingUpIcon />,
       group: TRADING,
@@ -213,9 +225,18 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       id: "short",
       label: "short",
       hint: "<market> <size in USD> [leverage]x [sl <price>] [tp <price>]",
-      description: "Open a short on Hyperliquid, after you approve",
+      description: "Open a short on Hyperliquid, within your rules",
       example: "/short xyz:GOLD 300 3x sl 2800",
       icon: <TrendingDownIcon />,
+      group: TRADING,
+    },
+    {
+      id: "when",
+      label: "when",
+      hint: "<market> above|below <price> long|short <size in USD> [leverage]x [sl <price>] [trail <%>] [tp <price>] [paper]",
+      description: "A strategy: open a position when the price gets there",
+      example: "/when BTC above 100000 long 500 5x trail 2% tp 120000",
+      icon: <ZapIcon />,
       group: TRADING,
     },
     {

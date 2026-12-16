@@ -25,6 +25,14 @@ import {
 import { HYPERLIQUID } from './hyperliquid.integration.js';
 import { Hyperliquid, VENUE } from './hyperliquid.service.js';
 import { PerpsRulesService } from './perps-rules.service.js';
+import {
+  DEFAULT_CANDLES,
+  INTERVALS,
+  MAX_CANDLES,
+  summarize,
+  type Interval,
+} from './hyperliquid-candles.js';
+import { PerpsStrategies } from './perps-strategies.js';
 import { BadRequestException } from '@nestjs/common';
 
 /**
@@ -38,6 +46,7 @@ export class HyperliquidController {
   constructor(
     private readonly hyperliquid: Hyperliquid,
     private readonly rules: PerpsRulesService,
+    private readonly strategies: PerpsStrategies,
   ) {}
 
   /** The account now (null without a Privy wallet). */
@@ -68,6 +77,31 @@ export class HyperliquidController {
   @Get('markets')
   markets(@Query('dex') dex?: string) {
     return this.words(() => this.hyperliquid.markets(dex ?? ''));
+  }
+
+  /** A market's candles and what they say (for the chart card's intervals). */
+  @Get('candles')
+  candles(
+    @Query('market') market?: string,
+    @Query('interval') interval?: string,
+    @Query('count') count?: string,
+  ) {
+    if (!market || market.length > 40)
+      throw new BadRequestException('Give a market, e.g. BTC.');
+    const chosen = (interval ?? '1h') as Interval;
+    if (!INTERVALS.includes(chosen))
+      throw new BadRequestException(
+        `The interval must be one of ${INTERVALS.join(', ')}.`,
+      );
+    const n = count === undefined ? DEFAULT_CANDLES : Number(count);
+    if (!Number.isInteger(n) || n < 20 || n > MAX_CANDLES)
+      throw new BadRequestException(
+        `Count must be a whole number from 20 to ${MAX_CANDLES}.`,
+      );
+    return this.words(async () => {
+      const found = await this.hyperliquid.candles(market, chosen, n);
+      return { ...found, summary: summarize(found.candles) };
+    });
   }
 
   /** A market's order book now: the best levels each side (for the order ticket). */
@@ -101,6 +135,22 @@ export class HyperliquidController {
     @Param('agentId', ParseUUIDPipe) agentId: string,
   ) {
     return { rules: await this.rules.set(user.id, agentId, VENUE, null) };
+  }
+
+  /** The strategies agents set up for the user, newest first. */
+  @Get('strategies')
+  async strategiesList(@CurrentUser() user: PublicUser) {
+    return { strategies: await this.strategies.list(user.id) };
+  }
+
+  /** Cancels a strategy (a paper position closes at the price now; a live one stops trailing). */
+  @Post('strategies/:id/cancel')
+  @HttpCode(200)
+  cancelStrategy(
+    @CurrentUser() user: PublicUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.words(() => this.strategies.cancel(user.id, id));
   }
 
   /** Pauses (or resumes) new positions for every agent. */

@@ -2,16 +2,19 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useQueryClient } from "@tanstack/react-query"
-import { ChevronDownIcon, ShieldCheckIcon } from "lucide-react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { ChevronDownIcon, ShieldCheckIcon, ZapIcon } from "lucide-react"
 
 import { AppMark } from "@/components/apps/apps-catalog"
 import { RulesFields, rulesDraftOf, rulesFrom, type RulesDraft } from "@/components/apps/perps"
+import { StrategyStatus } from "@/components/apps/strategies-center"
 import { OrderTicket, draftOf, type TicketDraft, type TicketOrder } from "@/components/apps/perps-ticket"
 import { DrawnCheck } from "@/components/kokonutui/ai-schedule"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useAnimation } from "@/hooks/use-animation"
+import { toast } from "@/components/ui/toast"
+import { errorInfo } from "@/lib/api/errors"
 import type { ApprovalOutput, PerpsRules, PositionTicket } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
@@ -214,6 +217,7 @@ function rulesLines(r: Partial<PerpsRules>): string[] {
     r.requireStopLoss !== undefined ? `Stop loss: ${r.requireStopLoss ? "required" : "optional"}` : null,
     r.maxLossPerTradeUsd ? `A trade: lose at most $${r.maxLossPerTradeUsd}` : null,
     r.strategy ? `Strategy: ${r.strategy}` : null,
+    r.autonomy ? `Autonomy: ${r.autonomy === "ask" ? "asks first" : "autopilot"}` : null,
   ].filter((l): l is string => !!l)
 }
 
@@ -328,6 +332,147 @@ export function RulesProposal({
           ))}
         </ul>
       )}
+    </Frame>
+  )
+}
+
+/** A strategy to approve (hyperliquid_create_strategy when the user asked to be asked): its lines in words. */
+export interface StrategyProposalInput {
+  venue: string
+  venueName: string
+  strategy: { market: string; side: "long" | "short"; paper?: boolean }
+  words: string[]
+}
+
+export function strategyProposalOf(input: unknown): StrategyProposalInput | null {
+  const p = input as Partial<StrategyProposalInput> | null
+  return p &&
+    typeof p.venue === "string" &&
+    typeof p.venueName === "string" &&
+    p.strategy &&
+    typeof p.strategy === "object" &&
+    typeof p.strategy.market === "string" &&
+    Array.isArray(p.words)
+    ? (p as StrategyProposalInput)
+    : null
+}
+
+/** A strategy started (on autopilot, or once approved): its id and lines in words. */
+export interface StrategyStarted {
+  strategyId: string
+  strategy: string[]
+}
+
+export function strategyStartedOf(output: unknown): StrategyStarted | null {
+  const o = output as Partial<StrategyStarted> | null
+  return o && typeof o.strategyId === "string" && Array.isArray(o.strategy) ? (o as StrategyStarted) : null
+}
+
+/**
+ * A rule-based strategy in the chat: what it waits for and opens, in
+ * words. Proposed (the user chose to be asked): start it or not. Started:
+ * its live status, and cancel.
+ */
+export function StrategyCard({
+  venue = "hyperliquid",
+  venueName = "Hyperliquid",
+  words,
+  paper,
+  approval,
+  started,
+  onDecide,
+}: {
+  venue?: string
+  venueName?: string
+  words: string[]
+  paper: boolean
+  /** Asked to approve (ask first). */
+  approval?: ApprovalOutput
+  /** Started: on autopilot, or once approved. */
+  started?: StrategyStarted
+  onDecide?: Decide
+}) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const [busy, setBusy] = React.useState(false)
+  const list = useQuery({ ...trpc.hyperliquid.strategies.queryOptions(), enabled: !!started })
+  const live = started ? list.data?.strategies.find((s) => s.id === started.strategyId) : undefined
+  const cancel = useMutation(
+    trpc.hyperliquid.cancelStrategy.mutationOptions({
+      onSuccess: () => queryClient.invalidateQueries(trpc.hyperliquid.strategies.queryFilter()),
+      onError: (error) => toast.add({ title: "Couldn't cancel it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const decide = async (approved: boolean) => {
+    if (!approval || !onDecide) return
+    setBusy(true)
+    try {
+      await onDecide(approval.approvalId, approved)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  let footer: React.ReactNode
+  if (approval?.status === "pending")
+    footer = (
+      <>
+        <span className="flex min-w-0 flex-1 items-center">
+          <TextButton disabled={busy} onClick={() => void decide(false)}>
+            Not now
+          </TextButton>
+        </span>
+        <Button disabled={busy} onClick={() => void decide(true)}>
+          {busy ? <Spinner data-icon="inline-start" /> : <ZapIcon data-icon="inline-start" />}
+          Start strategy
+        </Button>
+      </>
+    )
+  else if (approval && approval.status === "approved" && approval.error)
+    footer = (
+      <span role="alert" title={approval.error} className="min-w-0 flex-1 truncate text-[12px] text-destructive">
+        {approval.error}
+      </span>
+    )
+  else if (approval && (approval.status === "denied" || approval.status === "expired"))
+    footer = <span className="min-w-0 flex-1 truncate text-[12px] text-g-3">Not started.</span>
+  else
+    footer = (
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-[12.5px] text-g-2">
+        {live ? <StrategyStatus status={live.status} /> : <DrawnCheck />}
+        <span className="truncate">
+          {live && live.status !== "active" ? (live.note ?? "Started") : "Watching the price every 15 seconds"}
+        </span>
+        <span className="ml-auto flex shrink-0 items-center gap-0.5">
+          {live && (live.status === "active" || live.status === "open") && (
+            <TextButton disabled={cancel.isPending} onClick={() => cancel.mutate({ id: live.id })}>
+              {live.status === "open" && !live.paper ? "Stop trailing" : "Cancel"}
+            </TextButton>
+          )}
+          <Link
+            href="/apps/trading_strategies"
+            className="rounded-full px-1.5 py-0.5 text-g-3 outline-hidden transition-colors hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            View
+          </Link>
+        </span>
+      </span>
+    )
+
+  return (
+    <Frame
+      state={approval?.status ?? "approved"}
+      venue={venue}
+      title={`${paper ? "Paper strategy" : "Strategy"} · ${venueName}`}
+      footer={footer}
+    >
+      <ul className="flex flex-col gap-1 t-side text-g-2">
+        {words.map((l, i) => (
+          <li key={l} className={cn(i === 0 && "t-label text-g-1")}>
+            {l}
+          </li>
+        ))}
+      </ul>
     </Frame>
   )
 }

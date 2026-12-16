@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Injectable, type OnModuleInit } from '@nestjs/common';
 import {
   ApprovalsService,
   type ApprovalEdit,
@@ -18,6 +18,7 @@ import {
   type PerpsRulesData,
 } from './perps-rules.js';
 import { PerpsRulesService } from './perps-rules.service.js';
+import { PerpsStrategies, type StrategyApproval } from './perps-strategies.js';
 import { PerpsWatcher } from './perps-watch.js';
 
 /**
@@ -27,55 +28,29 @@ import { PerpsWatcher } from './perps-watch.js';
  */
 @Injectable()
 export class HyperliquidActions implements OnModuleInit {
-  private readonly logger = new Logger(HyperliquidActions.name);
-
   constructor(
     private readonly approvals: ApprovalsService,
     private readonly grants: GrantsService,
     private readonly hyperliquid: Hyperliquid,
     private readonly rules: PerpsRulesService,
     private readonly watcher: PerpsWatcher,
+    private readonly strategies: PerpsStrategies,
   ) {}
 
   onModuleInit() {
     this.register(
       'hyperliquid_open_position',
       'open positions',
-      async (row) => {
-        const approved = row.input as unknown as OpenPositionApproval;
-        const opened = await this.hyperliquid.open(
-          row.requestedForId,
-          row.agentId,
-          approved,
-        );
-        // Opened: watching it mustn't turn that into a failure.
-        const watched = await this.watcher
-          .track({
+      (row) =>
+        this.watcher.open(
+          {
             organisationId: row.organisationId,
             userId: row.requestedForId,
             agentId: row.agentId,
             conversationId: row.conversationId,
-            market: approved.market,
-            side: approved.order.side,
-            waiting: opened.status === 'waiting',
-          })
-          .then(
-            () => true,
-            (error: unknown) => {
-              this.logger.error(
-                `Opened ${approved.market} but couldn't watch it: ${String(error)}`,
-              );
-              return false;
-            },
-          );
-        return {
-          ...opened,
-          ...(watched && {
-            watching:
-              "You'll post in this chat when it closes or nears liquidation.",
-          }),
-        };
-      },
+          },
+          row.input as unknown as OpenPositionApproval,
+        ),
       // The user may change the order on the card before approving it.
       (row, { input }) =>
         editedOpen(row.input as unknown as OpenPositionApproval, input),
@@ -115,6 +90,18 @@ export class HyperliquidActions implements OnModuleInit {
           detail: rulesInWords(rules).join('\n'),
         };
       },
+    );
+
+    this.register('hyperliquid_create_strategy', 'set up strategies', (row) =>
+      this.strategies.start(
+        {
+          organisationId: row.organisationId,
+          userId: row.requestedForId,
+          agentId: row.agentId,
+          conversationId: row.conversationId,
+        },
+        row.input as unknown as StrategyApproval,
+      ),
     );
 
     this.register('hyperliquid_deposit', 'deposit to Hyperliquid', (row) =>

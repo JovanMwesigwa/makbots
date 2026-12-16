@@ -20,6 +20,7 @@ const RULES: PerpsRulesData = {
   maxLossPerTradeUsd: '50',
   strategy: null,
   paused: false,
+  autonomy: 'autopilot',
 };
 
 const ASK: PositionAsk = {
@@ -132,7 +133,15 @@ describe('perps rules', () => {
       dailyLossUsd: '50',
       maxLossPerTradeUsd: null,
       paused: false,
+      // Not given: autopilot.
+      autonomy: 'autopilot',
     });
+    expect(checkRules({ ...rules, autonomy: 'ask' }).rules?.autonomy).toBe(
+      'ask',
+    );
+    expect(
+      checkRules({ ...rules, autonomy: 'yolo' }).problems.join(' '),
+    ).toMatch(/autopilot/);
     expect(
       checkRules({ ...rules, maxPositionUsd: '600' }).problems.join(' '),
     ).toMatch(/more than all of them/);

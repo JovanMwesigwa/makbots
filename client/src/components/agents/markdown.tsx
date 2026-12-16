@@ -21,9 +21,9 @@ const components: Components = {
   a: (props) => (
     <a target="_blank" rel="noreferrer" className="text-primary underline underline-offset-3" {...omitNode(props)} />
   ),
-  ul: (props) => <ul className="flex list-disc flex-col gap-1.5 pl-5 marker:text-g-4" {...omitNode(props)} />,
-  ol: (props) => <ol className="flex list-decimal flex-col gap-1.5 pl-5 marker:text-g-4" {...omitNode(props)} />,
-  li: (props) => <li className="pl-1 [&>ol]:mt-1.5 [&>ul]:mt-1.5" {...omitNode(props)} />,
+  ul: (props) => <ul className="flex list-disc flex-col gap-1 pl-5 marker:text-g-4" {...omitNode(props)} />,
+  ol: (props) => <ol className="flex list-decimal flex-col gap-1 pl-5 marker:text-g-4" {...omitNode(props)} />,
+  li: (props) => <li className="pl-1 [&>ol]:mt-1 [&>ul]:mt-1" {...omitNode(props)} />,
   blockquote: (props) => <blockquote className="border-l-2 border-border pl-3 text-g-3" {...omitNode(props)} />,
   hr: () => <hr className="border-border" />,
   // Inline code; inside a <pre> the block below styles it instead.
@@ -105,8 +105,55 @@ function remarkMentions(names: string[]) {
   return () => (tree: MdNode) => walk(tree)
 }
 
+/**
+ * Figures in a reply: money ($44,493.50, -$10, €5.85, $1.2M), percentages
+ * (+2.5%), leverage (5x), amounts of a token (500 USDC, 0.005 BTC) and
+ * numbers grouped in thousands (44,493). Not inside a word, a time or a
+ * version, nor times of day ("8 AM", "08:00 UTC").
+ */
+const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`
+const FIGURE = new RegExp(
+  String.raw`((?<![\w.,:/])(?:[+\-−])?(?:[$€£]\s?${NUM}(?:\s?[kKmMbB](?![A-Za-z]))?|${NUM}\s?%|\d+(?:\.\d+)?x(?![A-Za-z0-9])|${NUM}\s(?!(?:AM|PM|UTC|GMT)\b)[A-Z][A-Z0-9]{1,5}(?![A-Za-z])|\d{1,3}(?:,\d{3})+(?:\.\d+)?)(?![\w]))`,
+)
+
+/** Where figures stay as written: code, links. */
+const NO_FIGURES = new Set(["code", "inlineCode", "link", "linkReference"])
+
+/** Picks out figures so they stand out: bolder, coloured, and green or red when signed (a gain or a loss). */
+function remarkFigures() {
+  const walk = (node: MdNode) => {
+    if (!node.children || NO_FIGURES.has(node.type)) return
+    node.children = node.children.flatMap((child): MdNode[] => {
+      if (child.type !== "text" || !child.value) {
+        walk(child)
+        return [child]
+      }
+      return child.value.split(FIGURE).flatMap((piece, i): MdNode[] => {
+        if (!piece) return []
+        if (i % 2 === 0) return [{ type: "text", value: piece }]
+        const tone = /^\+/.test(piece)
+          ? "text-(--g-st-done-text)"
+          : /^[-−]/.test(piece)
+            ? "text-(--g-danger)"
+            : "text-(--g-accent-text)"
+        return [
+          {
+            type: "figure",
+            data: { hName: "span", hProperties: { className: ["font-semibold", "tabular-nums", tone] } },
+            children: [{ type: "text", value: piece }],
+          },
+        ]
+      })
+    })
+  }
+  return (tree: MdNode) => walk(tree)
+}
+
 export const Markdown = React.memo(function Markdown({ children, mentions }: { children: string; mentions?: string[] }) {
-  const plugins = React.useMemo(() => (mentions?.length ? [remarkGfm, remarkMentions(mentions)] : [remarkGfm]), [mentions])
+  const plugins = React.useMemo(
+    () => (mentions?.length ? [remarkGfm, remarkFigures, remarkMentions(mentions)] : [remarkGfm, remarkFigures]),
+    [mentions],
+  )
   return (
     <ReactMarkdown remarkPlugins={plugins} components={components}>
       {children}

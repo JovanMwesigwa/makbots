@@ -53,6 +53,7 @@ model User {
   hyperliquidAgent     HyperliquidAgent?
   perpsRules           PerpsRules[]
   perpsPositions       PerpsPosition[]
+  perpsStrategies      PerpsStrategy[]
 
   @@map("users")
 }
@@ -96,6 +97,7 @@ model Organisation {
   teamChats       TeamChat[]
   tradeOrders     TradeOrder[]
   perpsPositions  PerpsPosition[]
+  perpsStrategies PerpsStrategy[]
 
   @@map("organisations")
 }
@@ -186,6 +188,7 @@ model Agent {
   tradeOrders         TradeOrder[]
   perpsRules          PerpsRules[]
   perpsPositions      PerpsPosition[]
+  perpsStrategies     PerpsStrategy[]
 
   @@unique([organisationId, name])
   @@map("agents")
@@ -265,16 +268,17 @@ model Conversation {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organisation   Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  agent          Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages       Message[]
-  toolApprovals  ToolApproval[]
-  agentTasks     AgentTask[]
-  tradeOrders    TradeOrder[]
-  perpsPositions PerpsPosition[]
+  organisation    Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  agent           Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages        Message[]
+  toolApprovals   ToolApproval[]
+  agentTasks      AgentTask[]
+  tradeOrders     TradeOrder[]
+  perpsPositions  PerpsPosition[]
+  perpsStrategies PerpsStrategy[]
   /// Set when this is a team chat: the user with several agents at once.
-  teamChat       TeamChat?
+  teamChat        TeamChat?
 
   @@index([userId, agentId, lastMessageAt(sort: Desc)])
   @@index([organisationId])
@@ -941,6 +945,9 @@ model PerpsRules {
   strategy           String?
   /// Paused: no new positions (closing still works).
   paused             Boolean  @default(false)
+  /// autopilot: it opens positions and starts strategies within these rules
+  /// on its own; ask: each one waits for the user's approval.
+  autonomy           String   @default("autopilot")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -980,4 +987,60 @@ model PerpsPosition {
 
   @@index([userId, venue, status])
   @@map("perps_positions")
+}
+
+/// A rule-based strategy an agent set up for the user: when the market's
+/// price crosses a level, open a position (with take profit, stop loss and
+/// an optional trailing stop), placed by code (perps-strategies), not by
+/// the model. Paper: filled on paper at the mid price, nothing placed.
+model PerpsStrategy {
+  id             String    @id @default(uuid()) @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  agentId        String    @map("agent_id") @db.Uuid
+  /// Where it reports (and the chat it was set up in).
+  conversationId String?   @map("conversation_id") @db.Uuid
+  venue          String
+  market         String
+  /// long | short
+  side           String
+  /// above | below: it fires when the price reaches the level from that side.
+  trigger        String
+  triggerPrice   String    @map("trigger_price")
+  sizeUsd        String    @map("size_usd")
+  leverage       Int
+  takeProfit     String?   @map("take_profit")
+  stopLoss       String?   @map("stop_loss")
+  /// Trailing stop: the stop follows the best price by this percent.
+  trailPercent   Float?    @map("trail_percent")
+  paper          Boolean   @default(false)
+  /// active (waiting for its trigger) | firing | open (filled, managed: a
+  /// trailing stop or paper) | done | failed | cancelled | expired
+  status         String    @default("active")
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(3)
+  firedAt        DateTime? @map("fired_at") @db.Timestamptz(3)
+  /// The fill: price and size in the market's units.
+  entryPrice     String?   @map("entry_price")
+  size           String?
+  /// The best price since the fill (trailing), and the stop now.
+  peakPrice      String?   @map("peak_price")
+  currentStop    String?   @map("current_stop")
+  /// Paper: where it closed and the result (before fees).
+  exitPrice      String?   @map("exit_price")
+  pnlUsd         String?   @map("pnl_usd")
+  /// Why it failed or ended, in words.
+  note           String?
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent        Agent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([userId, venue, status])
+  @@index([agentId])
+  @@map("perps_strategies")
 }

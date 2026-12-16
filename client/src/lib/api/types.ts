@@ -733,6 +733,35 @@ export interface PerpsRules {
   maxLossPerTradeUsd: string | null
   strategy: string | null
   paused: boolean
+  /** autopilot: opens positions and starts strategies within the rules on its own; ask: each waits for approval. */
+  autonomy: "autopilot" | "ask"
+}
+
+/** A rule-based strategy an agent set up: opens a position when the price crosses a level. */
+export interface PerpsStrategy {
+  id: string
+  agentId: string
+  market: string
+  side: "long" | "short"
+  trigger: "above" | "below"
+  triggerPrice: number
+  sizeUsd: number
+  leverage: number
+  takeProfit: number | null
+  stopLoss: number | null
+  trailPercent: number | null
+  paper: boolean
+  /** active: waiting for its trigger; firing; open: filled and managed (trailing or paper); then done, failed, cancelled, expired. */
+  status: "active" | "firing" | "open" | "done" | "failed" | "cancelled" | "expired"
+  expiresAt: string | null
+  firedAt: string | null
+  entryPrice: number | null
+  currentStop: number | null
+  exitPrice: number | null
+  /** Paper only: the result before fees. */
+  pnlUsd: number | null
+  note: string | null
+  createdAt: string
 }
 
 /** An agent with access to Hyperliquid, and its rules (null: not set, so it can't open positions). */
@@ -805,4 +834,31 @@ export interface PerpMarket {
   category?: string
   /** Words it's known by, e.g. ["anthropic", "claude"] for xyz:ANT. */
   keywords?: string[]
+}
+
+/** One candle: opening time (ms), open, high, low, close, volume. */
+export interface CandleBar {
+  t: number
+  o: number
+  h: number
+  l: number
+  c: number
+  v: number
+}
+
+/** What the backend read from the candles (hyperliquid-candles.ts summarize). */
+export interface CandleSummary {
+  close: number
+  changePercent: number
+  high: number
+  low: number
+  recentHigh: number
+  recentLow: number
+  atr?: number
+  atrPercent?: number
+  stopForLong?: number
+  stopForShort?: number
+  sma20?: number
+  sma50?: number
+  trend?: "up" | "down" | "sideways"
 }

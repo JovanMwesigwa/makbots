@@ -5,8 +5,9 @@ import type { Integration } from '../integration.js';
  * builder exchanges commodities, stocks and FX (xyz:GOLD…), from the
  * user's Privy wallet's Hyperliquid account. makbots trades with a key of
  * its own the wallet approves, which can't withdraw. Every new position
- * waits for the user's approval and must fit the rules they set for the
- * agent; closing, TP/SL and cancelling don't wait (they reduce risk).
+ * must fit the rules the user set for the agent; on autopilot (the
+ * default) it opens at once, else it waits for their approval. Strategies
+ * (price triggers) run in code. Closing, TP/SL and cancelling never wait.
  */
 export const HYPERLIQUID = {
   key: 'hyperliquid',
@@ -16,13 +17,14 @@ export const HYPERLIQUID = {
   provider: 'privy',
   scopes: [],
   about:
-    "perpetuals on Hyperliquid from the user's Privy wallet's account: long or short with leverage on crypto (BTC, ETH, SOL…) and, on builder exchanges, commodities, stocks and FX (xyz:GOLD, xyz:TSLA…); market or limit entries with take profit and stop loss; USDC deposited from the wallet on Base, Arbitrum, Optimism, Ethereum or Polygon through Circle's CCTP, and withdrawn back to any of them. Each new position needs the user's approval and must fit the trading rules they set for the agent",
+    "perpetuals on Hyperliquid from the user's Privy wallet's account: long or short with leverage on crypto (BTC, ETH, SOL…) and, on builder exchanges, commodities, stocks and FX (xyz:GOLD, xyz:TSLA…); market or limit entries with take profit and stop loss; strategies that open a position when the price crosses a level, with trailing stops, live or on paper; USDC deposited from the wallet on Base, Arbitrum, Optimism, Ethereum or Polygon through Circle's CCTP, and withdrawn back to any of them. Each new position and strategy must fit the trading rules the user set for the agent: on autopilot (the default) the agent acts on its own within them, or the user approves each one",
   permissions: [
     {
       key: 'read',
-      label: 'See markets, your account and positions',
+      label: 'See markets, price history, your account and positions',
       tools: [
         'hyperliquid_markets',
+        'hyperliquid_candles',
         'hyperliquid_order_book',
         'hyperliquid_account',
       ],
@@ -30,9 +32,12 @@ export const HYPERLIQUID = {
     {
       key: 'trade',
       label:
-        'Open positions with your approval each time, within your rules; close them, set take profit and stop loss, and cancel orders',
+        'Open positions and run strategies within your rules (on autopilot, or with your approval each time); close them, set take profit and stop loss, and cancel orders',
       tools: [
         'hyperliquid_open_position',
+        'hyperliquid_create_strategy',
+        'hyperliquid_strategies',
+        'hyperliquid_cancel_strategy',
         'hyperliquid_set_tpsl',
         'hyperliquid_close_position',
         'hyperliquid_close_all',

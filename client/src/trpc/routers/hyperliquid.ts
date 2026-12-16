@@ -1,6 +1,16 @@
 import { z } from "zod"
 
-import type { AgentPerpsRules, PerpAccount, PerpBook, PerpExchange, PerpMarket, PerpsRules } from "@/lib/api/types"
+import type {
+  AgentPerpsRules,
+  CandleBar,
+  CandleSummary,
+  PerpAccount,
+  PerpBook,
+  PerpExchange,
+  PerpMarket,
+  PerpsRules,
+  PerpsStrategy,
+} from "@/lib/api/types"
 import { backend } from "@/server/backend"
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 
@@ -21,6 +31,7 @@ const RULES = z.object({
   maxLossPerTradeUsd: z.string().regex(USD).nullable(),
   strategy: z.string().max(2000).nullable(),
   paused: z.boolean(),
+  autonomy: z.enum(["autopilot", "ask"]),
 })
 
 /** The user's Hyperliquid account: positions and orders, closing by hand, and each agent's trading rules. */
@@ -44,6 +55,22 @@ export const hyperliquidRouter = createTRPCRouter({
       backend<PerpMarket[]>(`/integrations/hyperliquid/markets?dex=${encodeURIComponent(input.dex)}`, {
         token: ctx.accessToken,
       }),
+    ),
+
+  /** GET /integrations/hyperliquid/candles?market=&interval=&count= : price history and what it says. */
+  candles: protectedProcedure
+    .input(
+      z.object({
+        market: MARKET,
+        interval: z.enum(["5m", "15m", "1h", "4h", "1d"]),
+        count: z.number().int().min(20).max(300).default(150),
+      }),
+    )
+    .query(({ ctx, input }) =>
+      backend<{ market: string; interval: string; candles: CandleBar[]; summary: CandleSummary | null }>(
+        `/integrations/hyperliquid/candles?market=${encodeURIComponent(input.market)}&interval=${input.interval}&count=${input.count}`,
+        { token: ctx.accessToken },
+      ),
     ),
 
   /** GET /integrations/hyperliquid/book?market= : the best levels each side, now. */
@@ -75,6 +102,19 @@ export const hyperliquidRouter = createTRPCRouter({
       method: "DELETE",
       token: ctx.accessToken,
     }),
+  ),
+
+  /** GET /integrations/hyperliquid/strategies: the strategies agents set up, newest first. */
+  strategies: protectedProcedure.query(({ ctx }) =>
+    backend<{ strategies: PerpsStrategy[] }>("/integrations/hyperliquid/strategies", { token: ctx.accessToken }),
+  ),
+
+  /** POST /integrations/hyperliquid/strategies/:id/cancel */
+  cancelStrategy: protectedProcedure.input(z.object({ id: z.uuid() })).mutation(({ ctx, input }) =>
+    backend<{ cancelled: boolean; status: string; note?: string }>(
+      `/integrations/hyperliquid/strategies/${input.id}/cancel`,
+      { method: "POST", token: ctx.accessToken },
+    ),
   ),
 
   /** POST /integrations/hyperliquid/pause: no new positions for any agent (or again allowed). */

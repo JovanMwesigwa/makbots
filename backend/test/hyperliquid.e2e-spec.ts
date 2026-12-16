@@ -18,6 +18,7 @@ import {
   type ReplySteps,
 } from '../src/conversations/reply-runner.js';
 import { HyperliquidApi } from '../src/integrations/hyperliquid/hyperliquid.api.js';
+import { Hyperliquid } from '../src/integrations/hyperliquid/hyperliquid.service.js';
 import {
   CCTP_FORWARDER,
   CircleIris,
@@ -30,6 +31,11 @@ import {
   PerpsWatcher,
   type PerpsWatchCheck,
 } from '../src/integrations/hyperliquid/perps-watch.js';
+import {
+  PerpsStrategies,
+  PerpsStrategyQueue,
+  type StrategyCheck,
+} from '../src/integrations/hyperliquid/perps-strategies.js';
 import { EvmChains } from '../src/integrations/wallet/evm-chains.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
@@ -203,6 +209,30 @@ function info(payload: Record<string, unknown>) {
       return [
         ['xyz:GOLD', { category: 'commodities', keywords: ['xau', 'bullion'] }],
       ];
+    case 'candleSnapshot': {
+      // An hour's candles rising $10 each, to the price now.
+      const req = payload.req as { coin: string; startTime: number };
+      const now = Number(PRICES[req.coin]);
+      return Array.from({ length: 60 }, (_, i) => {
+        const c = now - (59 - i) * 10;
+        return {
+          t: req.startTime + i * 3_600_000,
+          T: req.startTime + (i + 1) * 3_600_000 - 1,
+          s: req.coin,
+          i: '1h',
+          o: String(c - 10),
+          c: String(c),
+          h: String(c + 20),
+          l: String(c - 30),
+          v: '12.5',
+          n: 100,
+        };
+      });
+    }
+    case 'allMids':
+      return Object.fromEntries(
+        universe[dex].map((m) => [m.name, PRICES[m.name]]),
+      );
     case 'frontendOpenOrders':
       return [];
     case 'userFillsByTime':
@@ -240,6 +270,7 @@ describe('Hyperliquid perps (e2e)', () => {
   });
   const runs: Promise<unknown>[] = [];
   const checks: PerpsWatchCheck[] = [];
+  const ticks: StrategyCheck[] = [];
   const signed: Record<string, unknown>[] = [];
   const sent: Record<string, unknown>[] = [];
   const realFetch = globalThis.fetch;
@@ -400,6 +431,8 @@ describe('Hyperliquid perps (e2e)', () => {
     requireStopLoss: true,
     strategy: 'Only trade breakouts on the 4h chart.',
   };
+  /** The same, with every new position and strategy asked first. */
+  const ASK_RULES = { ...RULES, autonomy: 'ask' };
 
   beforeAll(async () => {
     const steps: ReplySteps = {
@@ -452,6 +485,8 @@ describe('Hyperliquid perps (e2e)', () => {
       })
       .overrideProvider(PerpsWatchQueue)
       .useValue({ plan: async (c: PerpsWatchCheck) => void checks.push(c) })
+      .overrideProvider(PerpsStrategyQueue)
+      .useValue({ plan: async (c: StrategyCheck) => void ticks.push(c) })
       .overrideProvider(EvmChains)
       .useValue({
         // 20 USDC on Base.
@@ -497,6 +532,12 @@ describe('Hyperliquid perps (e2e)', () => {
     exchanged.length = 0;
     irisAsked.length = 0;
     checks.length = 0;
+    ticks.length = 0;
+    PRICES.BTC = '100000';
+    PRICES['xyz:GOLD'] = '2650';
+    // Prices a test moved aren't kept in the markets' cache for the next.
+    app.get(Hyperliquid).forgetMarkets('');
+    app.get(Hyperliquid).forgetMarkets('xyz');
     signed.length = 0;
     sent.length = 0;
     fakePrivy();
@@ -570,6 +611,8 @@ describe('Hyperliquid perps (e2e)', () => {
           sides: 'both',
           requireStopLoss: true,
           paused: false,
+          // Not chosen on the card: autopilot.
+          autonomy: 'autopilot',
         }),
       },
     ]);
@@ -580,7 +623,7 @@ describe('Hyperliquid perps (e2e)', () => {
     await http()
       .put(`/integrations/hyperliquid/rules/${me.agentId}`)
       .auth(me.token, { type: 'bearer' })
-      .send(RULES)
+      .send(ASK_RULES)
       .expect(200);
     const c = chat(me.token, me.orgId, me.agentId);
     const id = randomUUID();
@@ -832,6 +875,61 @@ describe('Hyperliquid perps (e2e)', () => {
     });
   });
 
+  it('answers price history as candles with its trend, levels and ATR-sized stops', async () => {
+    const me = await account('hl-candles');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'k-1',
+            name: 'hyperliquid_candles',
+            input: { market: 'btc', count: 60 },
+          },
+        ],
+      },
+      'Trending up.',
+    ];
+    await c.send(id, '/chart BTC');
+    const [, reply] = await c.settled(id, 2);
+    const out = output(reply, 'hyperliquid_candles')!;
+    expect(out).toMatchObject({
+      venue: 'hyperliquid',
+      market: 'BTC',
+      interval: '1h',
+      summary: {
+        close: 100000,
+        trend: 'up',
+        recentHigh: 100020,
+        recentLow: 99780,
+        atr: 50,
+        atrPercent: 0.05,
+        stopForLong: 99925,
+        stopForShort: 100075,
+      },
+    });
+    expect(out.candles).toHaveLength(60);
+    expect((out.candles as { c: number }[]).at(-1)).toMatchObject({
+      c: 100000,
+    });
+
+    // The chart's other intervals, from the app.
+    const { body } = await http()
+      .get('/integrations/hyperliquid/candles?market=BTC&interval=4h&count=60')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(body).toMatchObject({
+      market: 'BTC',
+      interval: '4h',
+      summary: { trend: 'up', atr: 50 },
+    });
+    await http()
+      .get('/integrations/hyperliquid/candles?market=BTC&interval=2m')
+      .auth(me.token, { type: 'bearer' })
+      .expect(400);
+  });
+
   it('finds a market on any exchange: named without its exchange, or searched across all of them', async () => {
     const me = await account('hl-find');
     const c = chat(me.token, me.orgId, me.agentId);
@@ -948,7 +1046,7 @@ describe('Hyperliquid perps (e2e)', () => {
     await http()
       .put(`/integrations/hyperliquid/rules/${me.agentId}`)
       .auth(me.token, { type: 'bearer' })
-      .send(RULES)
+      .send(ASK_RULES)
       .expect(200);
     const c = chat(me.token, me.orgId, me.agentId);
     const id = randomUUID();
@@ -1023,6 +1121,309 @@ describe('Hyperliquid perps (e2e)', () => {
         { t: { trigger: { triggerPx: '97000', tpsl: 'sl' } } },
       ],
     });
+  });
+
+  it('opens at once on autopilot (the default), within the rules, and watches it', async () => {
+    const me = await account('hl-autopilot');
+    await http()
+      .put(`/integrations/hyperliquid/rules/${me.agentId}`)
+      .auth(me.token, { type: 'bearer' })
+      .send(RULES)
+      .expect(200);
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    const open = {
+      market: 'BTC',
+      side: 'long',
+      sizeUsd: '500',
+      leverage: 5,
+      stopLoss: '98000',
+    };
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'o-1',
+            name: 'hyperliquid_open_position',
+            input: { ...open, leverage: 10 },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          { id: 'o-2', name: 'hyperliquid_open_position', input: open },
+        ],
+      },
+      'Opened.',
+    ];
+    await c.send(id, 'Long BTC, $500');
+    const [, reply] = await c.settled(id, 2);
+    const parts = reply.parts.filter(
+      (p) => p.type === 'tool-hyperliquid_open_position',
+    );
+    // The rules still hold on autopilot.
+    expect(parts[0].output!.error).toMatch(/over the user's limit of 5x/);
+    expect(parts[1].output).toMatchObject({
+      autopilot: expect.stringMatching(/Opened on autopilot/),
+      status: 'opened',
+      position: 'long 0.005 BTC',
+      stopLoss: '$98,000',
+    });
+    expect(
+      await prisma.toolApproval.count({ where: { conversationId: id } }),
+    ).toBe(0);
+    expect(exchanged.map((e) => e.action.type)).toContain('order');
+    expect(checks).toHaveLength(1);
+    expect(
+      await prisma.perpsPosition.findMany({ where: { userId: me.userId } }),
+    ).toMatchObject([{ market: 'BTC', side: 'long', status: 'open' }]);
+  });
+
+  it('runs a breakout strategy in code: fires at its level within the rules, trails its stop, ends when the position closes', async () => {
+    const me = await account('hl-strategy');
+    await http()
+      .put(`/integrations/hyperliquid/rules/${me.agentId}`)
+      .auth(me.token, { type: 'bearer' })
+      .send(RULES)
+      .expect(200);
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    const strategy = {
+      market: 'btc',
+      side: 'long',
+      trigger: 'above',
+      triggerPrice: '101000',
+      sizeUsd: '500',
+      leverage: 5,
+      takeProfit: '120000',
+      trailPercent: 2,
+    };
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 's-1',
+            name: 'hyperliquid_create_strategy',
+            // Already above it: refused.
+            input: { ...strategy, triggerPrice: '99000' },
+          },
+          { id: 's-2', name: 'hyperliquid_create_strategy', input: strategy },
+        ],
+      },
+      'Set.',
+    ];
+    await c.send(id, '/when BTC above 101000 long 500 5x trail 2% tp 120000');
+    const [, reply] = await c.settled(id, 2);
+    const parts = reply.parts.filter(
+      (p) => p.type === 'tool-hyperliquid_create_strategy',
+    );
+    expect(parts[0].output!.error).toMatch(
+      /BTC is at \$100,000 now, already above the trigger level of \$99,000/,
+    );
+    expect(parts[1].output).toMatchObject({
+      status: 'active',
+      strategy: expect.arrayContaining([
+        'When BTC rises to $101,000 or above: open a long worth $500.00 at 5x',
+        'Trailing stop: 2% behind the best price',
+      ]),
+    });
+    expect(ticks).toHaveLength(1);
+    // Nothing placed while it waits.
+    expect(exchanged).toHaveLength(0);
+    const strategies = app.get(PerpsStrategies);
+    expect(await strategies.check(me.userId)).not.toBeNull();
+    expect(exchanged).toHaveLength(0);
+
+    // The price breaks out: opened at market, its stop 2% behind the fill.
+    PRICES.BTC = '101500';
+    expect(await strategies.check(me.userId)).not.toBeNull();
+    const order = exchanged.find((e) => e.action.type === 'order')!.action;
+    expect(order).toMatchObject({
+      grouping: 'normalTpsl',
+      orders: [
+        { a: 0, b: true, s: '0.00492', t: { limit: { tif: 'Ioc' } } },
+        { t: { trigger: { triggerPx: '120000', tpsl: 'tp' } } },
+        { t: { trigger: { triggerPx: '99470', tpsl: 'sl' } } },
+      ],
+    });
+    let row = await prisma.perpsStrategy.findFirstOrThrow({
+      where: { userId: me.userId },
+    });
+    expect(row).toMatchObject({
+      status: 'open',
+      entryPrice: '101500',
+      currentStop: '99470',
+    });
+    const fired = await c.settled(id, 3);
+    expect(fired[2].parts[0].text).toMatch(
+      /^⚡ BTC rose to \$101,500, so my strategy fired: I opened a long of 0\.00492 BTC at \$101,500, 5x, stop \$99,470, take profit \$120,000 \(trailing 2%\)\./,
+    );
+
+    // Up: the stop follows (never back).
+    exchanged.length = 0;
+    PRICES.BTC = '110000';
+    await strategies.check(me.userId);
+    expect(exchanged.at(-1)!.action).toMatchObject({
+      grouping: 'positionTpsl',
+      orders: [
+        {
+          b: false,
+          r: true,
+          t: { trigger: { triggerPx: '107800', tpsl: 'sl' } },
+        },
+      ],
+    });
+    row = await prisma.perpsStrategy.findFirstOrThrow({
+      where: { userId: me.userId },
+    });
+    expect(row).toMatchObject({ peakPrice: '110000', currentStop: '107800' });
+    exchanged.length = 0;
+    PRICES.BTC = '109000';
+    await strategies.check(me.userId);
+    expect(exchanged).toHaveLength(0);
+
+    // Stopped out on Hyperliquid: done (the position watcher reports the result).
+    positions = [];
+    expect(await strategies.check(me.userId)).toBeNull();
+    row = await prisma.perpsStrategy.findFirstOrThrow({
+      where: { userId: me.userId },
+    });
+    expect(row.status).toBe('done');
+  });
+
+  it('fills a paper strategy at the mid price, closes it at its take profit, and places nothing', async () => {
+    const me = await account('hl-paper');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 's-1',
+            name: 'hyperliquid_create_strategy',
+            input: {
+              market: 'xyz:GOLD',
+              side: 'short',
+              trigger: 'below',
+              triggerPrice: '2600',
+              sizeUsd: '520',
+              leverage: 3,
+              stopLoss: '2700',
+              takeProfit: '2400',
+              paper: true,
+            },
+          },
+        ],
+      },
+      'Set, on paper.',
+    ];
+    // Paper needs no trading rules.
+    await c.send(id, 'Practise shorting gold below 2600');
+    const [, reply] = await c.settled(id, 2);
+    expect(output(reply, 'hyperliquid_create_strategy')).toMatchObject({
+      status: 'active',
+      strategy: expect.arrayContaining([
+        expect.stringMatching(/^Paper: nothing is placed/),
+      ]),
+    });
+    const strategies = app.get(PerpsStrategies);
+    PRICES['xyz:GOLD'] = '2600';
+    await strategies.check(me.userId);
+    PRICES['xyz:GOLD'] = '2390';
+    expect(await strategies.check(me.userId)).toBeNull();
+    expect(exchanged).toHaveLength(0);
+    const row = await prisma.perpsStrategy.findFirstOrThrow({
+      where: { userId: me.userId },
+    });
+    expect(row).toMatchObject({
+      status: 'done',
+      paper: true,
+      entryPrice: '2600',
+      exitPrice: '2390',
+      pnlUsd: '42.00',
+      note: 'take profit',
+    });
+    const thread = await c.settled(id, 4);
+    expect(thread[2].parts[0].text).toMatch(
+      /^📝 Paper: xyz:GOLD fell to \$2,600, so my paper strategy opened a short worth \$520\.00/,
+    );
+    expect(thread[3].parts[0].text).toBe(
+      '📝 Paper: my short on xyz:GOLD closed at $2,390 (take profit). Result: +$42.00 before fees, from $2,600.',
+    );
+  });
+
+  it('asks once for a strategy when the user chose "ask", and lists and cancels it in the app', async () => {
+    const me = await account('hl-strategy-ask');
+    await http()
+      .put(`/integrations/hyperliquid/rules/${me.agentId}`)
+      .auth(me.token, { type: 'bearer' })
+      .send(ASK_RULES)
+      .expect(200);
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 's-1',
+            name: 'hyperliquid_create_strategy',
+            input: {
+              market: 'BTC',
+              side: 'long',
+              trigger: 'below',
+              triggerPrice: '95000',
+              sizeUsd: '500',
+              leverage: 5,
+              stopLoss: '93000',
+            },
+          },
+        ],
+      },
+      'Approve it above.',
+    ];
+    await c.send(id, 'Buy the dip at 95k');
+    const [, reply] = await c.settled(id, 2);
+    const card = output(reply, 'hyperliquid_create_strategy')!;
+    expect(card).toMatchObject({
+      status: 'pending',
+      title: 'Strategy: long BTC below $95,000',
+    });
+    expect(card.detail).toContain('Stop loss: $93,000');
+    expect(
+      await prisma.perpsStrategy.count({ where: { userId: me.userId } }),
+    ).toBe(0);
+
+    answers = ['Set.'];
+    await c.approve(id, card.approvalId as string);
+    await c.settled(id, 3);
+    const { body } = await http()
+      .get('/integrations/hyperliquid/strategies')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(body.strategies).toMatchObject([
+      {
+        market: 'BTC',
+        side: 'long',
+        trigger: 'below',
+        triggerPrice: 95000,
+        stopLoss: 93000,
+        paper: false,
+        status: 'active',
+      },
+    ]);
+    await http()
+      .post(
+        `/integrations/hyperliquid/strategies/${body.strategies[0].id}/cancel`,
+      )
+      .auth(me.token, { type: 'bearer' })
+      .expect(200)
+      .expect(({ body: cancelled }) =>
+        expect(cancelled).toMatchObject({
+          cancelled: true,
+          status: 'cancelled',
+        }),
+      );
+    expect(await app.get(PerpsStrategies).check(me.userId)).toBeNull();
   });
 
   it("lets the user open a position themselves in the app, with no agent's rules", async () => {

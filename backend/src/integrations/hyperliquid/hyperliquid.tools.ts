@@ -4,14 +4,31 @@ import { Can } from '@nestjs/authorization';
 import { ApprovalsService } from '../../tools/approvals.service.js';
 import { currentReply } from '../../tools/reply-context.js';
 import { objectSchema } from '../../tools/tool-schema.js';
-import { IntegrationTools } from '../integration-tools.js';
+import { IntegrationTools, ToolInputError } from '../integration-tools.js';
 import { marketMatches, type PerpMarket } from './hyperliquid-markets.js';
 import {
   Hyperliquid,
   VENUE,
   type OpenPositionInput,
 } from './hyperliquid.service.js';
-import { MARGIN_MODES, SIDES } from './perps-rules.js';
+import { AUTONOMY, MARGIN_MODES, SIDES } from './perps-rules.js';
+import { PerpsRulesService } from './perps-rules.service.js';
+import {
+  DEFAULT_CANDLES,
+  INTERVALS,
+  MAX_CANDLES,
+  summarize,
+  type Interval,
+} from './hyperliquid-candles.js';
+import { PerpsStrategies } from './perps-strategies.js';
+import {
+  MAX_WAIT_DAYS,
+  TRAIL_MAX,
+  TRAIL_MIN,
+  TRIGGERS,
+  type StrategyInput,
+} from './perps-strategy.js';
+import { PerpsWatcher } from './perps-watch.js';
 
 const MARKET = {
   type: 'string',
@@ -85,6 +102,7 @@ type RulesInput = {
   requireStopLoss?: boolean;
   maxLossPerTradeUsd?: string;
   strategy?: string;
+  autonomy?: string;
 };
 
 const RULES = objectSchema<RulesInput>(
@@ -145,8 +163,68 @@ const RULES = objectSchema<RulesInput>(
         'Optional: how the user wants the agent to trade, in their words (when to enter, take profit, timeframes…). For the agent to follow; not enforced in code.',
       maxLength: 2000,
     },
+    autonomy: {
+      type: 'string',
+      enum: AUTONOMY,
+      description:
+        '"autopilot" (the default: you open positions and start strategies within the rules on your own) or "ask" (each waits for the user\'s approval). Only if the user said which.',
+    },
   },
   [],
+);
+
+const STRATEGY = objectSchema<StrategyInput>(
+  {
+    market: MARKET,
+    side: {
+      type: 'string',
+      enum: ['long', 'short'],
+      description: 'The position to open when it fires',
+    },
+    trigger: {
+      type: 'string',
+      enum: TRIGGERS,
+      description:
+        '"above": fire when the price rises to triggerPrice or higher (a breakout); "below": when it falls to it or lower (a dip). The price must not be there yet.',
+    },
+    triggerPrice: {
+      type: 'string',
+      description: 'The price level, e.g. "95000"',
+      maxLength: 20,
+    },
+    sizeUsd: {
+      type: 'string',
+      description:
+        'What the position is worth in USD when it opens (size × price, not the margin), e.g. "500"',
+      maxLength: 20,
+    },
+    leverage: { type: 'integer', description: 'Leverage, a whole number' },
+    takeProfit: {
+      type: 'string',
+      description: 'Optional: the take profit price',
+      maxLength: 20,
+    },
+    stopLoss: {
+      type: 'string',
+      description:
+        "The stop loss price. Required when the user's rules say so, unless trailPercent is given (it sets one).",
+      maxLength: 20,
+    },
+    trailPercent: {
+      type: 'number',
+      description: `Optional trailing stop: the stop follows the best price by this percent (${TRAIL_MIN} to ${TRAIL_MAX}) and never moves back. With a stopLoss too, the tighter of the two to start.`,
+    },
+    paper: {
+      type: 'boolean',
+      description:
+        'Paper trading: filled on paper at the mid price, nothing placed, results before fees. When the user asks to practise or test a strategy.',
+    },
+    expiresInHours: {
+      type: 'number',
+      description: `How long it waits for its trigger, in hours. ${MAX_WAIT_DAYS} days if not given.`,
+    },
+  },
+  ['market', 'side', 'trigger', 'triggerPrice', 'sizeUsd', 'leverage'],
 );
 
 /**
@@ -181,7 +259,16 @@ export class HyperliquidTools {
     private readonly hyperliquid: Hyperliquid,
     private readonly approvals: ApprovalsService,
     private readonly runner: IntegrationTools,
+    private readonly rules: PerpsRulesService,
+    private readonly watcher: PerpsWatcher,
+    private readonly strategies: PerpsStrategies,
   ) {}
+
+  /** Whether the agent acts on its own (autopilot, the default) or asks each time. */
+  private async autopilot(userId: string, agentId: string) {
+    const rules = await this.rules.get(userId, agentId, VENUE);
+    return rules?.autonomy !== 'ask';
+  }
 
   @AgentFunction({
     name: 'hyperliquid_markets',
@@ -284,6 +371,51 @@ export class HyperliquidTools {
   }
 
   @AgentFunction({
+    name: 'hyperliquid_candles',
+    description:
+      "A Hyperliquid market's price history (candles), shown to the user as a chart, and what it says, worked out in code: the change over the period, its high and low, the recent high and low (the last 20 candles: levels to break out above or buy dips near), the trend (closes against their 20 and 50 candle averages), ATR (how far a candle normally moves, in price and %), and stops 1.5 ATR from the last close for a long or a short (outside the normal noise). Read it before proposing a strategy or a stop: base levels and stops on these numbers, never on a guess. 1h candles suit most trades; 15m for quick ones, 4h or 1d for swings.",
+    inputSchema: objectSchema<{
+      market: string;
+      interval?: Interval;
+      count?: number;
+    }>(
+      {
+        market: MARKET,
+        interval: {
+          type: 'string',
+          enum: INTERVALS,
+          description: 'Candle length: 5m, 15m, 1h (default), 4h or 1d',
+        },
+        count: {
+          type: 'integer',
+          description: `How many candles, 20 to ${MAX_CANDLES}. ${DEFAULT_CANDLES} if not given.`,
+        },
+      },
+      ['market'],
+    ),
+  })
+  candles(
+    input: { market: string; interval?: Interval; count?: number },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('hyperliquid_candles', ctx, async () => {
+      const found = await this.hyperliquid.candles(
+        input.market,
+        input.interval ?? '1h',
+        input.count ?? DEFAULT_CANDLES,
+      );
+      return {
+        shown:
+          "The user sees these candles as a chart in the chat. Don't list prices from it: say what matters (the trend, the levels, how much it moves) in a line or two.",
+        venue: VENUE,
+        venueName: 'Hyperliquid',
+        ...found,
+        summary: summarize(found.candles),
+      };
+    });
+  }
+
+  @AgentFunction({
     name: 'hyperliquid_order_book',
     description:
       "A Hyperliquid market's order book now, shown to the user as a card: the best 10 bids and asks (price, size, number of orders).",
@@ -317,7 +449,7 @@ export class HyperliquidTools {
   @AgentFunction({
     name: 'hyperliquid_open_position',
     description:
-      'Asks the user to approve opening (or adding to) a long or short on Hyperliquid: at market now, or a limit entry (limitPrice); with leverage, and optional take profit and stop loss. It must fit the trading rules the user set for this agent (markets, sides, leverage, sizes, open positions, daily loss, stop loss); a refusal says which rule, so change the ask or tell the user, never work around it. They see a card with the size, value, margin, liquidation price, TP/SL and their rules. Only what the user asked for, or what their strategy calls for. It answers "pending"; once approved it opens, checked again at the price then, and you are told the fill. makbots watches it and posts here when it closes or nears liquidation.',
+      'Opens (or adds to) a long or short on Hyperliquid: at market now, or a limit entry (limitPrice); with leverage, and optional take profit and stop loss. It must fit the trading rules the user set for this agent (markets, sides, leverage, sizes, open positions, daily loss, stop loss); a refusal says which rule, so change the ask or tell the user, never work around it. On autopilot (the rules\' autonomy, the default) it opens at once and answers with the fill; when the user chose "ask", they see a card to approve (size, value, margin, liquidation price, TP/SL, their rules) and it answers "pending", then opens once approved, checked again at the price then. Only what the user asked for, or what their strategy calls for. makbots watches it and posts here when it closes or nears liquidation. For an entry at a price later (a breakout, a dip) use hyperliquid_create_strategy.',
     inputSchema: OPEN,
   })
   open(input: OpenPositionInput, ctx: AgentFunctionContext) {
@@ -328,6 +460,12 @@ export class HyperliquidTools {
         reply.agentId,
         input,
       );
+      if (await this.autopilot(reply.userId, reply.agentId))
+        return {
+          autopilot:
+            'Opened on autopilot, within the rules: tell the user what filled.',
+          ...(await this.watcher.open(reply, review.input)),
+        };
       return this.approvals.request(reply, {
         toolCallId: ctx.toolCallId,
         toolName: 'hyperliquid_open_position',
@@ -335,6 +473,79 @@ export class HyperliquidTools {
         title: review.title,
         detail: review.detail,
       });
+    });
+  }
+
+  @AgentFunction({
+    name: 'hyperliquid_create_strategy',
+    description:
+      'Sets up a rule-based strategy on Hyperliquid that runs while the user is away: when the market\'s price rises above (or falls below) a level, makbots opens the position in code within the rules (checked again then), with its take profit and stop loss on Hyperliquid, and an optional trailing stop it moves as the price goes. Paper mode fills it on paper instead. It fires once. On autopilot it starts at once; when the user chose "ask", they approve it once on a card (that approval covers its fill). Checked now against the rules and the account, as if it opened at the level. You post here when it fires, fills, fails, closes on paper or expires. Use it for "buy BTC if it breaks 100k", "short ETH if it loses 3,000", "test a strategy on paper". Before setting one, read hyperliquid_candles: put the level at a real one (a recent high to break, a recent low to buy near) and the stop at least about 1.5 ATR away (its stopForLong / stopForShort), not a tight guess. A refusal says what\'s wrong and how to fix it, with the price now: tell the user that, with its numbers, without restating the rule another way.',
+    inputSchema: STRATEGY,
+  })
+  createStrategy(input: StrategyInput, ctx: AgentFunctionContext) {
+    return this.runner.run('hyperliquid_create_strategy', ctx, async () => {
+      const reply = currentReply();
+      const review = await this.strategies.review(
+        reply.userId,
+        reply.agentId,
+        input,
+      );
+      if (await this.autopilot(reply.userId, reply.agentId))
+        return this.strategies.start(reply, review.input);
+      return this.approvals.request(reply, {
+        toolCallId: ctx.toolCallId,
+        toolName: 'hyperliquid_create_strategy',
+        input: review.input as object,
+        title: review.title,
+        detail: review.detail,
+      });
+    });
+  }
+
+  @AgentFunction({
+    name: 'hyperliquid_strategies',
+    description:
+      "This agent's strategies on Hyperliquid, newest first: each one's id, market, side, trigger, size, leverage, stops, paper or live, status (active: waiting for its trigger; open: filled and managed; done, failed, cancelled, expired), the fill, the stop now, and a paper one's result.",
+    inputSchema: objectSchema<Record<string, never>>({}, []),
+  })
+  listStrategies(_input: Record<string, never>, ctx: AgentFunctionContext) {
+    return this.runner.run('hyperliquid_strategies', ctx, async () => {
+      const reply = currentReply();
+      return {
+        strategies: await this.strategies.list(reply.userId, reply.agentId),
+      };
+    });
+  }
+
+  @AgentFunction({
+    name: 'hyperliquid_cancel_strategy',
+    description:
+      "Cancels one of this agent's strategies by its id (from hyperliquid_strategies), at once: one waiting for its trigger stops; a paper position closes at the price now; a live one stops trailing (the position and its stop loss stay: close it with hyperliquid_close_position).",
+    inputSchema: objectSchema<{ strategyId: string }>(
+      {
+        strategyId: {
+          type: 'string',
+          description: "The strategy's id",
+          maxLength: 40,
+        },
+      },
+      ['strategyId'],
+    ),
+  })
+  cancelStrategy(input: { strategyId: string }, ctx: AgentFunctionContext) {
+    return this.runner.run('hyperliquid_cancel_strategy', ctx, async () => {
+      const reply = currentReply();
+      try {
+        return await this.strategies.cancel(
+          reply.userId,
+          input.strategyId,
+          reply.agentId,
+        );
+      } catch {
+        throw new ToolInputError(
+          'No strategy of yours has that id: list them with hyperliquid_strategies.',
+        );
+      }
     });
   }
 

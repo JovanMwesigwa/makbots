@@ -1,11 +1,18 @@
 /**
  * The user's rules for an agent's perpetuals trading, checked in code: what
  * they allow, and every way a position asked for breaks them, in words.
- * Nothing here has a default: the user sets each one (PerpsRules).
+ * Nothing here has a default but autonomy (autopilot): the user sets each
+ * one (PerpsRules).
  */
 
 export const SIDES = ['both', 'long', 'short'] as const;
 export const MARGIN_MODES = ['cross', 'isolated'] as const;
+/**
+ * autopilot: the agent opens positions and starts strategies within the
+ * rules on its own; ask: each one waits for the user's approval.
+ */
+export const AUTONOMY = ['autopilot', 'ask'] as const;
+export type Autonomy = (typeof AUTONOMY)[number];
 
 export interface PerpsRulesData {
   markets: string[];
@@ -20,6 +27,7 @@ export interface PerpsRulesData {
   maxLossPerTradeUsd: string | null;
   strategy: string | null;
   paused: boolean;
+  autonomy: Autonomy;
 }
 
 /** A position the agent asks to open (or add to), priced. */
@@ -156,6 +164,9 @@ export function rulesInWords(rules: PerpsRulesData): string[] {
       ? [`A trade: lose at most $${rules.maxLossPerTradeUsd} at its stop loss`]
       : []),
     ...(rules.strategy ? [`Strategy: ${rules.strategy}`] : []),
+    rules.autonomy === 'ask'
+      ? 'Autonomy: ask first (every new position and strategy waits for approval)'
+      : 'Autonomy: autopilot (opens positions and starts strategies within these rules on its own)',
     ...(rules.paused ? ['Paused: no new positions'] : []),
   ];
 }
@@ -176,6 +187,7 @@ export function checkRules(input: {
   maxLossPerTradeUsd?: unknown;
   strategy?: unknown;
   paused?: unknown;
+  autonomy?: unknown;
 }): { rules?: PerpsRulesData; problems: string[] } {
   const problems: string[] = [];
   const markets = Array.isArray(input.markets)
@@ -187,6 +199,12 @@ export function checkRules(input: {
     problems.push('Sides must be "both", "long" or "short".');
   if (!MARGIN_MODES.includes(input.marginMode as never))
     problems.push('Margin must be "cross" or "isolated".');
+  if (
+    input.autonomy !== undefined &&
+    input.autonomy !== null &&
+    !AUTONOMY.includes(input.autonomy as never)
+  )
+    problems.push('Autonomy must be "autopilot" or "ask".');
   const lev = Number(input.maxLeverage);
   if (!Number.isInteger(lev) || lev < 1 || lev > 100)
     problems.push('Most leverage must be a whole number from 1 to 100.');
@@ -252,6 +270,7 @@ export function checkRules(input: {
       maxLossPerTradeUsd: maxLossPerTradeUsd || null,
       strategy,
       paused: input.paused === true,
+      autonomy: input.autonomy === 'ask' ? 'ask' : 'autopilot',
     },
   };
 }
@@ -272,6 +291,7 @@ export const RULE_NAMES: Record<keyof RulesDraft, string> = {
   requireStopLoss: 'whether a stop loss is required',
   maxLossPerTradeUsd: 'most to lose a trade (optional)',
   strategy: 'strategy (optional)',
+  autonomy: 'autopilot or ask first',
 };
 
 /** What the agent gave, keeping only fields in a valid form (the rest are the user's to fill in). */
@@ -317,6 +337,8 @@ export function draftRules(input: Parameters<typeof checkRules>[0]): {
     draft.requireStopLoss = input.requireStopLoss;
   if (typeof input.strategy === 'string' && input.strategy.trim())
     draft.strategy = input.strategy.trim().slice(0, 2000);
+  if (AUTONOMY.includes(input.autonomy as never))
+    draft.autonomy = input.autonomy as Autonomy;
   const required: (keyof RulesDraft)[] = [
     'markets',
     'sides',

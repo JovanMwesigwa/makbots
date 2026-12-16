@@ -2,12 +2,14 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { ChevronRightIcon } from "lucide-react"
+import { useQuery } from "@tanstack/react-query"
+import { ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react"
 
 import { AppMark } from "@/components/apps/apps-catalog"
 import { AccountSummary, SideBadge } from "@/components/apps/perps"
-import type { PerpAccount, PerpBook } from "@/lib/api/types"
+import type { CandleBar, CandleSummary, PerpAccount, PerpBook } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
+import { useTRPC } from "@/trpc/client"
 
 /*
  * Cards for what a trading app's read-only tools answer: market quotes, an
@@ -52,6 +54,20 @@ export function bookOf(output: unknown): BookAnswer | null {
   const o = output as Answer
   return o?.shown && typeof o.venue === "string" && typeof o.market === "string" && Array.isArray(o.bids) && Array.isArray(o.asks)
     ? (o as unknown as BookAnswer)
+    : null
+}
+
+export type CandlesAnswer = Venue & { market: string; interval: string; candles: CandleBar[]; summary: CandleSummary | null }
+
+export function candlesOf(output: unknown): CandlesAnswer | null {
+  const o = output as Answer
+  return o?.shown &&
+    typeof o.venue === "string" &&
+    typeof o.market === "string" &&
+    typeof o.interval === "string" &&
+    Array.isArray(o.candles) &&
+    o.candles.length > 1
+    ? (o as unknown as CandlesAnswer)
     : null
 }
 
@@ -469,6 +485,367 @@ export function AccountCard({ account: answer }: { account: AccountAnswer }) {
               </>
             )}
           </div>
+        )}
+      </div>
+    </Panel>
+  )
+}
+
+// ---- Candles ----
+
+const CHART_H = 168
+const BAR_W = 10
+/** The fewest candles a zoom shows, and how much one step zooms. */
+const MIN_VISIBLE = 12
+const ZOOM_STEP = 1.25
+const INTERVALS = ["5m", "15m", "1h", "4h", "1d"] as const
+type Interval = (typeof INTERVALS)[number]
+
+/** Where a price sits on the chart, from the top (0) to the bottom (CHART_H). */
+const yOf = (price: number, low: number, high: number) => ((high - price) / (high - low || 1)) * CHART_H
+
+/** A candle's time, short: the hour for intraday candles, the day for daily ones. */
+function timeText(t: number, interval: string) {
+  const d = new Date(t)
+  return interval === "1d"
+    ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+}
+
+/** A level across the chart (a recent high or low), with its price at the right edge; hidden when out of view. */
+function Level({ price, low, high, label }: { price: number; low: number; high: number; label: string }) {
+  if (price < low || price > high) return null
+  const top = (yOf(price, low, high) / CHART_H) * 100
+  return (
+    <div className="pointer-events-none absolute inset-x-0" style={{ top: `${top}%` }}>
+      <div className="border-t border-dashed border-g-4/70" />
+      <span className="absolute right-1 -translate-y-1/2 rounded-(--g-r-tiny) bg-background/90 px-1 text-[10.5px] leading-4 text-g-3 tabular-nums">
+        {label} ${priceText(price)}
+      </span>
+    </div>
+  )
+}
+
+/** The visible window: [from, to) over the candles. */
+type View = { from: number; to: number }
+
+const clampView = (from: number, size: number, total: number): View => {
+  const n = Math.min(Math.max(Math.round(size), Math.min(MIN_VISIBLE, total)), total)
+  const start = Math.min(Math.max(Math.round(from), 0), total - n)
+  return { from: start, to: start + n }
+}
+
+function ChartButton({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="flex size-6 items-center justify-center rounded-(--g-r-2xs) text-g-3 outline-hidden transition-colors hover:bg-foreground/[0.06] hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-40 disabled:hover:bg-transparent"
+    >
+      {children}
+    </button>
+  )
+}
+
+/**
+ * The candles drawn to the card's width: green up, red down, wicks to the
+ * high and low, the 20-candle average over them. Zoom with a pinch,
+ * Ctrl/⌘ + wheel or the buttons; pan by dragging or a sideways swipe;
+ * hover for a candle's prices. A plain wheel still scrolls the chat.
+ */
+function CandleChart({
+  candles,
+  summary,
+  interval,
+}: {
+  candles: CandleBar[]
+  summary: CandleSummary | null
+  interval: string
+}) {
+  const total = candles.length
+  const [view, setView] = React.useState<View>({ from: 0, to: total })
+  const [hover, setHover] = React.useState<number | null>(null)
+  const box = React.useRef<HTMLDivElement>(null)
+  const drag = React.useRef<{ x: number; from: number } | null>(null)
+  // The view for event handlers (pointer and wheel), kept in step after each render.
+  const viewRef = React.useRef(view)
+  React.useLayoutEffect(() => {
+    viewRef.current = view
+  }, [view])
+
+  const size = view.to - view.from
+  /** The candle index under a point on screen. */
+  const indexAt = React.useCallback(
+    (clientX: number) => {
+      const rect = box.current?.getBoundingClientRect()
+      if (!rect?.width) return null
+      const v = viewRef.current
+      const i = v.from + Math.floor(((clientX - rect.left) / rect.width) * (v.to - v.from))
+      return Math.min(Math.max(i, v.from), v.to - 1)
+    },
+    [],
+  )
+  const zoom = React.useCallback(
+    (factor: number, anchor = 0.5) => {
+      const v = viewRef.current
+      const n = v.to - v.from
+      const next = n * factor
+      setView(clampView(v.from + (n - next) * anchor, next, total))
+    },
+    [total],
+  )
+
+  // Wheel: Ctrl/⌘ (and trackpad pinches, which send it) zooms at the pointer;
+  // a sideways swipe pans; anything else scrolls the chat as usual.
+  React.useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      const rect = el.getBoundingClientRect()
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        zoom(Math.exp(e.deltaY * 0.01), (e.clientX - rect.left) / rect.width)
+      } else if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        e.preventDefault()
+        const v = viewRef.current
+        const n = v.to - v.from
+        setView(clampView(v.from + (e.deltaX / rect.width) * n, n, total))
+      }
+    }
+    el.addEventListener("wheel", onWheel, { passive: false })
+    return () => el.removeEventListener("wheel", onWheel)
+  }, [zoom, total])
+
+  const shown = candles.slice(view.from, view.to)
+  const low = Math.min(...shown.map((k) => k.l))
+  const high = Math.max(...shown.map((k) => k.h))
+  const average = candles.map((_, i) =>
+    i >= 19 ? candles.slice(i - 19, i + 1).reduce((sum, k) => sum + k.c, 0) / 20 : null,
+  )
+  const path = average
+    .slice(view.from, view.to)
+    .map((v, i) => (v === null ? null : `${i * BAR_W + BAR_W / 2},${yOf(v, low, high).toFixed(2)}`))
+    .filter(Boolean)
+    .join(" L")
+  const picked = hover !== null ? candles[hover] : null
+  const zoomed = size < total
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex h-6 items-center gap-2 text-[11.5px] text-g-3 tabular-nums">
+        {picked ? (
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 truncate">
+            <span className="text-g-2">{timeText(picked.t, interval)}</span>
+            <span>O <span className="text-g-1">{priceText(picked.o)}</span></span>
+            <span>H <span className="text-g-1">{priceText(picked.h)}</span></span>
+            <span>L <span className="text-g-1">{priceText(picked.l)}</span></span>
+            <span>C <span className={picked.c >= picked.o ? "text-(--g-st-done-text)" : "text-(--g-danger)"}>{priceText(picked.c)}</span></span>
+          </span>
+        ) : (
+          <span className="truncate">
+            {timeText(shown[0].t, interval)} – {timeText(shown.at(-1)!.t, interval)}
+          </span>
+        )}
+        <span className="ml-auto flex shrink-0 items-center">
+          <ChartButton label="Zoom out" onClick={() => zoom(ZOOM_STEP)} disabled={!zoomed}>
+            <MinusIcon className="size-3.5" />
+          </ChartButton>
+          <ChartButton label="Zoom in" onClick={() => zoom(1 / ZOOM_STEP)} disabled={size <= Math.min(MIN_VISIBLE, total)}>
+            <PlusIcon className="size-3.5" />
+          </ChartButton>
+          <ChartButton label="Show all" onClick={() => setView({ from: 0, to: total })} disabled={!zoomed}>
+            <RotateCcwIcon className="size-3.5" />
+          </ChartButton>
+        </span>
+      </div>
+      <div
+        ref={box}
+        className={cn("relative touch-pan-y select-none", zoomed ? "cursor-grab active:cursor-grabbing" : "cursor-crosshair")}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          drag.current = { x: e.clientX, from: viewRef.current.from }
+          e.currentTarget.setPointerCapture(e.pointerId)
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current
+          const rect = box.current?.getBoundingClientRect()
+          if (d && rect?.width) {
+            const n = viewRef.current.to - viewRef.current.from
+            setView(clampView(d.from - ((e.clientX - d.x) / rect.width) * n, n, total))
+          }
+          setHover(indexAt(e.clientX))
+        }}
+        onPointerUp={() => (drag.current = null)}
+        onPointerCancel={() => (drag.current = null)}
+        onPointerLeave={() => {
+          if (!drag.current) setHover(null)
+        }}
+        onDoubleClick={() => setView({ from: 0, to: total })}
+      >
+        <svg
+          viewBox={`0 0 ${size * BAR_W} ${CHART_H}`}
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`Price chart: from ${priceText(shown[0].o)} to ${priceText(shown.at(-1)!.c)}`}
+          className="block h-42 w-full"
+        >
+          {hover !== null && hover >= view.from && hover < view.to && (
+            <line
+              x1={(hover - view.from) * BAR_W + BAR_W / 2}
+              x2={(hover - view.from) * BAR_W + BAR_W / 2}
+              y1={0}
+              y2={CHART_H}
+              stroke="var(--g-line-2)"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+          {shown.map((k, i) => {
+            const up = k.c >= k.o
+            const x = i * BAR_W
+            const top = yOf(Math.max(k.o, k.c), low, high)
+            const bottom = yOf(Math.min(k.o, k.c), low, high)
+            return (
+              <g key={k.t} className={up ? "text-(--g-st-done)" : "text-(--g-danger)"}>
+                <line
+                  x1={x + BAR_W / 2}
+                  x2={x + BAR_W / 2}
+                  y1={yOf(k.h, low, high)}
+                  y2={yOf(k.l, low, high)}
+                  stroke="currentColor"
+                  strokeWidth={1}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <rect x={x + 2} width={BAR_W - 4} y={top} height={Math.max(bottom - top, 0.8)} fill="currentColor" />
+              </g>
+            )
+          })}
+          {path && (
+            <path
+              d={`M${path}`}
+              fill="none"
+              stroke="var(--g-accent)"
+              strokeWidth={1.25}
+              strokeOpacity={0.7}
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+        </svg>
+        {summary && (
+          <>
+            <Level price={summary.recentHigh} low={low} high={high} label="Recent high" />
+            <Level price={summary.recentLow} low={low} high={high} label="Recent low" />
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const TREND = { up: "Up", down: "Down", sideways: "Sideways" } as const
+
+/**
+ * A market's price history as a chart, with what it says: the move, trend,
+ * levels, how far it normally moves, and stops outside that. Opens on the
+ * candles the agent read; another interval loads live ones.
+ */
+export function CandlesCard({ candles: answer }: { candles: CandlesAnswer }) {
+  const trpc = useTRPC()
+  const asked = answer.interval as Interval
+  const [interval, setInterval] = React.useState<Interval>(asked)
+  const live = useQuery({
+    ...trpc.hyperliquid.candles.queryOptions({ market: answer.market, interval, count: 150 }),
+    enabled: interval !== asked,
+  })
+  const data = interval === asked ? answer : (live.data ?? null)
+  const candles = data?.candles ?? []
+  const summary = data?.summary ?? null
+  const name = answer.venueName ?? answer.venue
+  const last = candles.at(-1)
+  const change = summary?.changePercent ?? (last ? ((last.c - candles[0].o) / candles[0].o) * 100 : null)
+
+  return (
+    <Panel
+      venue={answer.venue}
+      title={
+        <span className="flex items-center gap-1.5">
+          <MarketName market={answer.market} />
+          <span>· {name} perp</span>
+        </span>
+      }
+      aside={
+        <span role="radiogroup" aria-label="Candle length" className="flex gap-0.5">
+          {INTERVALS.map((i) => (
+            <button
+              key={i}
+              type="button"
+              role="radio"
+              aria-checked={i === interval}
+              onClick={() => setInterval(i)}
+              className={cn(
+                "rounded-(--g-r-2xs) px-1.5 py-0.5 text-[11.5px] outline-hidden transition-colors hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50",
+                i === interval ? "bg-background text-g-1 shadow-(--g-sh-seg-thumb) dark:bg-foreground/[0.12]" : "text-g-3",
+              )}
+            >
+              {i}
+            </button>
+          ))}
+        </span>
+      }
+      footer={
+        <>
+          <span>{interval === asked ? "Prices when asked" : "Live"} · line: 20-candle average · pinch or drag to zoom</span>
+          <FooterLink href={`/apps/${answer.venue}`}>Trade</FooterLink>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 p-4">
+        <div className="flex items-end justify-between gap-3">
+          <div className="flex min-w-0 flex-col">
+            <span className="t-meta text-g-3">Last close</span>
+            <span className="text-[22px] leading-7 font-semibold tracking-tight text-g-1 tabular-nums">
+              {last ? `$${priceText(last.c)}` : "—"}
+            </span>
+          </div>
+          <ChangePill value={change} />
+        </div>
+        {candles.length > 1 ? (
+          // Keyed by interval: another one starts zoomed out.
+          <CandleChart key={interval} candles={candles} summary={summary} interval={interval} />
+        ) : (
+          <div className="flex h-[calc(10.5rem+1.875rem)] items-center justify-center t-meta text-g-3">
+            {live.isError ? "Couldn't load these candles." : "Loading…"}
+          </div>
+        )}
+        {summary && (
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border/60 pt-3 sm:grid-cols-4">
+            <Figure
+              label="Trend"
+              value={summary.trend ? TREND[summary.trend] : "—"}
+              className={
+                summary.trend === "up"
+                  ? "text-(--g-st-done-text)"
+                  : summary.trend === "down"
+                    ? "text-(--g-danger)"
+                    : undefined
+              }
+            />
+            <Figure
+              label="Typical move"
+              value={summary.atr !== undefined ? `$${priceText(summary.atr)} · ${summary.atrPercent}%` : "—"}
+            />
+            <Figure
+              label="Stop for a long"
+              value={summary.stopForLong !== undefined ? `$${priceText(summary.stopForLong)}` : "—"}
+            />
+            <Figure
+              label="Stop for a short"
+              value={summary.stopForShort !== undefined ? `$${priceText(summary.stopForShort)}` : "—"}
+            />
+          </dl>
         )}
       </div>
     </Panel>

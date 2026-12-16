@@ -12,6 +12,13 @@ import { Wallets } from '../wallet/wallet.client.js';
 import { DappWallets } from '../wallets/dapp-wallets.js';
 import { HyperliquidApi } from './hyperliquid.api.js';
 import {
+  DEFAULT_CANDLES,
+  INTERVAL_MS,
+  MAX_CANDLES,
+  type Candle,
+  type Interval,
+} from './hyperliquid-candles.js';
+import {
   assetIdOf,
   dexOf,
   liquidationEstimate,
@@ -598,6 +605,11 @@ export class Hyperliquid {
     return markets;
   }
 
+  /** Drops an exchange's cached markets, so the next read has prices now (a strategy firing). */
+  forgetMarkets(dex = '') {
+    this.marketCache.delete(dex);
+  }
+
   /** One market by name ("BTC", "xyz:GOLD"; case aside), or a refusal saying what's close. */
   async market(name: string): Promise<PerpMarket> {
     const wanted = name.trim();
@@ -649,6 +661,31 @@ export class Hyperliquid {
           `${m.name} (${m.dex ? names.get(m.dex) : 'main exchange'}, ${priceWords(m.midPx ?? m.markPx)}, ${usd(m.dayVolumeUsd ?? 0)} traded in 24h)`,
       )
       .join('; ');
+  }
+
+  /** A market's last `count` candles of an interval, oldest first, with what they say (summarize). */
+  async candles(name: string, interval: Interval, count = DEFAULT_CANDLES) {
+    const market = await this.market(name);
+    const n = Math.min(Math.max(Math.floor(count), 20), MAX_CANDLES);
+    const endTime = Date.now();
+    const raw = await this.call(() =>
+      this.api.info().candleSnapshot({
+        coin: market.name,
+        interval,
+        // One more than asked: the current candle is still forming.
+        startTime: endTime - (n + 1) * INTERVAL_MS[interval],
+        endTime,
+      }),
+    );
+    const candles: Candle[] = raw.slice(-n).map((k) => ({
+      t: k.t,
+      o: Number(k.o),
+      h: Number(k.h),
+      l: Number(k.l),
+      c: Number(k.c),
+      v: Number(k.v),
+    }));
+    return { market: market.name, interval, candles };
   }
 
   /** The order book's best levels on a market. */
@@ -947,6 +984,29 @@ export class Hyperliquid {
     return { input: approval, title: card.title, detail: card.detail };
   }
 
+  /** Whether a position could open now (the rules, the market, the account), without opening it: refused in words if not. */
+  async checkOpen(
+    userId: string,
+    agentId: string | null,
+    input: OpenPositionInput,
+  ): Promise<void> {
+    await this.prepareOpen(userId, agentId, input);
+  }
+
+  /** Each market's mid price now on an exchange ("" the main one), fresh (not cached): for strategies' triggers. */
+  async mids(dex = ''): Promise<Map<string, number>> {
+    const found = await this.call(() =>
+      this.api.info().allMids(dex ? { dex } : undefined),
+    );
+    const mids = new Map<string, number>();
+    for (const [coin, px] of Object.entries(found)) {
+      const name = dex && !coin.includes(':') ? `${dex}:${coin}` : coin;
+      const n = Number(px);
+      if (n > 0) mids.set(name, n);
+    }
+    return mids;
+  }
+
   /** Opens a position the user asked for in the app (they are the approver): checked, then opened. */
   async openByUser(userId: string, input: OpenPositionInput) {
     const review = await this.reviewOpen(userId, null, input);
@@ -1021,6 +1081,8 @@ export class Hyperliquid {
       return {
         status: 'opened',
         position: `${side} ${filled.totalSz} ${market.name}`,
+        filledSize: Number(filled.totalSz),
+        filledPrice: Number(filled.avgPx),
         averagePrice: priceWords(Number(filled.avgPx)),
         leverage: `${leverage}x ${marginMode}`,
         ...(p.takeProfit !== undefined && {
