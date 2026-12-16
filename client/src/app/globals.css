@@ -88,6 +88,9 @@
   /* sizes */
   --g-shell-gutter: 16px;
   --g-chat-measure: 720px;
+  /* Messages in a chat (yours and the agents'): .t-chat */
+  --g-chat-size: 14px;
+  --g-chat-leading: 20px;
   --g-set-col: 1000px;
 
   /* motion */
@@ -1199,6 +1202,15 @@ button[data-slot="input-group-button"]:disabled {
   }
 }
 
+/* Chat messages, yours and the agents': a touch smaller and tighter than
+   reading text. Unlayered, so it wins over a bubble's own text size. */
+.t-chat {
+  font-weight: var(--g-w-regular);
+  font-size: var(--g-chat-size);
+  line-height: var(--g-chat-leading);
+  letter-spacing: -0.006em;
+}
+
 /* ---------- 6. Desktop app density ----------
    The desktop app marks every page (html[data-desktop], from its window's
    start-up script). There, makbots is set like a native app: smaller type
@@ -1212,6 +1224,8 @@ html[data-desktop] {
   --text-lg: 15px;
   --g-shell-gutter: 8px;
   --g-chat-measure: 680px;
+  --g-chat-size: 12.5px;
+  --g-chat-leading: 18px;
 }
 html[data-desktop] .t-display-sm {
   font-size: 20px;

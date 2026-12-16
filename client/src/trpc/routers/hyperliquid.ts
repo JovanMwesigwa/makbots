@@ -1,6 +1,14 @@
 import { z } from "zod"
 
-import type { AgentPerpsRules, PerpAccount, PerpBook, PerpExchange, PerpMarket, PerpsRules } from "@/lib/api/types"
+import type {
+  AgentPerpsRules,
+  PerpAccount,
+  PerpBook,
+  PerpExchange,
+  PerpMarket,
+  PerpsRules,
+  PerpsStrategy,
+} from "@/lib/api/types"
 import { backend } from "@/server/backend"
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 
@@ -21,6 +29,7 @@ const RULES = z.object({
   maxLossPerTradeUsd: z.string().regex(USD).nullable(),
   strategy: z.string().max(2000).nullable(),
   paused: z.boolean(),
+  autonomy: z.enum(["autopilot", "ask"]),
 })
 
 /** The user's Hyperliquid account: positions and orders, closing by hand, and each agent's trading rules. */
@@ -75,6 +84,19 @@ export const hyperliquidRouter = createTRPCRouter({
       method: "DELETE",
       token: ctx.accessToken,
     }),
+  ),
+
+  /** GET /integrations/hyperliquid/strategies: the strategies agents set up, newest first. */
+  strategies: protectedProcedure.query(({ ctx }) =>
+    backend<{ strategies: PerpsStrategy[] }>("/integrations/hyperliquid/strategies", { token: ctx.accessToken }),
+  ),
+
+  /** POST /integrations/hyperliquid/strategies/:id/cancel */
+  cancelStrategy: protectedProcedure.input(z.object({ id: z.uuid() })).mutation(({ ctx, input }) =>
+    backend<{ cancelled: boolean; status: string; note?: string }>(
+      `/integrations/hyperliquid/strategies/${input.id}/cancel`,
+      { method: "POST", token: ctx.accessToken },
+    ),
   ),
 
   /** POST /integrations/hyperliquid/pause: no new positions for any agent (or again allowed). */

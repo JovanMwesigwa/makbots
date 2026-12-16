@@ -13,7 +13,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator';
-import { MARGIN_MODES, SIDES } from '../perps-rules.js';
+import { AUTONOMY, MARGIN_MODES, SIDES } from '../perps-rules.js';
 
 const USD = /^\d+(\.\d{1,2})?$/;
 const USD_MESSAGE = 'must be an amount in USD, like 500 or 12.50';
@@ -68,6 +68,11 @@ export class PerpsRulesDto {
   @IsOptional()
   @IsBoolean()
   paused?: boolean;
+
+  /** autopilot (the default) or ask: whether new positions and strategies wait for approval. */
+  @IsOptional()
+  @IsIn(AUTONOMY)
+  autonomy?: (typeof AUTONOMY)[number];
 }
 
 /** POST /integrations/hyperliquid/pause — pause (or resume) new positions for every agent. */

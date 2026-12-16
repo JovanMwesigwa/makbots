@@ -4,7 +4,12 @@ import { inngest } from '../../inngest/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { TradeOrdersService } from '../../trading/trade-orders.service.js';
 import { priceWords, usd } from './hyperliquid-markets.js';
-import { Hyperliquid, VENUE, type PerpAccount } from './hyperliquid.service.js';
+import {
+  Hyperliquid,
+  VENUE,
+  type OpenPositionApproval,
+  type PerpAccount,
+} from './hyperliquid.service.js';
 
 export const PERPS_WATCH = 'perps/watch';
 
@@ -60,6 +65,48 @@ export class PerpsWatcher {
     private readonly orders: TradeOrdersService,
     private readonly queue: PerpsWatchQueue,
   ) {}
+
+  /**
+   * Opens a position for an agent (approved, on autopilot, or a strategy
+   * firing) and watches it. Opened but not watched still counts as opened.
+   */
+  async open(
+    target: Pick<
+      PerpsPosition,
+      'organisationId' | 'userId' | 'conversationId'
+    > & { agentId: string },
+    approved: OpenPositionApproval,
+  ) {
+    const opened = await this.hyperliquid.open(
+      target.userId,
+      target.agentId,
+      approved,
+    );
+    const watched = await this.track({
+      organisationId: target.organisationId,
+      userId: target.userId,
+      agentId: target.agentId,
+      conversationId: target.conversationId,
+      market: approved.market,
+      side: approved.order.side,
+      waiting: opened.status === 'waiting',
+    }).then(
+      () => true,
+      (error: unknown) => {
+        this.logger.error(
+          `Opened ${approved.market} but couldn't watch it: ${String(error)}`,
+        );
+        return false;
+      },
+    );
+    return {
+      ...opened,
+      ...(watched && {
+        watching:
+          "You'll post in this chat when it closes or nears liquidation.",
+      }),
+    };
+  }
 
   /** Records a position an agent opened (or a limit entry waiting to), and makes sure it's watched. */
   async track(

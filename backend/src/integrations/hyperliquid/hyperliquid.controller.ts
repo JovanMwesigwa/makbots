@@ -25,6 +25,7 @@ import {
 import { HYPERLIQUID } from './hyperliquid.integration.js';
 import { Hyperliquid, VENUE } from './hyperliquid.service.js';
 import { PerpsRulesService } from './perps-rules.service.js';
+import { PerpsStrategies } from './perps-strategies.js';
 import { BadRequestException } from '@nestjs/common';
 
 /**
@@ -38,6 +39,7 @@ export class HyperliquidController {
   constructor(
     private readonly hyperliquid: Hyperliquid,
     private readonly rules: PerpsRulesService,
+    private readonly strategies: PerpsStrategies,
   ) {}
 
   /** The account now (null without a Privy wallet). */
@@ -101,6 +103,22 @@ export class HyperliquidController {
     @Param('agentId', ParseUUIDPipe) agentId: string,
   ) {
     return { rules: await this.rules.set(user.id, agentId, VENUE, null) };
+  }
+
+  /** The strategies agents set up for the user, newest first. */
+  @Get('strategies')
+  async strategiesList(@CurrentUser() user: PublicUser) {
+    return { strategies: await this.strategies.list(user.id) };
+  }
+
+  /** Cancels a strategy (a paper position closes at the price now; a live one stops trailing). */
+  @Post('strategies/:id/cancel')
+  @HttpCode(200)
+  cancelStrategy(
+    @CurrentUser() user: PublicUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.words(() => this.strategies.cancel(user.id, id));
   }
 
   /** Pauses (or resumes) new positions for every agent. */

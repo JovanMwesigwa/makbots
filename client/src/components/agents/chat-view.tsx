@@ -55,7 +55,13 @@ import { WalletLimits } from "@/components/agents/wallet-limits";
 import { EmailApproval, draftOf } from "@/components/agents/email-approval";
 import { CalendarOffer, offerOf } from "@/components/agents/calendar-offer";
 import { ScheduleProposal, proposalOf } from "@/components/agents/schedule-proposal";
-import { RulesProposal, rulesProposalOf } from "@/components/agents/perps-cards";
+import {
+  RulesProposal,
+  rulesProposalOf,
+  StrategyCard,
+  strategyProposalOf,
+  strategyStartedOf,
+} from "@/components/agents/perps-cards";
 import {
   AccountCard,
   BookCard,
@@ -241,7 +247,7 @@ export function ChatView({
           <FollowLatest lastUserId={lastUserId} viewportId={viewportId} />
           <MessageScroller className="flex-1">
             <MessageScrollerViewport id={viewportId}>
-              <MessageScrollerContent className="mx-auto flex w-full max-w-(--g-chat-measure) flex-col gap-6 px-4 pt-8 pb-44">
+              <MessageScrollerContent className="mx-auto flex w-full max-w-(--g-chat-measure) flex-col gap-5 px-4 pt-8 pb-44">
                 {messages.map((message, index) => (
                   // History staggers in on open; new messages rise in at once.
                   <ThreadItem
@@ -525,7 +531,7 @@ function UserMessage({
     <Message align="end">
       <MessageContent>
         <Bubble variant="muted" align="end">
-          <BubbleContent className="whitespace-pre-wrap">
+          <BubbleContent className="whitespace-pre-wrap t-chat">
             {prefix > 0 && (
               <span className="rounded-[4px] bg-primary/10 px-1 py-px font-medium text-primary">
                 {text.slice(0, prefix)}
@@ -706,6 +712,18 @@ function AgentTurn({
               proposal={group.proposal}
               onDecide={decide}
             />
+          ) : group.kind === "strategy" ? (
+            <StrategyCard
+              key={group.approval?.approvalId ?? group.started?.strategyId ?? index}
+              words={group.proposal?.words ?? group.started?.strategy ?? []}
+              paper={
+                group.proposal?.strategy.paper ??
+                !!group.started?.strategy.some((l) => l.startsWith("Paper:"))
+              }
+              approval={group.approval}
+              started={group.started}
+              onDecide={decide}
+            />
           ) : group.kind === "rules" ? (
             <RulesProposal
               key={group.approval.approvalId}
@@ -800,7 +818,7 @@ function AgentTurn({
             </Trace>
           ) : (
             <Bubble key={index} variant="ghost">
-              <BubbleContent className="flex flex-col gap-3 t-read text-g-1">
+              <BubbleContent className="flex flex-col gap-2 t-chat text-g-1">
                 <Markdown mentions={mentions}>{group.text}</Markdown>
               </BubbleContent>
             </Bubble>
@@ -890,6 +908,13 @@ type PartGroup =
     }
   /** Trading rules an agent proposed: a form to complete and save. */
   | { kind: "rules"; approval: ApprovalOutput; rules: NonNullable<ReturnType<typeof rulesProposalOf>> }
+  /** A rule-based trading strategy: to approve (ask first), or started (autopilot). */
+  | {
+      kind: "strategy";
+      approval?: ApprovalOutput;
+      proposal?: NonNullable<ReturnType<typeof strategyProposalOf>>;
+      started?: NonNullable<ReturnType<typeof strategyStartedOf>>;
+    }
   /** A schedule an agent proposed (schedule_create): change it if you like, and create it. */
   | {
       kind: "schedule";
@@ -1016,6 +1041,13 @@ function groupParts(parts: Part[]): PartGroup[] {
       });
     } else if (approval?.action === "schedule_create" && proposalOf(approval.input)) {
       groups.push({ kind: "schedule", approval, proposal: proposalOf(approval.input)! });
+    } else if (approval && strategyProposalOf(approval.input)) {
+      groups.push({
+        kind: "strategy",
+        approval,
+        proposal: strategyProposalOf(approval.input)!,
+        started: strategyStartedOf(approval.result) ?? undefined,
+      });
     } else if (approval && rulesProposalOf(approval.input)) {
       groups.push({ kind: "rules", approval, rules: rulesProposalOf(approval.input)! });
     } else if (
@@ -1054,6 +1086,8 @@ function groupParts(parts: Part[]): PartGroup[] {
       groups.push({ kind: "quotes", quotes: quotesOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && bookOf(part.output)) {
       groups.push({ kind: "book", book: bookOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && strategyStartedOf(part.output)) {
+      groups.push({ kind: "strategy", started: strategyStartedOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && perpAccountOf(part.output)) {
       groups.push({ kind: "account", account: perpAccountOf(part.output)! });
     } else if (approval && isToolUIPart(part)) {

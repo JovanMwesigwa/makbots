@@ -45,12 +45,17 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
   },
   {
     usage: '/long <market> <size in USD> [leverage]x [tp <price>] [sl <price>]',
-    does: 'ask to open a long on Hyperliquid (hyperliquid_open_position, sizeUsd from the size): read the account and your trading rules first (hyperliquid_account); anything the rules require that is missing (a stop loss, say), ask for in one line.',
+    does: 'open a long on Hyperliquid (hyperliquid_open_position, sizeUsd from the size): read the account and your trading rules first (hyperliquid_account); anything the rules require that is missing (a stop loss, say), ask for in one line.',
   },
   {
     usage:
       '/short <market> <size in USD> [leverage]x [tp <price>] [sl <price>]',
     does: 'the same as /long, for a short.',
+  },
+  {
+    usage:
+      '/when <market> above|below <price> long|short <size in USD> [leverage]x [sl <price>] [trail <percent>%] [tp <price>] [paper]',
+    does: 'set up a strategy on Hyperliquid (hyperliquid_create_strategy): when the price gets there, open that position. "trail 2%" is trailPercent; "paper" fills it on paper. Read your trading rules first (hyperliquid_account) unless it\'s paper; anything they require that is missing, ask for in one line.',
   },
   {
     usage: '/schedule <what> <when>',

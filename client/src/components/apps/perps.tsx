@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ActivityIcon,
   ArrowUpRightIcon,
+  BotIcon,
   ChartCandlestickIcon,
   ChevronRightIcon,
   CircleCheckIcon,
@@ -17,6 +18,7 @@ import {
   PlayIcon,
   PlusIcon,
   ShieldCheckIcon,
+  ZapIcon,
 } from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
@@ -45,7 +47,16 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
-import type { Agent, PerpAccount, PerpExchange, PerpMarket, PerpOrder, PerpPosition, PerpsRules } from "@/lib/api/types"
+import type {
+  Agent,
+  PerpAccount,
+  PerpExchange,
+  PerpMarket,
+  PerpOrder,
+  PerpPosition,
+  PerpsRules,
+  PerpsStrategy,
+} from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 import {
@@ -747,8 +758,136 @@ export function PerpsCenter({ connected }: { connected: boolean }) {
           </>
         )}
       </section>
+      {connected && <StrategiesSection />}
       {connected && <PerpsRulesSection />}
     </>
+  )
+}
+
+const STRATEGY_STATUS: Record<PerpsStrategy["status"], { label: string; tone: string }> = {
+  active: { label: "Waiting", tone: "working" },
+  firing: { label: "Firing", tone: "working" },
+  open: { label: "Open", tone: "ready" },
+  done: { label: "Done", tone: "done" },
+  failed: { label: "Failed", tone: "needs" },
+  cancelled: { label: "Cancelled", tone: "paused" },
+  expired: { label: "Expired", tone: "paused" },
+}
+
+/** A strategy's status as a pill. */
+export function StrategyStatus({ status }: { status: PerpsStrategy["status"] }) {
+  const s = STRATEGY_STATUS[status] ?? STRATEGY_STATUS.done
+  return (
+    <span
+      className="inline-flex h-5.5 shrink-0 items-center gap-1.5 rounded-full px-2 t-caption"
+      style={{ background: `var(--g-st-${s.tone}-soft)`, color: `var(--g-st-${s.tone}-text)` }}
+    >
+      <span className="size-1.5 rounded-full" style={{ background: `var(--g-st-${s.tone})` }} />
+      {s.label}
+    </span>
+  )
+}
+
+/** A strategy in one line: when it fires and what it opens. */
+export function strategyLine(s: PerpsStrategy) {
+  return [
+    `${s.side === "long" ? "Long" : "Short"} ${money(s.sizeUsd)} at ${s.leverage}x when ${s.trigger === "above" ? "≥" : "≤"} ${price(s.triggerPrice)}`,
+    s.stopLoss ? `stop ${price(s.stopLoss)}` : null,
+    s.trailPercent ? `trailing ${s.trailPercent}%` : null,
+    s.takeProfit ? `target ${price(s.takeProfit)}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+
+/** What happened to a strategy, once it has: the fill, the stop now, a paper result, or why it ended. */
+function strategyOutcome(s: PerpsStrategy) {
+  if (s.paper && s.pnlUsd !== null) return `${signed(s.pnlUsd)} on paper, before fees`
+  if (s.status === "open" && s.entryPrice)
+    return `Filled at ${price(s.entryPrice)}${s.currentStop ? ` · stop now ${price(s.currentStop)}` : ""}`
+  if (s.status === "done" && s.entryPrice) return `Filled at ${price(s.entryPrice)}`
+  if (s.status === "failed" && s.note) return s.note
+  if (s.status === "active" && s.expiresAt)
+    return `Until ${new Date(s.expiresAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
+  return null
+}
+
+/** The strategies agents set up: waiting for their price, open, or finished; each one can be cancelled. */
+function StrategiesSection() {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const { agents } = useWorkspace()
+  const list = useQuery({ ...trpc.hyperliquid.strategies.queryOptions(), refetchInterval: REFRESH_MS })
+  const cancel = useMutation(
+    trpc.hyperliquid.cancelStrategy.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries(trpc.hyperliquid.strategies.queryFilter())
+        toast.add({ title: "Strategy cancelled", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't cancel it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const strategies = list.data?.strategies ?? []
+  if (!list.isPending && !strategies.length) return null
+
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby="perps-strategies">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h2 id="perps-strategies" className="t-label text-g-1">
+          Strategies
+        </h2>
+        <p className="t-side text-g-3">
+          Set up by agents: each waits for its price, checked every 15 seconds, and opens within the rules in code.
+          Paper ones place nothing.
+        </p>
+      </div>
+      {list.isPending ? (
+        <Skeleton className="h-20 w-full rounded-(--g-r-xl)" />
+      ) : (
+        <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+          {strategies.map((s) => {
+            const agent = agents.find((a) => a.id === s.agentId)
+            const outcome = strategyOutcome(s)
+            const live = s.status === "active" || s.status === "open"
+            return (
+              <li key={s.id} className="flex items-center gap-3 px-2 py-3">
+                <span
+                  className={cn(
+                    "flex size-8 shrink-0 items-center justify-center rounded-(--g-r-ctl) bg-foreground/[0.05]",
+                    s.side === "long" ? "text-(--g-st-done-text)" : "text-(--g-danger)",
+                  )}
+                >
+                  <ZapIcon className="size-4" />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate t-label text-g-1">{s.market}</span>
+                    {s.paper && (
+                      <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 t-caption text-g-3">Paper</span>
+                    )}
+                    <StrategyStatus status={s.status} />
+                  </span>
+                  <span className="truncate t-meta text-g-2">{strategyLine(s)}</span>
+                  <span className="truncate t-meta text-g-3">
+                    {[agent ? displayName(agent.name) : null, outcome].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+                {live && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={cancel.isPending && cancel.variables?.id === s.id}
+                    onClick={() => cancel.mutate({ id: s.id })}
+                  >
+                    {s.status === "open" && !s.paper ? "Stop trailing" : "Cancel"}
+                  </Button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
   )
 }
 
@@ -782,8 +921,8 @@ function PerpsRulesSection() {
             Trading rules
           </h2>
           <p className="t-side text-g-3">
-            What each agent may do, checked in code before every new position. An agent without rules can&apos;t open
-            any; it can ask you for them and propose them in its chat.
+            What each agent may do, checked in code before every new position. On autopilot it trades within them on its
+            own; set it to ask first if you&apos;d rather approve each one. An agent without rules can&apos;t open any.
           </p>
         </div>
         {withRules.length > 0 && (
@@ -820,7 +959,7 @@ function AgentRules({ agent, rules, canTrade }: { agent: Agent; rules: PerpsRule
   const name = displayName(agent.name)
   const summary = rules
     ? [
-        rules.paused ? "Paused" : null,
+        rules.paused ? "Paused" : rules.autonomy === "ask" ? "Asks first" : "Autopilot",
         rules.markets.join(", "),
         rules.sides === "both" ? "long & short" : `${rules.sides} only`,
         `up to ${rules.maxLeverage}x`,
@@ -870,6 +1009,7 @@ export type RulesDraft = {
   maxLossPerTradeUsd: string
   strategy: string
   paused: boolean
+  autonomy: PerpsRules["autonomy"]
 }
 
 /** A draft from rules as far as they're known: saved ones, or what an agent proposed. */
@@ -886,6 +1026,8 @@ export const rulesDraftOf = (r: Partial<PerpsRules> | null | undefined): RulesDr
   maxLossPerTradeUsd: r?.maxLossPerTradeUsd ?? "",
   strategy: r?.strategy ?? "",
   paused: r?.paused ?? false,
+  // Autopilot unless the user chose to be asked.
+  autonomy: r?.autonomy ?? "autopilot",
 })
 
 /** The draft as rules to save, or what's still missing or wrong, in words. */
@@ -920,6 +1062,7 @@ export function rulesFrom(d: RulesDraft): { rules: PerpsRules } | { missing: str
       maxLossPerTradeUsd: d.maxLossPerTradeUsd.trim() || null,
       strategy: d.strategy.trim() || null,
       paused: d.paused,
+      autonomy: d.autonomy,
     },
   }
 }
@@ -1409,6 +1552,23 @@ export function RulesFields({
         <p className="t-meta text-g-3">
           After the daily loss limit (UTC day), no new positions until tomorrow. A cap per trade needs a stop loss on
           each.
+        </p>
+      </RuleSection>
+
+      <RuleSection icon={BotIcon} title="Autonomy" hint="Whether it acts on its own within these rules">
+        <Choice
+          label="New positions and strategies"
+          value={d.autonomy}
+          onChange={(v) => set("autonomy", v)}
+          options={[
+            { value: "autopilot", label: "Autopilot" },
+            { value: "ask", label: "Ask me first" },
+          ]}
+        />
+        <p className="t-meta text-g-3">
+          {d.autonomy === "ask"
+            ? "You approve every new position, and every strategy once before it starts."
+            : "It opens positions and starts strategies on its own, only within these rules, and tells you in its chat. Closing and stops never wait."}
         </p>
       </RuleSection>
 

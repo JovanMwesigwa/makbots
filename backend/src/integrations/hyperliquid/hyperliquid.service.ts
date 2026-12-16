@@ -598,6 +598,11 @@ export class Hyperliquid {
     return markets;
   }
 
+  /** Drops an exchange's cached markets, so the next read has prices now (a strategy firing). */
+  forgetMarkets(dex = '') {
+    this.marketCache.delete(dex);
+  }
+
   /** One market by name ("BTC", "xyz:GOLD"; case aside), or a refusal saying what's close. */
   async market(name: string): Promise<PerpMarket> {
     const wanted = name.trim();
@@ -947,6 +952,29 @@ export class Hyperliquid {
     return { input: approval, title: card.title, detail: card.detail };
   }
 
+  /** Whether a position could open now (the rules, the market, the account), without opening it: refused in words if not. */
+  async checkOpen(
+    userId: string,
+    agentId: string | null,
+    input: OpenPositionInput,
+  ): Promise<void> {
+    await this.prepareOpen(userId, agentId, input);
+  }
+
+  /** Each market's mid price now on an exchange ("" the main one), fresh (not cached): for strategies' triggers. */
+  async mids(dex = ''): Promise<Map<string, number>> {
+    const found = await this.call(() =>
+      this.api.info().allMids(dex ? { dex } : undefined),
+    );
+    const mids = new Map<string, number>();
+    for (const [coin, px] of Object.entries(found)) {
+      const name = dex && !coin.includes(':') ? `${dex}:${coin}` : coin;
+      const n = Number(px);
+      if (n > 0) mids.set(name, n);
+    }
+    return mids;
+  }
+
   /** Opens a position the user asked for in the app (they are the approver): checked, then opened. */
   async openByUser(userId: string, input: OpenPositionInput) {
     const review = await this.reviewOpen(userId, null, input);
@@ -1021,6 +1049,8 @@ export class Hyperliquid {
       return {
         status: 'opened',
         position: `${side} ${filled.totalSz} ${market.name}`,
+        filledSize: Number(filled.totalSz),
+        filledPrice: Number(filled.avgPx),
         averagePrice: priceWords(Number(filled.avgPx)),
         leverage: `${leverage}x ${marginMode}`,
         ...(p.takeProfit !== undefined && {
