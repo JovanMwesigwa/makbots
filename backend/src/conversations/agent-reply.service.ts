@@ -89,6 +89,35 @@ export class AgentReplyService {
   }
 
   /**
+   * Ends replies the user stopped that their writer hasn't ended: its
+   * process is gone (restarted, redeployed) or it's stuck in a long tool.
+   * Stopped with what was saved of them, shown so in the chat, their
+   * requests let go; the conversation is free again.
+   */
+  async forceStop(conversationId: string, messageIds: string[]): Promise<void> {
+    const live = this.publisher(conversationId);
+    let ended = 0;
+    for (const messageId of messageIds) {
+      const message = await this.conversations.forceStop(messageId);
+      if (!message) continue;
+      ended++;
+      this.running.delete(messageId);
+      await live.send({
+        messageId,
+        status: message.metadata!.status,
+        parts: message.parts,
+      });
+      await this.approvals.expire(messageId);
+      await this.tasks.refresh(messageId);
+    }
+    if (!ended) return;
+    await this.conversations.endRun(conversationId);
+    await this.realtime
+      .publishRun(conversationId, false)
+      .catch(() => undefined);
+  }
+
+  /**
    * Writes the reply. Its tools run as it goes; a tool that needs a
    * person's approval only asks, and the reply returns the approvals it's
    * waiting for (the run then waits for them: ReplyRunner).
@@ -139,6 +168,14 @@ export class AgentReplyService {
         messageId,
         reply,
       );
+      // Stop ended it while this writer was stuck (forceStop): it stays stopped.
+      if (
+        message.metadata?.status === 'stopped' &&
+        reply.status !== 'STOPPED'
+      ) {
+        await this.approvals.expire(messageId);
+        return { status: 'STOPPED', approvals: [], agentId: ctx.agent.id };
+      }
       await live.send({
         messageId,
         status: message.metadata!.status,

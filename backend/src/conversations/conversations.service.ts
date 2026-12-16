@@ -476,6 +476,29 @@ export class ConversationsService {
     };
   }
 
+  /**
+   * Ends a reply the user stopped whose writer didn't (its process is gone,
+   * or it's stuck in a long tool): stopped, with what was saved of it. Null
+   * if it had already finished.
+   */
+  async forceStop(messageId: string): Promise<ChatMessage | null> {
+    const { count } = await this.prisma.message.updateMany({
+      where: {
+        id: messageId,
+        status: MessageStatus.STREAMING,
+        stopRequestedAt: { not: null },
+      },
+      data: { status: MessageStatus.STOPPED },
+    });
+    if (!count) return null;
+    return toChatMessage(
+      await this.prisma.message.findUniqueOrThrow({
+        where: { id: messageId },
+        select: MESSAGE_FIELDS,
+      }),
+    );
+  }
+
   /** The run is over (its last step, or given up): the chat isn't running any more. */
   async endRun(conversationId: string): Promise<void> {
     await this.prisma.conversation.updateMany({
@@ -583,15 +606,20 @@ export class ConversationsService {
     return !!row?.stopRequestedAt;
   }
 
-  /** Finishes a reply and frees the conversation for the next message. */
+  /**
+   * Finishes a reply and frees the conversation for the next message. Only
+   * a reply still being written: one Stop already ended (forceStop, its
+   * writer stuck or gone) stays as it was, and is returned so.
+   */
   async finishReply(
     conversationId: string,
     messageId: string,
     reply: FinishedReply,
   ): Promise<ChatMessage> {
-    const [row] = await this.prisma.$transaction([
-      this.prisma.message.update({
-        where: { id: messageId },
+    // Only while it's being written: a reply Stop already ended (forceStop) is kept as it was.
+    await this.prisma.$transaction([
+      this.prisma.message.updateMany({
+        where: { id: messageId, status: MessageStatus.STREAMING },
         data: {
           status: reply.status,
           parts: reply.parts as Prisma.InputJsonValue,
@@ -604,14 +632,18 @@ export class ConversationsService {
           cachedInputTokens: reply.usage?.cachedInputTokens,
           finishReason: reply.finishReason,
         },
-        select: MESSAGE_FIELDS,
       }),
       this.prisma.conversation.update({
         where: { id: conversationId },
         data: { lastMessageAt: new Date(), answeringUntil: null },
       }),
     ]);
-    return toChatMessage(row);
+    return toChatMessage(
+      await this.prisma.message.findUniqueOrThrow({
+        where: { id: messageId },
+        select: MESSAGE_FIELDS,
+      }),
+    );
   }
 
   /**

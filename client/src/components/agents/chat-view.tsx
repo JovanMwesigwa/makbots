@@ -71,6 +71,20 @@ import {
   type OpportunitiesAnswer,
 } from "@/components/agents/idea-cards"
 import {
+  OddsCard,
+  oddsOf,
+  PaperBetCard,
+  paperBetOf,
+  PaperPositionsCard,
+  paperPositionsOf,
+  PredictionMarketCard,
+  predictionMarketOf,
+  type OddsAnswer,
+  type PaperBetAnswer,
+  type PaperPositionsAnswer,
+  type PredictionMarketAnswer,
+} from "@/components/agents/prediction-cards"
+import {
   AccountCard,
   BookCard,
   CandlesCard,
@@ -802,6 +816,14 @@ function AgentTurn({
             <BookCard key={index} book={group.book} />
           ) : group.kind === "account" ? (
             <AccountCard key={index} account={group.account} />
+          ) : group.kind === "odds" ? (
+            <OddsCard key={index} odds={group.odds} />
+          ) : group.kind === "prediction" ? (
+            <PredictionMarketCard key={index} answer={group.answer} />
+          ) : group.kind === "paperBet" ? (
+            <PaperBetCard key={index} bet={group.bet} />
+          ) : group.kind === "paperPositions" ? (
+            <PaperPositionsCard key={index} positions={group.positions} />
           ) : group.kind === "connect" ? (
             <ConnectRequest
               key={group.approval.approvalId}
@@ -913,6 +935,10 @@ type PartGroup =
   | { kind: "ideas"; ideas: IdeasAnswer; toolCallId: string }
   | { kind: "opportunities"; brief: OpportunitiesAnswer; toolCallId: string }
   | { kind: "book"; book: BookAnswer }
+  | { kind: "odds"; odds: OddsAnswer }
+  | { kind: "prediction"; answer: PredictionMarketAnswer }
+  | { kind: "paperBet"; bet: PaperBetAnswer }
+  | { kind: "paperPositions"; positions: PaperPositionsAnswer }
   | { kind: "account"; account: AccountAnswer }
   /** An agent asking to connect an app (request_connect): a card of its own. */
   | { kind: "connect"; approval: ApprovalOutput; integration: string; repos?: boolean }
@@ -1114,6 +1140,14 @@ function groupParts(parts: Part[]): PartGroup[] {
       groups.push({ kind: "book", book: bookOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && strategyStartedOf(part.output)) {
       groups.push({ kind: "strategy", started: strategyStartedOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && oddsOf(part.output)) {
+      groups.push({ kind: "odds", odds: oddsOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && predictionMarketOf(part.output)) {
+      groups.push({ kind: "prediction", answer: predictionMarketOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && paperPositionsOf(part.output)) {
+      groups.push({ kind: "paperPositions", positions: paperPositionsOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && paperBetOf(part.output)) {
+      groups.push({ kind: "paperBet", bet: paperBetOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && perpAccountOf(part.output)) {
       groups.push({ kind: "account", account: perpAccountOf(part.output)! });
     } else if (approval && isToolUIPart(part)) {
@@ -1162,6 +1196,7 @@ function toolIcon(name: string): React.ReactNode {
   if (name.startsWith("zerox_")) return <AppMark appKey="zerox" className="size-4" />;
   if (name.startsWith("cow_")) return <AppMark appKey="cow" className="size-4" />;
   if (name.startsWith("hyperliquid_")) return <AppMark appKey="hyperliquid" className="size-4" />;
+  if (name.startsWith("polymarket_")) return <AppMark appKey="polymarket" className="size-4" />;
   if (name === "find_best_swap") return <ArrowLeftRightIcon />;
   if (name.startsWith("wallet_")) return <WalletIcon />;
   if (name === "remember") return <BookmarkIcon />;
@@ -1638,6 +1673,7 @@ function Composer({
         // doing what you approved: a payment can't be called back).
         responding={busy}
         stopping={stopping || acting}
+        stopRequested={stopping}
         onSubmit={(text) => onSend(text)}
         onStop={onStop}
       />

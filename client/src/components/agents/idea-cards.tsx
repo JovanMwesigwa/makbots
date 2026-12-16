@@ -6,7 +6,7 @@ import { FlaskConicalIcon, XIcon, ZapIcon } from "lucide-react"
 
 import { SideBadge } from "@/components/apps/perps"
 import { StrategyStatus } from "@/components/apps/strategies-center"
-import { FooterLink, MarketName, Panel, priceText } from "@/components/agents/market-cards"
+import { MarketName, Panel, PanelLink, priceText } from "@/components/agents/market-cards"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { errorInfo } from "@/lib/api/errors"
@@ -315,7 +315,7 @@ function IdeaRow({
           <span className="ml-auto flex items-center gap-2">
             <StrategyStatus status={running.status} />
             <span className="t-meta text-g-3">{running.paper ? "On paper" : "Live"}</span>
-            <FooterLink href="/apps/trading_strategies">View</FooterLink>
+            <PanelLink kind="strategies" href="/apps/trading_strategies">View</PanelLink>
           </span>
         ) : (
           <span className="ml-auto flex items-center gap-1.5">
@@ -446,7 +446,7 @@ export function IdeasCard({ ideas: answer, messageId, toolCallId }: { ideas: Ide
       footer={
         <>
           <span>{FOOTER}</span>
-          <FooterLink href="/apps/trading_strategies">Strategies</FooterLink>
+          <PanelLink kind="strategies" href="/apps/trading_strategies">Strategies</PanelLink>
         </>
       }
     >
@@ -556,7 +556,7 @@ export function OpportunitiesCard({ brief, messageId, toolCallId }: { brief: Opp
       footer={
         <>
           <span>{FOOTER}</span>
-          <FooterLink href="/apps/trading_strategies">Strategies</FooterLink>
+          <PanelLink kind="strategies" href="/apps/trading_strategies">Strategies</PanelLink>
         </>
       }
     >

@@ -274,6 +274,50 @@ describe('Chat (e2e)', () => {
     expect((await chat.settled(id)).at(-1)?.metadata.status).toBe('done');
   });
 
+  it("ends a stopped reply whose writer is gone (restarted, stuck in a tool), and a late writer can't undo it", async () => {
+    const chat = await account('stop-gone');
+    const id = randomUUID();
+    answers = ['Scanning the markets…'];
+    const sent = await chat.send(id, '/opportunities');
+    await chat.settled(id);
+    // As if its process died mid-reply: still being written, the chat running, nobody writing it.
+    const replyId = sent.body.assistantMessage.id as string;
+    await prisma.message.update({
+      where: { id: replyId },
+      data: { status: 'STREAMING' },
+    });
+    await prisma.conversation.update({
+      where: { id },
+      data: { runningSince: new Date() },
+    });
+    expect((await chat.get(id).expect(200)).body.running).toBe(true);
+
+    await http()
+      .post(`${chat.base}/${id}/stop`)
+      .auth(chat.token, { type: 'bearer' })
+      .expect(204);
+    let body: { running: boolean; messages: Message[] } | undefined;
+    for (let i = 0; i < 80; i++) {
+      body = (await chat.get(id).expect(200)).body;
+      if (!body!.running) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(body!.running).toBe(false);
+    expect(body!.messages[1].metadata.status).toBe('stopped');
+    expect(text(body!.messages[1])).toBe('Scanning the markets…');
+
+    // The stuck writer finishing later leaves it stopped.
+    const late = await app.get(ConversationsService).finishReply(id, replyId, {
+      status: 'DONE',
+      parts: [{ type: 'text', text: 'Done after all.' }],
+    });
+    expect(late.metadata?.status).toBe('stopped');
+
+    answers = ['Next.'];
+    await chat.send(id, 'Next one');
+    expect((await chat.settled(id)).at(-1)?.metadata.status).toBe('done');
+  }, 20_000);
+
   describe('when the model is overloaded', () => {
     const overloaded = providerError(503, {
       message: 'This model is currently experiencing high demand.',

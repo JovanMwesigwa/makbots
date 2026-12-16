@@ -20,6 +20,7 @@ import { JupiterModule } from './integrations/jupiter/jupiter.module.js';
 import { ZeroXModule } from './integrations/zerox/zerox.module.js';
 import { CowModule } from './integrations/cow/cow.module.js';
 import { HyperliquidModule } from './integrations/hyperliquid/hyperliquid.module.js';
+import { PolymarketModule } from './integrations/polymarket/polymarket.module.js';
 import { UniswapModule } from './integrations/uniswap/uniswap.module.js';
 import { AaveModule } from './integrations/aave/aave.module.js';
 import { TextileModule } from './integrations/textile/textile.module.js';
@@ -86,6 +87,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ZeroXModule,
     CowModule,
     HyperliquidModule,
+    PolymarketModule,
     AltanaModule,
     UniswapModule,
     AaveModule,

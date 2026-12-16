@@ -122,6 +122,11 @@ function merge(local: ChatMessage[], saved: ChatMessage[]): ChatMessage[] {
   })
 }
 
+/** The server ends a stuck reply about 5 s after Stop: read the chat again just after. */
+const STOP_RECHECK_MS = 6_500
+/** "Stopping" for at most this long. */
+const STOP_GIVE_UP_MS = 30_000
+
 /**
  * One conversation, live. Sending returns at once; the agent writes its
  * reply in the background (it carries on if the tab closes), and this
@@ -293,11 +298,32 @@ export function useConversation({
   )
 
   const stopMutation = useMutation(trpc.conversations.stop.mutationOptions())
+  // Stop pressed: "stopping" until the run is really over (the server ends a
+  // stuck reply itself within seconds), not just until it took the request.
+  const [stopAsked, setStopAsked] = React.useState(false)
+  if (stopAsked && !running) setStopAsked(false)
+  React.useEffect(() => {
+    if (!stopAsked) return
+    // Never stuck on "stopping": by then the run has said how it stands.
+    const t = setTimeout(() => {
+      setStopAsked(false)
+      void refresh()
+    }, STOP_GIVE_UP_MS)
+    return () => clearTimeout(t)
+  }, [stopAsked, refresh])
   const stop = React.useCallback(() => {
+    setStopAsked(true)
     stopMutation.mutate(ids, {
-      // The run says when it's over; read how it stands meanwhile.
-      onSuccess: () => void refresh(),
-      onError: (e) => setError(errorInfo(e).message),
+      // The run says when it's over; read how it stands meanwhile, and again
+      // once the server has ended a reply whose writer was stuck.
+      onSuccess: () => {
+        void refresh()
+        setTimeout(() => void refresh(), STOP_RECHECK_MS)
+      },
+      onError: (e) => {
+        setStopAsked(false)
+        setError(errorInfo(e).message)
+      },
     })
   }, [ids, stopMutation, refresh])
 
@@ -379,7 +405,8 @@ export function useConversation({
     decide,
     send,
     stop,
-    stopping: stopMutation.isPending,
+    /** Stop was pressed and the run isn't over yet. */
+    stopping: stopMutation.isPending || stopAsked,
     retry,
     /** Sending, stopping or retrying failed. */
     error,

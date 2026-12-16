@@ -5,10 +5,12 @@ import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react"
 
+import { usePanelOpener } from "@/components/agents/panel-opener"
 import { AppMark } from "@/components/apps/apps-catalog"
 import { AccountSummary, SideBadge } from "@/components/apps/perps"
 import type { CandleBar, CandleSummary, PerpAccount, PerpBook } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
+import type { PanelKind } from "@/stores/session-store"
 import { useTRPC } from "@/trpc/client"
 
 /*
@@ -132,15 +134,30 @@ export function Panel({
   )
 }
 
+const FOOTER_LINK =
+  "-mr-1.5 flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-g-2 outline-hidden transition-colors hover:bg-foreground/[0.05] hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
+
 export function FooterLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <Link
-      href={href}
-      className="-mr-1.5 flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-g-2 outline-hidden transition-colors hover:bg-foreground/[0.05] hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
-    >
+    <Link href={href} className={FOOTER_LINK}>
       {children}
       <ChevronRightIcon className="size-3.5" />
     </Link>
+  )
+}
+
+/**
+ * A panel beside the agent's chat (its strategies…), opened from a card in
+ * it; outside an agent's chat, a link to the app's page instead.
+ */
+export function PanelLink({ kind, href, children }: { kind: PanelKind; href: string; children: React.ReactNode }) {
+  const openPanel = usePanelOpener()
+  if (!openPanel) return <FooterLink href={href}>{children}</FooterLink>
+  return (
+    <button type="button" className={FOOTER_LINK} onClick={() => openPanel(kind)}>
+      {children}
+      <ChevronRightIcon className="size-3.5" />
+    </button>
   )
 }
 

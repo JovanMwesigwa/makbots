@@ -378,6 +378,27 @@ export const APPS: AppInfo[] = [
     ],
   },
   {
+    key: "polymarket",
+    runsOn: "wallet",
+    dapp: true,
+    name: "Polymarket",
+    description:
+      "Prediction markets on elections, central banks, sports, crypto and more: see what the market expects, how its odds moved, and practise with paper bets. Read-only and paper for now: no money moves.",
+    category: "trading",
+    capabilities: [
+      "Find markets about any topic, or the most traded today, with each outcome's odds",
+      "An outcome's price history, the best bid and ask, volume and when it's decided",
+      "Paper bets filled at the real order book, settled when the market is decided",
+    ],
+    safeguard:
+      "Read-only and paper only: nothing is placed on Polymarket and no money moves. An agent places a paper bet only when you ask for it, and makbots settles it in code when the market is decided.",
+    connectReason: "so agents can read prediction markets",
+    permissions: [
+      { key: "read", label: "See markets and odds", description: "Markets, their odds and history" },
+      { key: "paper", label: "Paper bets", description: "Placed and sold when you ask; no money moves", requires: ["read"] },
+    ],
+  },
+  {
     key: "slack",
     name: "Slack",
     description: "Your own Slack app, made in a few minutes: agents read channels and post updates, and you message an agent right from Slack.",
@@ -469,6 +490,8 @@ export const LIVE_APPS: Record<string, { provider: ConnectionProvider; alsoVia?:
   cow: { provider: "privy" },
   // Comes with the Privy wallet (its Hyperliquid account): nothing of its own to connect.
   hyperliquid: { provider: "privy" },
+  // Comes with the Privy wallet (Polygon, for live bets later): nothing of its own to connect.
+  polymarket: { provider: "privy" },
 }
 
 /** What each account is called ("your Google account"). */
@@ -559,6 +582,7 @@ export function AppMark({ appKey, className }: { appKey: string; className?: str
 /** Apps without a mark in react-icons: initials on their brand colour. */
 const MONOGRAMS: Record<string, { text: string; className: string }> = {
   hyperliquid: { text: "HL", className: "bg-[#0F1A1F] text-[#97FCE4]" },
+  polymarket: { text: "PM", className: "bg-[#1652F0] text-white" },
 }
 
 /** An app's mark: bare in lists, on a tile (`tile`) in cards. */

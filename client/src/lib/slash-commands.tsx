@@ -16,6 +16,7 @@ import {
   ChartCandlestickIcon,
   ChartLineIcon,
   LightbulbIcon,
+  VoteIcon,
   SunriseIcon,
   ChartNoAxesColumnIcon,
   PercentIcon,
@@ -55,6 +56,7 @@ export interface SlashActions {
   newChat: () => void
   showOrders: () => void
   showPositions: () => void
+  showStrategies: () => void
   showPlaybooks: () => void
   showMemory: () => void
 }
@@ -215,6 +217,15 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       group: TRADING,
     },
     {
+      id: "odds",
+      label: "odds",
+      hint: "[topic]",
+      description: "Prediction markets on Polymarket: what the market expects",
+      example: "/odds fed rates",
+      icon: <VoteIcon />,
+      group: TRADING,
+    },
+    {
       id: "book",
       label: "book",
       hint: "<market>",
@@ -278,6 +289,14 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       group: TRADING,
     },
     {
+      id: "strategies",
+      label: "strategies",
+      description: "Show this agent's strategies",
+      icon: <ZapIcon />,
+      run: actions.showStrategies,
+      group: TRADING,
+    },
+    {
       id: "orders",
       label: "orders",
       description: "Show this agent's current orders",
@@ -321,7 +340,7 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
   ]
 }
 
-const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
+const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showStrategies() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
 
 /** How long the "/command" a sent message starts with is ("/balance" of "/balance base"); 0 if none. */
 export function slashPrefixLength(text: string): number {

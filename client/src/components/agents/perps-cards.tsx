@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronDownIcon, ShieldCheckIcon, ZapIcon } from "lucide-react"
 
+import { usePanelOpener } from "@/components/agents/panel-opener"
 import { AppMark } from "@/components/apps/apps-catalog"
 import { RulesFields, rulesDraftOf, rulesFrom, type RulesDraft } from "@/components/apps/perps"
 import { StrategyStatus } from "@/components/apps/strategies-center"
@@ -57,6 +58,10 @@ function Frame({
     </div>
   )
 }
+
+/** "View": the strategies panel beside the chat, else the Strategies page. */
+const VIEW_LINK =
+  "rounded-full px-1.5 py-0.5 text-g-3 outline-hidden transition-colors hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
 
 function TextButton({ className, ...props }: React.ComponentProps<"button">) {
   return (
@@ -395,6 +400,7 @@ export function StrategyCard({
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const [busy, setBusy] = React.useState(false)
+  const openPanel = usePanelOpener()
   const list = useQuery({ ...trpc.hyperliquid.strategies.queryOptions(), enabled: !!started })
   const live = started ? list.data?.strategies.find((s) => s.id === started.strategyId) : undefined
   const cancel = useMutation(
@@ -449,12 +455,15 @@ export function StrategyCard({
               {live.status === "open" && !live.paper ? "Stop trailing" : "Cancel"}
             </TextButton>
           )}
-          <Link
-            href="/apps/trading_strategies"
-            className="rounded-full px-1.5 py-0.5 text-g-3 outline-hidden transition-colors hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            View
-          </Link>
+          {openPanel ? (
+            <button type="button" className={VIEW_LINK} onClick={() => openPanel("strategies")}>
+              View
+            </button>
+          ) : (
+            <Link href="/apps/trading_strategies" className={VIEW_LINK}>
+              View
+            </Link>
+          )}
         </span>
       </span>
     )
