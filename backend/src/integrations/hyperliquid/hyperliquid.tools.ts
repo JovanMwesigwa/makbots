@@ -20,6 +20,13 @@ import {
   summarize,
   type Interval,
 } from './hyperliquid-candles.js';
+import {
+  byScore,
+  DEFAULT_IDEA_MARKETS,
+  findIdeas,
+  IDEA_HOURS,
+  MAX_IDEA_MARKETS,
+} from './hyperliquid-ideas.js';
 import { PerpsStrategies } from './perps-strategies.js';
 import {
   MAX_WAIT_DAYS,
@@ -411,6 +418,137 @@ export class HyperliquidTools {
         venueName: 'Hyperliquid',
         ...found,
         summary: summarize(found.candles),
+      };
+    });
+  }
+
+  @AgentFunction({
+    name: 'hyperliquid_find_ideas',
+    description:
+      'Scans Hyperliquid markets\' candles for trade ideas, found in code, and shows them to the user as idea cards: a dip to buy or a breakout in an uptrend, a rally to short or a breakdown in a downtrend, the edges of a sideways range. Each idea has its trigger level, a stop 1.5 ATR away, a take profit (about 2x the risk), how far it is from the price, why, in words, and a setup score from 0 to 100 (the trend\'s strength, reward against risk, nearness to the price), best first. The user starts any of them on paper or live with one tap on its card (live ones checked against this agent\'s trading rules then), or dismisses it. Scans the markets the user\'s rules allow, or BTC, ETH, SOL and gold, unless markets are given. Use it for "any ideas?", "what looks good?", "find me a trade". Ideas are setups, not predictions: never promise they\'ll work.',
+    inputSchema: objectSchema<{
+      markets?: string[];
+      interval?: Interval;
+      sizeUsd?: string;
+      leverage?: number;
+    }>(
+      {
+        markets: {
+          type: 'array',
+          items: MARKET,
+          maxItems: MAX_IDEA_MARKETS,
+          description: `Just these markets, up to ${MAX_IDEA_MARKETS}. Leave out for the markets the user's rules allow (or BTC, ETH, SOL and gold).`,
+        },
+        interval: {
+          type: 'string',
+          enum: INTERVALS,
+          description:
+            'Candle length: 4h (default) for swing ideas that wait days; 1h for ideas within a day or two; 1d for longer ones',
+        },
+        sizeUsd: {
+          type: 'string',
+          description:
+            'What each idea\'s position would be worth in USD, e.g. "100". Leave out for $100, or less if the rules\' biggest position is smaller.',
+          maxLength: 20,
+        },
+        leverage: {
+          type: 'integer',
+          description:
+            "Each idea's leverage. Leave out for 2x (or less, within the rules and the market).",
+        },
+      },
+      [],
+    ),
+  })
+  findIdeas(
+    input: {
+      markets?: string[];
+      interval?: Interval;
+      sizeUsd?: string;
+      leverage?: number;
+    },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('hyperliquid_find_ideas', ctx, async () => {
+      const reply = currentReply();
+      const rules = await this.rules.get(reply.userId, reply.agentId, VENUE);
+      const interval = input.interval ?? '4h';
+      const names = (
+        input.markets?.length
+          ? input.markets
+          : rules?.markets.length
+            ? rules.markets
+            : DEFAULT_IDEA_MARKETS
+      ).slice(0, MAX_IDEA_MARKETS);
+      const sizeUsd =
+        input.sizeUsd ??
+        String(Math.min(100, Number(rules?.maxPositionUsd ?? 100)));
+      const scans = await Promise.all(
+        names.map(async (name) => {
+          try {
+            const [found, market] = await Promise.all([
+              this.hyperliquid.candles(name, interval, 100),
+              this.hyperliquid.market(name),
+            ]);
+            const leverage = Math.max(
+              1,
+              Math.min(
+                input.leverage ?? 2,
+                market.maxLeverage,
+                rules?.maxLeverage ?? Infinity,
+              ),
+            );
+            return {
+              market: found.market,
+              trend: summarize(found.candles)?.trend ?? null,
+              price: found.candles.at(-1)?.c ?? null,
+              ideas: findIdeas(found.market, found.candles)
+                // Only the sides the rules allow.
+                .filter(
+                  (idea) =>
+                    !rules ||
+                    rules.sides === 'both' ||
+                    rules.sides === idea.side,
+                )
+                .map((idea) => ({
+                  ...idea,
+                  sizeUsd,
+                  leverage,
+                  expiresInHours: IDEA_HOURS[interval],
+                  // The last candles, for the card's small chart.
+                  candles: found.candles.slice(-48),
+                })),
+            };
+          } catch (error) {
+            return {
+              market: name,
+              trend: null,
+              price: null,
+              ideas: [],
+              error:
+                error instanceof ToolInputError
+                  ? error.message
+                  : "Couldn't read its candles.",
+            };
+          }
+        }),
+      );
+      const ideas = scans
+        .flatMap((s) => s.ideas)
+        .sort(byScore)
+        .slice(0, 6);
+      return {
+        shown: ideas.length
+          ? "The user sees each idea as a card, best scored first: its levels, why, its setup score (0 to 100, from the trend's strength, reward against risk, and how near the price its level is: a rating of the setup, not its chance of winning), the dollars it risks and could make, and buttons to start it on paper or live, or dismiss it. Don't repeat the levels: in a line or two, point to the best scored one and what makes it so, and that paper is a good way to try one. Never promise any will work."
+          : 'No setups near the price in these markets now. Say so in a line, with the trend of each, and offer to scan other markets or another interval.',
+        venue: VENUE,
+        venueName: 'Hyperliquid',
+        interval,
+        ideas,
+        scanned: scans.map(({ ideas: found, ...scan }) => ({
+          ...scan,
+          ideas: found.length,
+        })),
       };
     });
   }

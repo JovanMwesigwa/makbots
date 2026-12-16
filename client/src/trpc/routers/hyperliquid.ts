@@ -117,6 +117,24 @@ export const hyperliquidRouter = createTRPCRouter({
     ),
   ),
 
+  /** POST /integrations/hyperliquid/ideas/start: a trade idea from its card in the chat, on paper or live (the tap approves it). */
+  startIdea: protectedProcedure
+    .input(
+      z.object({
+        messageId: z.uuid(),
+        toolCallId: z.string().min(1).max(200),
+        ideaId: z.string().min(1).max(80),
+        paper: z.boolean(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      backend<{ already: boolean; strategy: PerpsStrategy }>("/integrations/hyperliquid/ideas/start", {
+        method: "POST",
+        body: input,
+        token: ctx.accessToken,
+      }),
+    ),
+
   /** POST /integrations/hyperliquid/pause: no new positions for any agent (or again allowed). */
   pause: protectedProcedure.input(z.object({ paused: z.boolean() })).mutation(({ ctx, input }) =>
     backend<{ paused: boolean; agents: number }>("/integrations/hyperliquid/pause", {

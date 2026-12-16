@@ -82,7 +82,7 @@ export function perpAccountOf(output: unknown): AccountAnswer | null {
 // ---- Numbers ----
 
 /** Prices as trading apps write them: cents above $1, more digits below. */
-function priceText(n: number) {
+export function priceText(n: number) {
   if (n >= 1)
     return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n >= 100 ? 2 : 4 })
   return n.toLocaleString("en-US", { maximumSignificantDigits: 4 })
@@ -100,7 +100,7 @@ const dexOf = (market: string) => (market.includes(":") ? market.slice(0, market
 // ---- The frame ----
 
 /** Like the other trading cards: a header line on a soft tray, the body on a sheet, an optional footer. */
-function Panel({
+export function Panel({
   venue,
   title,
   aside,
@@ -132,7 +132,7 @@ function Panel({
   )
 }
 
-function FooterLink({ href, children }: { href: string; children: React.ReactNode }) {
+export function FooterLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
     <Link
       href={href}
@@ -164,7 +164,7 @@ function ChangePill({ value, className }: { value: number | null; className?: st
 }
 
 /** The market's name, and the exchange it's on when it isn't the main one. */
-function MarketName({ market, className }: { market: string; className?: string }) {
+export function MarketName({ market, className }: { market: string; className?: string }) {
   const dex = dexOf(market)
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5", className)}>

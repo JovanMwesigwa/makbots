@@ -21,6 +21,7 @@ import {
   PerpsPauseDto,
   PerpsRulesDto,
   PositionTpslDto,
+  StartIdeaDto,
 } from './dto/perps-rules.dto.js';
 import { HYPERLIQUID } from './hyperliquid.integration.js';
 import { Hyperliquid, VENUE } from './hyperliquid.service.js';
@@ -141,6 +142,13 @@ export class HyperliquidController {
   @Get('strategies')
   async strategiesList(@CurrentUser() user: PublicUser) {
     return { strategies: await this.strategies.list(user.id) };
+  }
+
+  /** Starts a trade idea from its card in the chat, on paper or live (the tap is the approval). */
+  @Post('ideas/start')
+  @HttpCode(200)
+  startIdea(@CurrentUser() user: PublicUser, @Body() body: StartIdeaDto) {
+    return this.words(() => this.strategies.startIdea(user.id, body));
   }
 
   /** Cancels a strategy (a paper position closes at the price now; a live one stops trailing). */
