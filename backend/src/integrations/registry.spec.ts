@@ -33,6 +33,8 @@ describe('INTEGRATIONS', () => {
           true,
         ]),
       ),
+      // Polymarket settles on Polygon.
+      polymarket: { polygon: true },
     };
     const dapps = INTEGRATIONS.filter(isDapp);
     expect(dapps.map((d) => d.key)).toEqual([
@@ -44,6 +46,7 @@ describe('INTEGRATIONS', () => {
       'zerox',
       'cow',
       'hyperliquid',
+      'polymarket',
     ]);
     for (const d of dapps) {
       expect(d.chains.length).toBeGreaterThan(0);
@@ -68,6 +71,7 @@ describe('INTEGRATIONS', () => {
       zerox: 'dapp',
       cow: 'dapp',
       hyperliquid: 'dapp',
+      polymarket: 'dapp',
     });
   });
 });

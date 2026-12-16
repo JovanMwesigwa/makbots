@@ -54,6 +54,7 @@ model User {
   perpsRules           PerpsRules[]
   perpsPositions       PerpsPosition[]
   perpsStrategies      PerpsStrategy[]
+  predictionPositions  PredictionPosition[]
 
   @@map("users")
 }
@@ -82,22 +83,23 @@ model Organisation {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  members         Membership[]
-  agents          Agent[]
-  settings        OrganisationSettings?
-  aiProviderKeys  AiProviderKey[]
-  conversations   Conversation[]
-  toolApprovals   ToolApproval[]
-  agentTasks      AgentTask[]
-  schedules       Schedule[]
-  playbooks       Playbook[]
-  customPlaybooks CustomPlaybook[]
-  telegramBots    TelegramBot[]
-  slackChats      SlackChat[]
-  teamChats       TeamChat[]
-  tradeOrders     TradeOrder[]
-  perpsPositions  PerpsPosition[]
-  perpsStrategies PerpsStrategy[]
+  members             Membership[]
+  agents              Agent[]
+  settings            OrganisationSettings?
+  aiProviderKeys      AiProviderKey[]
+  conversations       Conversation[]
+  toolApprovals       ToolApproval[]
+  agentTasks          AgentTask[]
+  schedules           Schedule[]
+  playbooks           Playbook[]
+  customPlaybooks     CustomPlaybook[]
+  telegramBots        TelegramBot[]
+  slackChats          SlackChat[]
+  teamChats           TeamChat[]
+  tradeOrders         TradeOrder[]
+  perpsPositions      PerpsPosition[]
+  perpsStrategies     PerpsStrategy[]
+  predictionPositions PredictionPosition[]
 
   @@map("organisations")
 }
@@ -189,6 +191,7 @@ model Agent {
   perpsRules          PerpsRules[]
   perpsPositions      PerpsPosition[]
   perpsStrategies     PerpsStrategy[]
+  predictionPositions PredictionPosition[]
 
   @@unique([organisationId, name])
   @@map("agents")
@@ -268,17 +271,18 @@ model Conversation {
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  organisation    Organisation    @relation(fields: [organisationId], references: [id], onDelete: Cascade)
-  agent           Agent           @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages        Message[]
-  toolApprovals   ToolApproval[]
-  agentTasks      AgentTask[]
-  tradeOrders     TradeOrder[]
-  perpsPositions  PerpsPosition[]
-  perpsStrategies PerpsStrategy[]
+  organisation        Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  agent               Agent                @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages            Message[]
+  toolApprovals       ToolApproval[]
+  agentTasks          AgentTask[]
+  tradeOrders         TradeOrder[]
+  perpsPositions      PerpsPosition[]
+  perpsStrategies     PerpsStrategy[]
+  predictionPositions PredictionPosition[]
   /// Set when this is a team chat: the user with several agents at once.
-  teamChat        TeamChat?
+  teamChat            TeamChat?
 
   @@index([userId, agentId, lastMessageAt(sort: Desc)])
   @@index([organisationId])
@@ -1043,4 +1047,51 @@ model PerpsStrategy {
   @@index([userId, venue, status])
   @@index([agentId])
   @@map("perps_strategies")
+}
+
+/// A position in a prediction market outcome (Polymarket): shares of one
+/// outcome ("Yes" on "Will the Fed cut in March?"), each paying $1 if it
+/// happens and $0 if not. Paper only for now: filled at the order book's
+/// prices, nothing placed.
+model PredictionPosition {
+  id             String    @id @default(uuid()) @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  agentId        String    @map("agent_id") @db.Uuid
+  /// Where it reports (the chat it was opened in).
+  conversationId String?   @map("conversation_id") @db.Uuid
+  venue          String
+  /// The venue's market id, its question and its page (slug).
+  marketId       String    @map("market_id")
+  question       String
+  slug           String?
+  /// The outcome held ("Yes", "No", or a named one) and its token.
+  outcome        String
+  tokenId        String    @map("token_id")
+  paper          Boolean   @default(true)
+  /// Shares held, the average price paid (0 to 1) and the total cost, in USD.
+  shares         String
+  avgPrice       String    @map("avg_price")
+  costUsd        String    @map("cost_usd")
+  /// When the market is expected to be decided.
+  endDate        DateTime? @map("end_date") @db.Timestamptz(3)
+  /// open | sold (closed before the outcome) | resolved (won or lost)
+  status         String    @default("open")
+  /// Sold: the price; resolved: 1 (won) or 0 (lost). The proceeds and the result.
+  exitPrice      String?   @map("exit_price")
+  proceedsUsd    String?   @map("proceeds_usd")
+  pnlUsd         String?   @map("pnl_usd")
+  closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent        Agent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([userId, venue, status])
+  @@index([agentId])
+  @@map("prediction_positions")
 }

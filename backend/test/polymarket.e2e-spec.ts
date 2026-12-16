@@ -1,0 +1,477 @@
+import { randomUUID } from 'node:crypto';
+import type { INestApplication } from '@nestjs/common';
+import { PasswordHasher } from '@nestjs/authentication';
+import { FakeModel, type FakeAnswer } from '@nestjs/ai/testing';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import type { App } from 'supertest/types.js';
+import { AgentModels } from '../src/ai/agent-models.service.js';
+import { AppModule } from '../src/app.module.js';
+import {
+  ChatQueue,
+  type ReplyRequest,
+} from '../src/conversations/chat-queue.js';
+import { ChatRealtime } from '../src/conversations/chat-realtime.js';
+import {
+  ReplyRunner,
+  type ReplySteps,
+} from '../src/conversations/reply-runner.js';
+import type {
+  BookLevel,
+  GammaEvent,
+  GammaMarket,
+} from '../src/integrations/polymarket/polymarket-markets.js';
+import { PolymarketApi } from '../src/integrations/polymarket/polymarket.api.js';
+import {
+  Polymarket,
+  PolymarketSettleQueue,
+  type SettleCheck,
+} from '../src/integrations/polymarket/polymarket.service.js';
+import { PrismaService } from '../src/prisma/prisma.service.js';
+
+interface Part {
+  type: string;
+  text?: string;
+  output?: Record<string, unknown>;
+}
+interface Message {
+  id: string;
+  role: string;
+  parts: Part[];
+  metadata: { status: string };
+}
+
+const APP_ID = 'user-privy-app-pm';
+const APP_SECRET = 'privy_app_secret_users_own_pm_1234';
+const ADDRESS = '0x2222222222222222222222222222222222222222';
+
+/** Polymarket, faked: one Fed event with two markets; its order books and history. */
+const fed = (over: Partial<GammaMarket> = {}): GammaMarket => ({
+  id: '101',
+  question: 'Will the Fed cut rates in March?',
+  slug: 'fed-cut-march',
+  outcomes: '["Yes", "No"]',
+  outcomePrices: '["0.6", "0.4"]',
+  clobTokenIds: '["yes-101", "no-101"]',
+  volume: '250000',
+  volume24hr: 12000,
+  liquidityNum: 40000,
+  endDate: '2027-03-20T00:00:00Z',
+  closed: false,
+  groupItemTitle: 'Cut',
+  ...over,
+});
+let market = fed();
+const hold = fed({
+  id: '102',
+  question: 'Will the Fed hold rates in March?',
+  slug: 'fed-hold-march',
+  outcomePrices: '["0.35", "0.65"]',
+  clobTokenIds: '["yes-102", "no-102"]',
+  groupItemTitle: 'Hold',
+});
+const books: Record<string, { bids: BookLevel[]; asks: BookLevel[] }> = {};
+
+class FakePolymarketApi {
+  asked: string[] = [];
+  async search(query: string): Promise<GammaEvent[]> {
+    this.asked.push(query);
+    return [
+      {
+        id: '9',
+        slug: 'fed-march',
+        title: 'Fed decision in March?',
+        volume: 500000,
+        volume24hr: 20000,
+        markets: [hold, market],
+      },
+    ];
+  }
+  async trending() {
+    return this.search('');
+  }
+  async market(id: string) {
+    if (id === market.id) return market;
+    if (id === hold.id) return hold;
+    throw new Error('no such market');
+  }
+  async book(tokenId: string) {
+    return books[tokenId] ?? { bids: [], asks: [] };
+  }
+  async history() {
+    return [
+      { timestamp: 1_800_000_000, price: 0.5 },
+      { timestamp: 1_800_003_600, price: 0.6 },
+    ];
+  }
+}
+const api = new FakePolymarketApi();
+
+describe('Polymarket read-only and paper (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  const emails: string[] = [];
+  let answers: FakeAnswer[] = [];
+  const model = new FakeModel(() => answers.shift() ?? 'No answer queued.', {
+    modelId: 'fake-model',
+  });
+  const runs: Promise<unknown>[] = [];
+  const settles: SettleCheck[] = [];
+  const realFetch = globalThis.fetch;
+  const http = () => request(app.getHttpServer());
+
+  /** The user's own Privy app: enough to connect the wallet. */
+  function fakePrivy() {
+    return vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input, init) => {
+        const url = new URL(
+          input instanceof Request ? input.url : input.toString(),
+        );
+        if (url.hostname !== 'api.privy.io') return realFetch(input, init);
+        const method = init?.method ?? 'GET';
+        const body =
+          typeof init?.body === 'string'
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : undefined;
+        if (url.pathname === '/v1/policies' && method === 'GET')
+          return Response.json({ data: [], next_cursor: null });
+        if (url.pathname === '/v1/policies' && method === 'POST')
+          return Response.json({ ...body, id: 'policy-1' });
+        if (url.pathname === '/v1/wallets' && method === 'GET')
+          return Response.json({ data: [], next_cursor: null });
+        if (url.pathname === '/v1/wallets' && method === 'POST') {
+          const chain = body!.chain_type as string;
+          return Response.json({
+            id: chain === 'ethereum' ? 'wallet-1' : `${chain}-1`,
+            address: chain === 'ethereum' ? ADDRESS : `${chain}-address`,
+            chain_type: chain,
+          });
+        }
+        if (url.pathname === '/v1/wallets/wallet-1' && method === 'PATCH')
+          return Response.json({ id: 'wallet-1', address: ADDRESS, ...body });
+        if (url.pathname.endsWith('/balance'))
+          return Response.json({ balances: [] });
+        return Response.json({ error: 'Not found' }, { status: 404 });
+      });
+  }
+
+  async function account(label: string) {
+    const email = `${label}-${randomUUID()}@test.local`;
+    emails.push(email);
+    const { body } = await http()
+      .post('/auth/register')
+      .send({ email, password: 'password123' })
+      .expect(201);
+    const token = body.accessToken as string;
+    const orgs = await http()
+      .get('/organisations')
+      .auth(token, { type: 'bearer' });
+    const orgId = orgs.body[0].id as string;
+    const agents = await http()
+      .get(`/organisations/${orgId}/agents`)
+      .auth(token, { type: 'bearer' });
+    const agentId = agents.body[0].id as string;
+    await prisma.agent.update({
+      where: { id: agentId },
+      data: { tools: ['wallet', 'polymarket'] },
+    });
+    const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+    await http()
+      .put('/integrations/wallet/keys')
+      .auth(token, { type: 'bearer' })
+      .send({ appId: APP_ID, appSecret: APP_SECRET })
+      .expect(200);
+    await http()
+      .put(`/integrations/polymarket/grants/${agentId}`)
+      .auth(token, { type: 'bearer' })
+      .send({ permissions: ['paper'] })
+      .expect(200);
+    return { token, orgId, agentId, userId: user.id };
+  }
+
+  function chat(token: string, orgId: string, agentId: string) {
+    const base = `/organisations/${orgId}/agents/${agentId}/conversations`;
+    return {
+      send: async (id: string, text: string) => {
+        for (let i = 0; i < 200; i++) {
+          const res = await http()
+            .get(`${base}/${id}`)
+            .auth(token, { type: 'bearer' });
+          if (res.status === 404 || !res.body.running) break;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        return http()
+          .post(`${base}/${id}/messages`)
+          .auth(token, { type: 'bearer' })
+          .send({ text, timeZone: 'Europe/Berlin' })
+          .expect(202);
+      },
+      settled: async (id: string, n: number) => {
+        for (let i = 0; i < 200; i++) {
+          const { body } = await http()
+            .get(`${base}/${id}`)
+            .auth(token, { type: 'bearer' })
+            .expect(200);
+          const messages = body.messages as Message[];
+          if (
+            messages.length >= n &&
+            messages.every((m) => m.metadata.status !== 'streaming')
+          )
+            return messages;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error('The thread never settled');
+      },
+    };
+  }
+
+  const output = (m: Message, tool: string) =>
+    m.parts.findLast((p) => p.type === `tool-${tool}`)?.output;
+
+  beforeAll(async () => {
+    const steps: ReplySteps = {
+      run: (_id, fn) => fn(),
+      waitForDecision: () => new Promise((r) => setTimeout(r, 25)),
+      maxWaits: 400,
+    };
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(PasswordHasher)
+      .useValue(new PasswordHasher({ logN: 10 }))
+      .overrideProvider(AgentModels)
+      .useValue({
+        forAgent: async () => ({
+          model,
+          provider: 'ANTHROPIC',
+          modelId: 'fake-model',
+        }),
+        fallbacksFor: async () => [],
+      })
+      .overrideProvider(ChatQueue)
+      .useFactory({
+        factory: (runner: ReplyRunner) => ({
+          enqueue: async (req: ReplyRequest) => {
+            runs.push(runner.run(req, steps));
+          },
+          decided: async () => undefined,
+        }),
+        inject: [ReplyRunner],
+      })
+      .overrideProvider(PolymarketApi)
+      .useValue(api)
+      .overrideProvider(PolymarketSettleQueue)
+      .useValue({ plan: async (c: SettleCheck) => void settles.push(c) })
+      .overrideProvider(ChatRealtime)
+      .useValue({
+        publish: async () => undefined,
+        publishRun: async () => undefined,
+        replyStarted: () => undefined,
+        token: async () => ({}),
+      })
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    prisma = app.get(PrismaService);
+  });
+
+  beforeEach(() => {
+    market = fed();
+    // Yes: 10 shares at 0.61, then plenty at 0.62; buyers at 0.59 and 0.58.
+    books['yes-101'] = {
+      asks: [
+        { price: '0.62', size: '1000' },
+        { price: '0.61', size: '10' },
+      ],
+      bids: [
+        { price: '0.58', size: '1000' },
+        { price: '0.59', size: '20' },
+      ],
+    };
+    settles.length = 0;
+    fakePrivy();
+  });
+
+  afterEach(async () => {
+    await Promise.allSettled(runs.splice(0));
+    answers = [];
+    vi.restoreAllMocks();
+  });
+
+  afterAll(async () => {
+    await prisma.organisation.deleteMany({
+      where: { members: { some: { user: { email: { in: emails } } } } },
+    });
+    await prisma.user.deleteMany({ where: { email: { in: emails } } });
+    await app.close();
+  });
+
+  it('finds markets and their odds, likeliest first, and a market with its history', async () => {
+    const me = await account('pm-read');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          { id: 's-1', name: 'polymarket_search', input: { query: 'fed' } },
+          {
+            id: 'm-1',
+            name: 'polymarket_market',
+            input: { marketId: '101' },
+          },
+        ],
+      },
+      'The market gives a March cut 60%.',
+    ];
+    await c.send(id, '/odds fed');
+    const [, reply] = await c.settled(id, 2);
+    expect(output(reply, 'polymarket_search')).toMatchObject({
+      venue: 'polymarket',
+      query: 'fed',
+      events: [
+        {
+          title: 'Fed decision in March?',
+          url: 'https://polymarket.com/event/fed-march',
+          markets: [
+            {
+              id: '101',
+              label: 'Cut',
+              outcomes: [
+                { name: 'Yes', price: 0.6 },
+                { name: 'No', price: 0.4 },
+              ],
+            },
+            { id: '102', label: 'Hold' },
+          ],
+        },
+      ],
+    });
+    expect(output(reply, 'polymarket_market')).toMatchObject({
+      url: 'https://polymarket.com/market/fed-cut-march',
+      outcome: 'Yes',
+      range: '1w',
+      history: [{ price: 0.5 }, { price: 0.6 }],
+      bestBid: 0.59,
+      bestAsk: 0.61,
+    });
+  });
+
+  it('fills a paper bet through the real book, adds to it, and settles it once when decided', async () => {
+    const me = await account('pm-paper');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'b-1',
+            name: 'polymarket_paper_buy',
+            input: { marketId: '101', outcome: 'yes', amountUsd: 20 },
+          },
+        ],
+      },
+      'Bought on paper.',
+    ];
+    await c.send(id, 'Put $20 of paper on a March cut');
+    const [, reply] = await c.settled(id, 2);
+    // $6.10 buys 10 at 0.61, the other $13.90 buys 22.4194 at 0.62.
+    const bought = output(reply, 'polymarket_paper_buy')!;
+    expect(bought).toMatchObject({
+      paper: true,
+      addedTo: false,
+      fill: { usd: 20, shares: 32.4194, partial: false },
+      position: {
+        outcome: 'Yes',
+        costUsd: 20,
+        status: 'open',
+        price: 0.6,
+      },
+    });
+    expect(settles).toHaveLength(1);
+
+    // A second bet on the same outcome adds to it.
+    const svc = app.get(Polymarket);
+    const reply2 = {
+      organisationId: me.orgId,
+      userId: me.userId,
+      agentId: me.agentId,
+    };
+    const again = await svc.paperBuy(reply2, {
+      marketId: '101',
+      outcome: 'Yes',
+      amountUsd: 10,
+    });
+    expect(again.addedTo).toBe(true);
+    expect(again.position.costUsd).toBe(30);
+
+    // Nothing decided yet: still open, checked again later.
+    expect(await svc.settle(me.userId)).toEqual(expect.any(Number));
+
+    // Decided Yes: paid $1 a share, announced in the chat once.
+    market = fed({ closed: true, outcomePrices: '["1", "0"]' });
+    expect(await svc.settle(me.userId)).toBeNull();
+    expect(await svc.settle(me.userId)).toBeNull();
+    const { body } = await http()
+      .get('/integrations/polymarket/positions')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(body.open).toEqual([]);
+    expect(body.closed).toHaveLength(1);
+    const shares = body.closed[0].shares as number;
+    expect(body.closed[0]).toMatchObject({
+      status: 'resolved',
+      exitPrice: 1,
+      proceedsUsd: Number(shares.toFixed(2)),
+      pnlUsd: Number((shares - 30).toFixed(2)),
+    });
+    const thread = await c.settled(id, 3);
+    const notices = thread
+      .flatMap((m) => m.parts)
+      .filter((p) => p.text?.startsWith('📝 Paper:'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0].text).toContain('Your Yes bet won');
+  });
+
+  it('sells a paper position from the app at the bids, and refuses an empty book', async () => {
+    const me = await account('pm-sell');
+    const svc = app.get(Polymarket);
+    const reply = {
+      organisationId: me.orgId,
+      userId: me.userId,
+      agentId: me.agentId,
+    };
+    await expect(
+      svc.paperBuy(reply, { marketId: '101', outcome: 'No', amountUsd: 5 }),
+    ).rejects.toThrow(/order book is empty/);
+    await expect(
+      svc.paperBuy(reply, { marketId: '101', outcome: 'Yes', amountUsd: 0.5 }),
+    ).rejects.toThrow(/paper bet is/);
+
+    const { position } = await svc.paperBuy(reply, {
+      marketId: '101',
+      outcome: 'Yes',
+      amountUsd: 6.1,
+    });
+    expect(position.shares).toBe(10);
+    const { body } = await http()
+      .post(`/integrations/polymarket/positions/${position.id}/sell`)
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    // 10 shares at the best bid, 0.59.
+    expect(body.position).toMatchObject({
+      status: 'sold',
+      exitPrice: 0.59,
+      proceedsUsd: 5.9,
+      pnlUsd: -0.2,
+    });
+    await http()
+      .post(`/integrations/polymarket/positions/${position.id}/sell`)
+      .auth(me.token, { type: 'bearer' })
+      .expect(400);
+    // Someone else's position isn't found.
+    const other = await account('pm-other');
+    await http()
+      .post(`/integrations/polymarket/positions/${position.id}/sell`)
+      .auth(other.token, { type: 'bearer' })
+      .expect(404);
+  });
+});

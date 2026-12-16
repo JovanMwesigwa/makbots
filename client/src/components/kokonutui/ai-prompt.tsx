@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Textarea } from "@/components/ui/textarea"
 import { useAnimation } from "@/hooks/use-animation"
+import { WaveText } from "@/components/kokonutui/ai-loading"
 import { useAutoResizeTextarea } from "@/hooks/use-auto-resize-textarea"
 import { mentionPattern } from "@/lib/mentions"
 import { cn } from "@/lib/utils"
@@ -100,8 +101,10 @@ export interface AIPromptProps {
   ) => unknown
   /** A reply is being written (controlled). Leave out to follow onSubmit's promise. */
   responding?: boolean
-  /** Stop was pressed and hasn't taken effect yet. */
+  /** Stop can't be pressed now (it was, or the run can't be stopped). */
   stopping?: boolean
+  /** Stop was pressed and the run isn't over yet: shown as "Stopping". */
+  stopRequested?: boolean
   onStop?: () => void
   /**
    * Shown when the message starts with "/". Picking one writes "/label " in
@@ -436,30 +439,48 @@ const PromptHighlights = React.forwardRef<
   )
 })
 
+/** Beside the button once Stop is pressed: it took, the run is ending. */
+function StoppingNote() {
+  const fade = useAnimation("fade")
+  return (
+    <span {...fade} role="status" className="mr-1.5 flex h-7 items-center t-label text-g-3">
+      <WaveText text="Stopping" />
+    </span>
+  )
+}
+
 function SendButton({
   responding,
   stopping,
+  stopRequested = false,
   canSend,
   onSend,
   onStop,
 }: {
   responding: boolean
   stopping: boolean
+  stopRequested?: boolean
   canSend: boolean
   onSend: () => void
   onStop: () => void
 }) {
+  const ending = responding && stopRequested
   const press = useAnimation("press")
   // One button, two faces that crossfade: Send turning into Stop reads as one control.
   const face = "absolute inset-0 flex items-center justify-center transition-[opacity,filter] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]"
   return (
     <button
-      aria-label={responding ? "Stop response" : "Send message"}
+      aria-label={ending ? "Stopping" : responding ? "Stop response" : "Send message"}
+      aria-busy={ending || undefined}
       className={cn(
         "relative size-8 shrink-0 rounded-full",
         "focus-visible:ring-2 focus-visible:ring-primary/60 focus-visible:outline-hidden",
-        // Fills in once there is something to send. Stop keeps the fill.
-        responding || canSend ? "bg-primary text-primary-foreground hover:bg-primary/85" : "bg-foreground/5 text-g-4",
+        // Fills in once there is something to send. Stop keeps the fill; once pressed, it quietens.
+        ending
+          ? "bg-primary/15 text-primary"
+          : responding || canSend
+            ? "bg-primary text-primary-foreground hover:bg-primary/85"
+            : "bg-foreground/5 text-g-4",
       )}
       disabled={responding ? stopping : !canSend}
       onClick={responding ? onStop : onSend}
@@ -471,8 +492,29 @@ function SendButton({
         <ArrowUp className="size-4" strokeWidth={2.25} />
       </span>
       <span aria-hidden="true" className={cn(face, responding ? "blur-0 opacity-100" : "opacity-0 blur-[2px]")}>
-        <span className="size-2.5 rounded-[2px] bg-current" />
+        <span
+          className={cn(
+            "size-2.5 rounded-[2px] bg-current transition-transform duration-200",
+            ending && "scale-75 motion-safe:animate-pulse",
+          )}
+        />
       </span>
+      {/* Pressed: a ring runs round the button until the run is over. */}
+      {ending && (
+        <svg aria-hidden="true" viewBox="0 0 32 32" className="absolute inset-0 size-8 motion-safe:animate-spin">
+          <circle cx="16" cy="16" r="14.5" fill="none" strokeWidth="2" className="stroke-primary/20" />
+          <circle
+            cx="16"
+            cy="16"
+            r="14.5"
+            fill="none"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray="22 70"
+            className="stroke-primary"
+          />
+        </svg>
+      )}
     </button>
   )
 }
@@ -698,6 +740,7 @@ export function AIPrompt({
   onSubmit,
   responding: respondingProp,
   stopping = false,
+  stopRequested = false,
   onStop,
   onAttach,
   toolbar,
@@ -1048,7 +1091,7 @@ export function AIPrompt({
                   addFiles(e.clipboardData.files)
                 }
               }}
-              placeholder={responding ? "Replying… Esc to stop, or keep typing" : placeholder}
+              placeholder={responding ? (stopRequested ? "Stopping…" : "Replying… Esc to stop, or keep typing") : placeholder}
               ref={textareaRef}
               value={value}
             />
@@ -1082,7 +1125,15 @@ export function AIPrompt({
             {toolbar ?? (modelName && <ModelMenu models={models} onSelect={pickModel} selected={modelName} />)}
             {efforts.length > 0 && effort && <EffortMenu efforts={efforts} onChange={setEffort} value={effort} />}
             <div className="flex-1" />
-            <SendButton canSend={canSend} onSend={() => void submit()} onStop={stop} responding={responding} stopping={stopping} />
+            {responding && stopRequested && <StoppingNote />}
+            <SendButton
+              canSend={canSend}
+              onSend={() => void submit()}
+              onStop={stop}
+              responding={responding}
+              stopping={stopping || stopRequested}
+              stopRequested={stopRequested}
+            />
           </div>
 
           {/* Shown while files are dragged over the prompt. */}

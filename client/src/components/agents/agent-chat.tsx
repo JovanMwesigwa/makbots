@@ -15,11 +15,13 @@ import {
   SettingsIcon,
   SquarePenIcon,
   Trash2Icon,
+  ZapIcon,
 } from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { ChatView } from "@/components/agents/chat-view"
 import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
+import { PanelOpenerProvider } from "@/components/agents/panel-opener"
 import { CloseSplitButton, SplitButton } from "@/components/agents/split-controls"
 import { Button } from "@/components/ui/button"
 import {
@@ -126,6 +128,7 @@ export function AgentChat({
   const playbooksShown = panel === "playbooks"
   const ordersShown = panel === "orders"
   const positionsShown = panel === "positions"
+  const strategiesShown = panel === "strategies"
   const setPanel = useSessionStore((s) => s.setPanel)
   const toggle = (kind: PanelKind) => setPanel(agentId, pane, panel === kind ? null : kind)
   // What "/new", "/orders", "/playbooks" and "/memory" do: open it (not toggle: it was asked for).
@@ -133,9 +136,12 @@ export function AgentChat({
     newChat,
     showOrders: () => setPanel(agentId, pane, "orders"),
     showPositions: () => setPanel(agentId, pane, "positions"),
+    showStrategies: () => setPanel(agentId, pane, "strategies"),
     showPlaybooks: () => setPanel(agentId, pane, "playbooks"),
     showMemory: () => setPanel(agentId, pane, "memory"),
   }
+  // What a card in the chat opens beside it (an idea card's strategies).
+  const openPanel = React.useCallback((kind: PanelKind) => setPanel(agentId, pane, kind), [setPanel, agentId, pane])
   // A playbook's or an order's chat, opened from the panel beside this one.
   const openRequest = useSessionStore((s) => s.openRequest)
   const [handled, setHandled] = React.useState(openRequest?.n ?? 0)
@@ -188,6 +194,10 @@ export function AgentChat({
                   <DropdownMenuItem className={ITEM} onClick={() => toggle("positions")}>
                     <ActivityIcon />
                     {positionsShown ? "Hide positions" : "Show positions"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={ITEM} onClick={() => toggle("strategies")}>
+                    <ZapIcon />
+                    {strategiesShown ? "Hide strategies" : "Show strategies"}
                   </DropdownMenuItem>
                   <DropdownMenuItem className={ITEM} render={<Link href={profile} />}>
                     <SettingsIcon />
@@ -248,30 +258,32 @@ export function AgentChat({
       {loading ? (
         <ConversationSkeleton bare />
       ) : (
-        <ChatView
-          // A fresh useChat per conversation.
-          key={open.id}
-          organisationId={workspace.organisation.id}
-          agentId={agent.id}
-          conversationId={open.id}
-          initialMessages={open.isNew ? [] : (conversation.data?.messages ?? [])}
-          initialRunning={!open.isNew && !!conversation.data?.running}
-          agentName={agent.name}
-          agentAvatar={agent.avatar}
-          agentRole={agent.role}
-          model={effectiveModel(agent, workspace)}
-          slashActions={slashActions}
-          // A new chat stays open as itself once it exists (not reloaded as "the latest").
-          onStarted={() => {
-            setPicked((current) => current ?? open)
-            void refreshList()
-          }}
-          onReplyFinished={() => {
-            void refreshList()
-            // Something may have been saved to memory meanwhile.
-            if (memoryShown) void queryClient.invalidateQueries(trpc.workspace.get.queryFilter())
-          }}
-        />
+        <PanelOpenerProvider value={openPanel}>
+          <ChatView
+            // A fresh useChat per conversation.
+            key={open.id}
+            organisationId={workspace.organisation.id}
+            agentId={agent.id}
+            conversationId={open.id}
+            initialMessages={open.isNew ? [] : (conversation.data?.messages ?? [])}
+            initialRunning={!open.isNew && !!conversation.data?.running}
+            agentName={agent.name}
+            agentAvatar={agent.avatar}
+            agentRole={agent.role}
+            model={effectiveModel(agent, workspace)}
+            slashActions={slashActions}
+            // A new chat stays open as itself once it exists (not reloaded as "the latest").
+            onStarted={() => {
+              setPicked((current) => current ?? open)
+              void refreshList()
+            }}
+            onReplyFinished={() => {
+              void refreshList()
+              // Something may have been saved to memory meanwhile.
+              if (memoryShown) void queryClient.invalidateQueries(trpc.workspace.get.queryFilter())
+            }}
+          />
+        </PanelOpenerProvider>
       )}
     </div>
   )

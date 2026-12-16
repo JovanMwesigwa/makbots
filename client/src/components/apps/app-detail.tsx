@@ -14,6 +14,7 @@ import { ChainLogo } from "@/components/apps/crypto-logos"
 import { leaveFor, useConnectApp } from "@/components/apps/use-connect-app"
 import { OrdersCenter } from "@/components/apps/orders-center"
 import { PerpsCenter } from "@/components/apps/perps"
+import { PredictionCenter } from "@/components/apps/prediction-center"
 import { SchedulesCenter } from "@/components/apps/schedules-center"
 import { StrategiesCenter } from "@/components/apps/strategies-center"
 import { SlackSetup } from "@/components/apps/slack-setup"
@@ -260,6 +261,7 @@ export function AppDetail({ appKey }: { appKey: string }) {
               {app.key === "slack" && <SlackSetup />}
               {app.key === "cow" && <OrdersCenter />}
               {app.key === "hyperliquid" && <PerpsCenter connected={!!connection} />}
+              {app.key === "polymarket" && <PredictionCenter connected={!!connection} />}
               <GrantAccess
                 integration={app.key as IntegrationKey}
                 appName={app.name}

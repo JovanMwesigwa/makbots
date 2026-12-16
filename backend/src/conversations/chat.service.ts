@@ -19,6 +19,12 @@ import {
   type StartedTurn,
 } from './conversations.service.js';
 
+/**
+ * How long Stop gives a reply's writer to end it (it checks every 1.5 s)
+ * before ending it itself.
+ */
+const STOP_GRACE_MS = 5_000;
+
 const NOT_STARTED =
   "Couldn't start the agent: the background worker isn't reachable. Try again in a moment.";
 
@@ -106,6 +112,9 @@ export class ChatService {
       conversationId,
     );
     this.replies.stopLocal(writing);
+    // A writer that's gone or stuck in a long tool never ends its reply:
+    // after giving it time to, Stop ends it itself.
+    if (writing.length) this.forceStopLater(conversationId, writing);
     // Waiting on an answer: wake the run, which finds nothing to do and ends.
     for (const messageId of asked)
       await this.queue
@@ -117,6 +126,16 @@ export class ChatService {
       await this.realtime
         .publishRun(conversationId, false)
         .catch(() => undefined);
+  }
+
+  private forceStopLater(conversationId: string, messageIds: string[]) {
+    setTimeout(() => {
+      this.replies
+        .forceStop(conversationId, messageIds)
+        .catch((error: unknown) =>
+          this.logger.warn(`Couldn't end a stopped reply: ${String(error)}`),
+        );
+    }, STOP_GRACE_MS).unref();
   }
 
   /**

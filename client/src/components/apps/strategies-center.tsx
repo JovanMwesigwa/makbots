@@ -30,7 +30,7 @@ const STRATEGY_STATUS: Record<PerpsStrategy["status"], { label: string; tone: st
   expired: { label: "Expired", tone: "paused" },
 }
 
-const LIVE: PerpsStrategy["status"][] = ["active", "firing", "open"]
+export const LIVE: PerpsStrategy["status"][] = ["active", "firing", "open"]
 const ALL = "all"
 
 /** A strategy's status as a pill. */
@@ -72,7 +72,7 @@ function strategyOutcome(s: PerpsStrategy) {
 }
 
 /** One strategy: market, paper or live, status, what it does, what came of it, and cancel while it's live. */
-function StrategyRow({
+export function StrategyRow({
   strategy: s,
   agentName,
   onCancel,
@@ -125,11 +125,10 @@ function StrategyRow({
  * automations: live ones (waiting for their price, or open and managed)
  * first, then the finished ones. Each can be cancelled while it's live.
  */
-export function StrategiesCenter() {
+/** The user's strategies, kept fresh, and cancelling one. */
+export function useStrategies() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
-  const { agents } = useWorkspace()
-  const [agentFilter, setAgentFilter] = React.useState<string | null>(null)
   const list = useQuery({ ...trpc.hyperliquid.strategies.queryOptions(), refetchInterval: REFRESH_MS })
   const cancel = useMutation(
     trpc.hyperliquid.cancelStrategy.mutationOptions({
@@ -140,6 +139,13 @@ export function StrategiesCenter() {
       onError: (error) => toast.add({ title: "Couldn't cancel it", description: errorInfo(error).message, type: "error" }),
     }),
   )
+  return { list, cancel }
+}
+
+export function StrategiesCenter() {
+  const { agents } = useWorkspace()
+  const [agentFilter, setAgentFilter] = React.useState<string | null>(null)
+  const { list, cancel } = useStrategies()
   const strategies = list.data?.strategies ?? []
   const shown = agentFilter ? strategies.filter((s) => s.agentId === agentFilter) : strategies
   const live = shown.filter((s) => LIVE.includes(s.status))

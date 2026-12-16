@@ -862,3 +862,61 @@ export interface CandleSummary {
   sma50?: number
   trend?: "up" | "down" | "sideways"
 }
+
+/** A prediction market's outcome: its price is the chance the market gives it (0 to 1). */
+export interface PredictionOutcome {
+  name: string
+  price: number
+  tokenId: string
+}
+
+/** A prediction market (Polymarket) as makbots reads it. */
+export interface PredictionMarket {
+  id: string
+  question: string
+  slug: string | null
+  /** In a multi-outcome event, this market's own label ("Cut", "Le Pen"). */
+  label: string | null
+  outcomes: PredictionOutcome[]
+  volumeUsd: number
+  volume24hUsd: number
+  liquidityUsd: number
+  dayChange: number | null
+  endDate: string | null
+  closed: boolean
+  winner: string | null
+}
+
+export interface PredictionEvent {
+  id: string
+  slug: string | null
+  title: string
+  url: string
+  endDate: string | null
+  volumeUsd: number
+  volume24hUsd: number
+  markets: PredictionMarket[]
+}
+
+/** A (paper) position on a prediction market, with its value now while open. */
+export interface PredictionPosition {
+  id: string
+  marketId: string
+  question: string
+  url: string
+  outcome: string
+  paper: boolean
+  shares: number
+  avgPrice: number
+  costUsd: number
+  /** open | sold | resolved */
+  status: string
+  endDate: string | null
+  price: number | null
+  valueUsd: number | null
+  pnlUsd: number | null
+  exitPrice: number | null
+  proceedsUsd: number | null
+  createdAt: string
+  closedAt: string | null
+}
