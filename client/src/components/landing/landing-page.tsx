@@ -1,5 +1,20 @@
 import Link from "next/link"
-import { CalendarClock, Check, Download, Landmark, Repeat, Send, ShieldCheck, Sparkles, Waypoints } from "lucide-react"
+import {
+  ArrowLeftRight,
+  Check,
+  CandlestickChart,
+  Download,
+  Gauge,
+  KeyRound,
+  Landmark,
+  Layers,
+  MessageSquareText,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  Waypoints,
+} from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AppIcon } from "@/components/apps/apps-catalog"
@@ -22,14 +37,73 @@ const CREW = [
 /** The AI providers an organisation can connect with its own key (backend/src/ai/ai-providers.ts). */
 const PROVIDERS = ["Claude", "OpenAI", "Gemini", "Mistral", "Grok", "DeepSeek", "Groq", "OpenRouter", "Together AI"]
 
+/** What agents trade, and where (Hyperliquid, the swap apps, CoW Protocol). */
+const MARKETS = [
+  {
+    Icon: CandlestickChart,
+    title: "Perps on Hyperliquid",
+    body: "Go long or short with leverage on BTC, ETH, SOL and hundreds more, with a stop-loss and take-profit on every position.",
+  },
+  {
+    Icon: Layers,
+    title: "Stocks, gold and pre-IPO",
+    body: "Hyperliquid's other exchanges, from one search: Tesla, gold, silver, FX, even Anthropic and OpenAI.",
+  },
+  {
+    Icon: ArrowLeftRight,
+    title: "Spot swaps",
+    body: "The best price across Uniswap, 0x, Relay and Jupiter, on EVM chains and Solana.",
+  },
+  {
+    Icon: Target,
+    title: "Limit orders",
+    body: "Buy or sell at your price with CoW Protocol: free to place and cancel, filled when the market gets there.",
+  },
+]
+
+/** Why trade through agents: what makes it fast, and what keeps it safe. */
+const EDGE = [
+  {
+    Icon: MessageSquareText,
+    title: "One message to a full order",
+    body: "Say \u201clong BTC, $500 at 5x, stop at 95k\u201d or type /long. The agent builds the ticket: size, leverage, liquidation price, stop-loss and take-profit.",
+  },
+  {
+    Icon: ShieldCheck,
+    title: "Nothing opens without you",
+    body: "Every new position waits on a ticket you can change, then opens exactly as you approved it. Close, or set a stop, in one tap.",
+  },
+  {
+    Icon: Gauge,
+    title: "Rules it can\u2019t talk its way past",
+    body: "Set each agent\u2019s most leverage, largest trade and allowed markets. Code checks them before every order, and only you can change them.",
+  },
+  {
+    Icon: Waypoints,
+    title: "Fund it from any chain",
+    body: "Deposit USDC to Hyperliquid straight from Base, Arbitrum, Optimism, Ethereum or Polygon with Circle\u2019s CCTP, and withdraw back the same way.",
+  },
+  {
+    Icon: KeyRound,
+    title: "Your keys, your wallets",
+    body: "Trades run from your own Privy wallet. Makbots never holds your funds, and you can cut agents off at any time.",
+  },
+  {
+    Icon: Sparkles,
+    title: "Live markets, never made up",
+    body: "Prices, order books and funding come straight from the exchange, shown as cards in the chat. Agents don\u2019t guess a number.",
+  },
+]
+
+/** Beyond trading: the rest of what agents do with your money. */
 const ONCHAIN = [
   { Icon: Send, title: "Pay and send", body: "Pay people and invoices in stablecoins or any token, from the wallet you choose." },
-  { Icon: Repeat, title: "Swap", body: "Best routes through Uniswap, 0x, CoW Protocol and Jupiter." },
-  { Icon: Landmark, title: "Lend", body: "Supply and withdraw on Aave to put idle treasury to work." },
+  { Icon: Landmark, title: "Lend", body: "Supply and withdraw on Aave to put idle funds to work." },
   { Icon: Waypoints, title: "Bridge", body: "Move USDC and USDT between chains in seconds with Relay." },
 ]
 /** The protocols and wallets agents work with (LIVE_APPS), and the chains they're on. */
 const PROTOCOLS = [
+  { key: "hyperliquid", name: "Hyperliquid" },
   { key: "uniswap", name: "Uniswap" },
   { key: "aave", name: "Aave" },
   { key: "relay", name: "Relay" },
@@ -63,16 +137,24 @@ const APPS = [
 ]
 
 const CONTROL = [
-  "Approve each action, or let an agent act without asking where you trust it",
+  "Approve every new position, and change its size, leverage, stop-loss or take-profit first",
+  "Trading rules for each agent: most leverage, largest trade and allowed markets",
   "A spending limit for each agent, checked on every payment",
-  "Choose which apps and networks each agent may use",
   "Every step an agent takes is in its chat, to read back",
 ]
 
 const FAQ = [
   {
     q: "What is Makbots?",
-    a: "A team of AI agents for Web3 companies. They run your operations (email, calendar, issues, support, partnerships) and work onchain: paying, swapping, lending and bridging from wallets you control.",
+    a: "AI agents that trade with you. Tell one what you want; it reads the markets, sets up the order on Hyperliquid, Uniswap, CoW Protocol or Jupiter, and opens it when you approve, from wallets you control. They also pay, lend and bridge, and handle work like support and partnerships.",
+  },
+  {
+    q: "What can I trade?",
+    a: "Perpetuals on Hyperliquid (crypto, plus stocks, gold, silver, FX and pre-IPO markets on its other exchanges), spot swaps through Uniswap, 0x, Relay and Jupiter, and limit orders through CoW Protocol.",
+  },
+  {
+    q: "Does the AI trade on its own?",
+    a: "No. The agent prepares each new position as a ticket and waits for you. Code checks it against your rules, then opens exactly what you approved. Market data comes straight from the exchange.",
   },
   {
     q: "Which AI models can I use?",
@@ -84,7 +166,7 @@ const FAQ = [
   },
   {
     q: "What can an agent do without asking me?",
-    a: "Only what you've allowed. Actions ask for your approval by default; you can let an agent go ahead on its own for the things you trust it with, within its spending limits.",
+    a: "Only what you've allowed. New positions always ask. Other actions ask by default; you can let an agent go ahead on its own for the things you trust it with, within its spending limits.",
   },
   {
     q: "Which chains does it work on?",
@@ -152,9 +234,10 @@ export function LandingPage() {
             </Link>
             <nav className="hidden items-center gap-1 t-label text-g-3 md:flex">
               {[
+                ["#markets", "Markets"],
+                ["#why", "Why agents"],
                 ["#agents", "Agents"],
                 ["#onchain", "Onchain"],
-                ["#apps", "Apps"],
                 ["#faq", "FAQ"],
               ].map(([href, label]) => (
                 <a key={href} href={href} className="rounded-full px-3 py-1.5 transition-colors hover:bg-(--g-hover) hover:text-g-1">
@@ -184,14 +267,14 @@ export function LandingPage() {
                 {...reveal(1)}
                 className="font-heading text-[44px] leading-[48px] font-semibold tracking-[-0.03em] text-g-1 sm:text-[64px] sm:leading-[68px]"
               >
-                AI agents for{" "}
-                <span className="bg-linear-to-r from-[#4371d0] via-[#7c64d8] to-[#4371d0] bg-[length:200%_auto] bg-clip-text text-transparent">
-                  Web3 teams.
+                Trade at the speed of{" "}
+                <span className="bg-linear-to-r from-[#4371d0] via-[#7c64d8] to-[#4371d0] bg-[length:200%_auto] bg-clip-text whitespace-nowrap text-transparent">
+                  a message.
                 </span>
               </h1>
-              <p {...reveal(2)} className="max-w-[580px] t-lead text-g-2">
-                They run your ops and work onchain: pay, swap, lend and bridge across dApps, from wallets you control.
-                You approve what matters.
+              <p {...reveal(2)} className="max-w-[600px] t-lead text-g-2">
+                Tell an agent what you want. It reads the markets, sets up the trade on Hyperliquid, Uniswap, CoW or
+                Jupiter, and opens it when you approve. From your own wallets, within rules you set.
               </p>
               <div {...reveal(3)}>
                 <DownloadButton />
@@ -199,7 +282,7 @@ export function LandingPage() {
             </div>
             <div {...reveal(5)} className="flex w-full flex-col items-center gap-3">
               <AppPreview />
-              <p className="t-meta text-g-3">This is Makbots. Click around: switch agents, try a prompt, approve a payment.</p>
+              <p className="t-meta text-g-3">This is Makbots. Click around: check a price, read the order book, approve a trade.</p>
             </div>
           </section>
 
@@ -220,12 +303,52 @@ export function LandingPage() {
             </Marquee>
           </section>
 
+          {/* Markets */}
+          <section id="markets" className="mx-auto flex w-full max-w-[1120px] scroll-mt-20 flex-col gap-10 px-5 sm:px-8">
+            <SectionHead
+              eyebrow="Markets"
+              title="Everything you trade, in one chat"
+              body="Perps, stocks, gold and spot, across exchanges and chains, from the same conversation."
+            />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {MARKETS.map(({ Icon, title, body }, index) => (
+                <article key={title} {...reveal(index)} className={`group flex flex-col gap-3 p-5 ${CARD}`}>
+                  <span className="flex size-10 items-center justify-center rounded-(--g-r-lg) bg-(--g-accent-soft) text-(--g-accent-text) transition-transform duration-300 group-hover:scale-110 group-hover:rotate-[-8deg]">
+                    <Icon className="size-[18px]" aria-hidden="true" />
+                  </span>
+                  <h3 className="t-heading text-g-1">{title}</h3>
+                  <p className="t-body text-g-2">{body}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          {/* Why agents: fast to act, never on their own */}
+          <section id="why" className="mx-auto flex w-full max-w-[1120px] scroll-mt-20 flex-col gap-10 px-5 sm:px-8">
+            <SectionHead
+              eyebrow="Why agents"
+              title="Fast as a bot. Never without you."
+              body="Agents do the reading, the maths and the order entry. You make the call, and your rules hold even when you're not looking."
+            />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {EDGE.map(({ Icon, title, body }, index) => (
+                <article key={title} {...reveal(index)} className={`group flex flex-col gap-3 p-5 ${CARD}`}>
+                  <span className="flex size-10 items-center justify-center rounded-(--g-r-lg) bg-(--g-st-done-soft) text-(--g-st-done) transition-transform duration-300 group-hover:scale-110 group-hover:rotate-[-8deg]">
+                    <Icon className="size-[18px]" aria-hidden="true" />
+                  </span>
+                  <h3 className="t-heading text-g-1">{title}</h3>
+                  <p className="t-body text-g-2">{body}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+
           {/* The crew */}
           <section id="agents" className="mx-auto flex w-full max-w-[1120px] scroll-mt-20 flex-col gap-10 px-5 sm:px-8">
             <SectionHead
               eyebrow="Your team"
-              title="A crew from day one"
-              body="Every organisation starts with four agents, each with a job. Rewrite their instructions, give them different models, or hire more."
+              title="A trader, and a crew"
+              body="Every organisation starts with Mak, your trader, and three agents for the rest of the work. Rewrite their instructions, give them different models, or hire more."
             />
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {CREW.map((agent, index) => (
@@ -241,9 +364,6 @@ export function LandingPage() {
                 </article>
               ))}
             </div>
-            <p {...reveal()} className="text-center t-body text-g-3">
-              Agents hand work to each other, so one message to Mak can reach the whole team.
-            </p>
           </section>
 
           {/* Onchain */}
@@ -251,10 +371,10 @@ export function LandingPage() {
             <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-10 px-5 sm:px-8">
               <SectionHead
                 eyebrow="Onchain"
-                title="Your treasury, handled"
-                body="Agents use real dApps from your own wallet, on the chains you pick, within the limits you set."
+                title="Beyond trading"
+                body="The same agents pay, lend and bridge from your own wallet, on the chains you pick, within the limits you set."
               />
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid gap-4 sm:grid-cols-3">
                 {ONCHAIN.map(({ Icon, title, body }, index) => (
                   <article key={title} {...reveal(index)} className={`group flex flex-col gap-3 p-5 ${CARD}`}>
                     <span className="flex size-10 items-center justify-center rounded-(--g-r-lg) bg-(--g-accent-soft) text-(--g-accent-text) transition-transform duration-300 group-hover:scale-110 group-hover:rotate-[-8deg]">
@@ -284,23 +404,6 @@ export function LandingPage() {
                 ))}
               </Marquee>
             </div>
-
-            <div className="mx-auto grid w-full max-w-[1120px] gap-4 px-5 sm:px-8 lg:grid-cols-2">
-              <div {...reveal(0)} className={`flex flex-col gap-2 p-6 ${CARD}`}>
-                <h3 className="t-heading text-g-1">Wallets you control</h3>
-                <p className="t-body text-g-2">
-                  Use your own Privy app or an Altana passkey wallet. Makbots never holds your funds, and you can cut agents
-                  off at any time.
-                </p>
-              </div>
-              <div {...reveal(1)} className={`flex flex-col gap-2 p-6 ${CARD}`}>
-                <h3 className="t-heading text-g-1">Every chain you work on</h3>
-                <p className="t-body text-g-2">
-                  EVM chains and Solana from one place, with bridges between them. Agents say which chain each action is on
-                  before you approve it.
-                </p>
-              </div>
-            </div>
           </section>
 
           {/* Apps */}
@@ -322,10 +425,6 @@ export function LandingPage() {
                   </div>
                 </article>
               ))}
-            </div>
-            <div {...reveal()} className="flex items-center justify-center gap-2 t-body text-g-3">
-              <CalendarClock className="size-4" aria-hidden="true" />
-              Put any job on a schedule, like the Monday brief or a weekly treasury rebalance.
             </div>
           </section>
 
@@ -380,7 +479,7 @@ export function LandingPage() {
           <div className="mx-auto flex max-w-[1120px] flex-col items-start justify-between gap-4 px-5 py-8 sm:flex-row sm:items-center sm:px-8">
             <div className="flex items-center gap-2.5">
               <BrandMark className="size-7" />
-              <span className="t-label text-g-2">Makbots · AI agents for Web3 teams</span>
+              <span className="t-label text-g-2">Makbots · AI agents that trade with you</span>
             </div>
             <nav className="flex gap-5 t-label text-g-3">
               <Link href="/privacy" className="hover:text-g-1">Privacy</Link>

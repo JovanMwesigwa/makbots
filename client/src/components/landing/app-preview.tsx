@@ -4,16 +4,16 @@ import * as React from "react"
 import { ArrowUp, Check, ChevronDown, ChevronRight, Columns2, Ellipsis, LayoutGrid, Plus, Search, Settings, ShieldCheck, Sparkles } from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
-import { AppIcon } from "@/components/apps/apps-catalog"
-import { ChainLogo, TokenLogo } from "@/components/apps/crypto-logos"
+import { BookCard, QuotesCard, type BookAnswer, type Quotes } from "@/components/agents/market-cards"
+import { AppMark } from "@/components/apps/apps-catalog"
 import { cn } from "@/lib/utils"
 
 /**
  * A small, clickable copy of the app for the front page: the sidebar, a chat
  * and the composer, in the app's own look. Everything in it is an example,
  * scripted here: switching agents, opening "Used 1 tool", the suggested
- * prompts and approving a payment work; anything else typed gets a note
- * that it's a preview.
+ * prompts (the app's own price and order-book cards) and approving a trade
+ * work; anything else typed gets a note that it's a preview.
  */
 
 /** A step the agent took: in an app (its icon), or asking a teammate (their face). */
@@ -22,28 +22,18 @@ interface Tool {
   agent?: string
   label: string
 }
-interface Payment {
-  amount: string
-  to: string
-  chain: string
-  limit: string
-  sent: string
-}
-/** A swap waiting for the user's approval, as the app asks for one. */
-interface Swap {
-  app: string
-  appName: string
-  chain: string
-  chainName: string
-  pay: { amount: string; symbol: string }
-  get: { amount: string; symbol: string }
-  rate: string
-  fee: string
+/** A position waiting for the user's approval, as the app's order ticket shows it. */
+interface Trade {
+  market: string
+  side: "long" | "short"
+  leverage: number
+  rows: [label: string, value: string][]
+  rules: string[]
   sent: string
 }
 type Message =
   | { from: "you"; text: string }
-  | { from: string; text: string; tools?: Tool[]; payment?: Payment; swap?: Swap }
+  | { from: string; text: string; tools?: Tool[]; trade?: Trade; quotes?: Quotes; book?: BookAnswer }
 interface Suggestion {
   prompt: string
   reply: Extract<Message, { tools?: Tool[] }>
@@ -58,63 +48,87 @@ interface Chat {
   suggestions: Suggestion[]
 }
 
+/** BTC's book for the order-book prompt: levels a dollar apart around $96,140. */
+const BOOK: BookAnswer = {
+  venue: "hyperliquid",
+  venueName: "Hyperliquid",
+  market: "BTC",
+  bids: [2.41, 1.12, 3.05, 0.86, 1.94, 4.2, 0.73, 2.66, 1.38, 5.1].map((size, i) => ({
+    price: 96139 - i,
+    size,
+    orders: 3 + ((i * 7) % 11),
+  })),
+  asks: [1.87, 0.94, 2.21, 3.4, 0.61, 1.75, 2.9, 0.88, 3.62, 1.2].map((size, i) => ({
+    price: 96140 + i,
+    size,
+    orders: 2 + ((i * 5) % 9),
+  })),
+}
+
+/** Gold, Tesla and Anthropic: markets on Hyperliquid's xyz exchange. */
+const QUOTES: Quotes = {
+  venue: "hyperliquid",
+  venueName: "Hyperliquid",
+  quotes: [
+    { market: "xyz:GOLD", price: 2648.3, change24hPercent: 0.84, fundingHourlyPercent: 0.0011, volume24hUsd: 41_200_000, maxLeverage: 20 },
+    { market: "xyz:TSLA", price: 431.62, change24hPercent: -1.92, fundingHourlyPercent: -0.0004, volume24hUsd: 18_700_000, maxLeverage: 10 },
+    { market: "xyz:ANT", price: 312.4, change24hPercent: 3.37, fundingHourlyPercent: 0.0025, volume24hUsd: 6_300_000, maxLeverage: 5 },
+  ],
+}
+
 const CHATS: Chat[] = [
   {
     id: "mak",
     name: "Mak",
     role: "Trader",
-    time: "22:00",
+    time: "08:00",
     history: [
       {
         from: "mak",
-        text: "Thanks for connecting Google Calendar. You have one event this week: an **intro call with Ama** on Monday, 14:00 to 14:30 on Google Meet. The rest of your week is clear.",
+        text: "Morning. **$12,480** across Base and Hyperliquid. **1 position:** ETH long 3x, up $214 (+6.1%), liquidation 28% away. Funding is paying you 0.0012% an hour.",
       },
-      { from: "you", text: "Swap 500 USDC to WETH on Base" },
+      { from: "you", text: "/long BTC 500 5x sl 95000 tp 110000" },
       {
         from: "mak",
         tools: [
-          { app: "wallet", label: "Checked your wallet's USDC on Base" },
-          { app: "uniswap", label: "Found the best price on Uniswap" },
+          { app: "hyperliquid", label: "Read BTC's price and order book" },
+          { app: "hyperliquid", label: "Checked it against your trading rules" },
         ],
-        text: "Uniswap has the best price right now. Approve it and I'll swap:",
-        swap: {
-          app: "uniswap",
-          appName: "Uniswap",
-          chain: "base",
-          chainName: "Base",
-          pay: { amount: "500", symbol: "USDC" },
-          get: { amount: "0.1987", symbol: "WETH" },
-          rate: "1 WETH = 2,516.4 USDC",
-          fee: "Under $0.01",
-          sent: "Swapped. 0.1991 WETH is in your wallet on Base, a little more than the least you approved.",
+        text: "Here's the ticket, inside your rules. Change anything you like, then open it:",
+        trade: {
+          market: "BTC",
+          side: "long",
+          leverage: 5,
+          rows: [
+            ["Size", "$500 · 0.0052 BTC"],
+            ["Margin", "$100"],
+            ["Entry", "~$96,140"],
+            ["Liquidation", "~$77,400"],
+            ["Stop-loss", "$95,000"],
+            ["Take-profit", "$110,000"],
+          ],
+          rules: ["Most leverage: 10x", "Largest trade: $1,000", "Markets: BTC, ETH, SOL and gold"],
+          sent: "Opened: long 0.0052 BTC at $96,152, 5x. Your stop-loss at $95,000 and take-profit at $110,000 are set.",
         },
       },
     ],
     suggestions: [
       {
-        prompt: "Pay the designer's invoice: 1,200 USDC on Base",
+        prompt: "What does the BTC order book look like?",
         reply: {
           from: "mak",
-          tools: [{ app: "wallet", label: "Checked your wallet's USDC on Base" }],
-          text: "You have 8,450 USDC on Base. Here's the payment for you to approve:",
-          payment: {
-            amount: "1,200 USDC",
-            to: "0x8f3a…41c2",
-            chain: "base",
-            limit: "Within Mak's limit of 2,000 USDC a payment",
-            sent: "Sent. 1,200 USDC is on its way to 0x8f3a…41c2 on Base.",
-          },
+          tools: [{ app: "hyperliquid", label: "Read BTC's order book" }],
+          text: "Tight: a $1 spread, and bids slightly outweigh asks near the price.",
+          book: BOOK,
         },
       },
       {
-        prompt: "Write my Monday brief",
+        prompt: "Price of gold, Tesla and Anthropic",
         reply: {
           from: "mak",
-          tools: [
-            { agent: "tiko", label: "Asked Tiko for the release status" },
-            { agent: "boki", label: "Asked Boki for the pipeline" },
-          ],
-          text: "**Money:** 48,200 USDC across Base and Solana, 6,000 earning on Aave.\n**Launch:** v2.3 is in review with 2 blockers; Tiko expects Thursday.\n**Pipeline:** 3 deals moving, 1 quiet for 9 days (Boki is chasing it).\n**Waiting on you:** the grant application draft, since Friday.",
+          tools: [{ app: "hyperliquid", label: "Looked up 3 markets" }],
+          text: "All three trade on Hyperliquid's xyz exchange:",
+          quotes: QUOTES,
         },
       },
     ],
@@ -191,10 +205,10 @@ const CHATS: Chat[] = [
     time: "",
     members: ["mak", "koko", "boki", "tiko"],
     history: [
-      { from: "you", text: "@Mak what's the plan for launch week?" },
+      { from: "you", text: "@Mak how did this week's trades do?" },
       {
         from: "mak",
-        text: "Tiko ships v2.3 on Thursday, Koko has the help center updated by Wednesday, and Boki has 2 partner announcements ready for Friday.",
+        text: "Up $642 across 4 trades: 3 closed at their take-profit, 1 at its stop-loss. The ETH long is still open, up 6.1%.",
       },
     ],
     suggestions: [],
@@ -239,7 +253,7 @@ function ToolRow({ tools }: { tools: Tool[] }) {
               {tool.agent ? (
                 <AgentAvatar name={tool.agent} className="size-4" />
               ) : (
-                <AppIcon appKey={tool.app ?? ""} className="size-3.5" />
+                <AppMark appKey={tool.app ?? ""} className="size-3.5" />
               )}
             </span>
           ))}
@@ -263,86 +277,96 @@ function ToolRow({ tools }: { tools: Tool[] }) {
   )
 }
 
-/** Approve or Decline, then what was decided. */
-function Decision({ onApprove }: { onApprove?: () => void }) {
-  const [state, setState] = React.useState<"asking" | "sent" | "declined">("asking")
-  return state === "asking" ? (
-    <div className="flex gap-2">
-      <button
-        type="button"
-        onClick={() => {
-          setState("sent")
-          onApprove?.()
-        }}
-        className="h-8 flex-1 rounded-(--g-r-ctl) bg-(--g-primary) t-label text-(--g-on-accent) transition-[background,transform] hover:bg-(--g-primary-hover) active:scale-[.97]"
-      >
-        Approve
-      </button>
-      <button
-        type="button"
-        onClick={() => setState("declined")}
-        className="h-8 flex-1 rounded-(--g-r-ctl) bg-(--g-raised) t-label text-g-1 shadow-(--g-sh-raised) active:scale-[.97]"
-      >
-        Decline
-      </button>
-    </div>
-  ) : (
-    <p className={cn("flex items-center gap-1.5 t-label", state === "sent" ? "text-(--g-st-done-text)" : "text-g-3")}>
-      {state === "sent" ? <Check className="size-4" /> : null}
-      {state === "sent" ? "Approved" : "Declined"}
-    </p>
-  )
-}
-
-/** A swap to approve: what's paid and the least that comes back, on which exchange and network. */
-function SwapCard({ swap, onApprove }: { swap: Swap; onApprove?: () => void }) {
+/**
+ * A position to approve, like the app's order ticket: the market and the
+ * proposed side in the header, the order's figures, the rules it was checked
+ * against, then Long (or Short) to open it.
+ */
+function TradeCard({ trade, onApprove }: { trade: Trade; onApprove?: () => void }) {
+  const [state, setState] = React.useState<"asking" | "opened" | "declined">("asking")
+  const [rulesOpen, setRulesOpen] = React.useState(false)
+  const long = trade.side === "long"
   return (
-    <div className="flex max-w-[380px] flex-col gap-3 rounded-(--g-r-xl) bg-(--g-raised) p-3.5 shadow-(--g-sh-card)">
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex items-center gap-2 t-label text-g-1">
-          <AppIcon appKey={swap.app} className="size-4" /> Swap on {swap.appName}
-        </span>
-        <span className="flex items-center gap-1.5 t-meta text-g-3">
-          <ChainLogo family={swap.chain} className="size-4" /> {swap.chainName}
-        </span>
-      </div>
-      <div className="flex flex-col gap-1 rounded-(--g-r-lg) bg-(--g-well) p-2.5">
-        {[
-          { label: "You pay", ...swap.pay },
-          { label: "You get at least", ...swap.get },
-        ].map((row) => (
-          <div key={row.label} className="flex items-center justify-between gap-3">
-            <span className="t-meta text-g-3">{row.label}</span>
-            <span className="flex items-center gap-1.5 t-label text-g-1 tabular-nums">
-              <TokenLogo symbol={row.symbol} className="size-4" />
-              {row.amount} {row.symbol}
+    <div className="flex w-full max-w-md flex-col">
+      <div className="rounded-(--g-r-xl) bg-foreground/[0.04] p-1 ring-1 ring-border/50">
+        <div className="flex h-8 items-center justify-between gap-3 px-3 text-[12px] text-g-3">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <AppMark appKey="hyperliquid" className="size-3.5 shrink-0" />
+            <span className="truncate">{trade.market} · Hyperliquid perp</span>
+          </span>
+          <span className={cn("t-meta tabular-nums", long ? "text-(--g-st-done-text)" : "text-(--g-danger)")}>
+            Proposed {trade.side} {trade.leverage}x
+          </span>
+        </div>
+        <div className="rounded-[calc(var(--g-r-xl)-4px)] bg-background p-3 shadow-xs ring-1 ring-border/70">
+          <div className="grid grid-cols-2 gap-1 rounded-(--g-r-ctl) bg-foreground/[0.05] p-0.5 t-label">
+            <span className={cn("rounded-[6px] py-1 text-center", long ? "bg-background text-(--g-st-done-text) shadow-xs" : "text-g-3")}>
+              Buy / Long
+            </span>
+            <span className={cn("rounded-[6px] py-1 text-center", !long ? "bg-background text-(--g-danger) shadow-xs" : "text-g-3")}>
+              Sell / Short
             </span>
           </div>
-        ))}
+          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
+            {trade.rows.map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-2">
+                <dt className="t-meta text-g-3">{label}</dt>
+                <dd className="t-label text-g-1 tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {state === "asking" ? (
+            <button
+              type="button"
+              onClick={() => {
+                setState("opened")
+                onApprove?.()
+              }}
+              className={cn(
+                "mt-3 h-9 w-full rounded-(--g-r-ctl) t-label text-white transition-[filter,transform] hover:brightness-105 active:scale-[.98]",
+                long ? "bg-[#1f8959]" : "bg-[#d33a3c]",
+              )}
+            >
+              {long ? "Buy / Long" : "Sell / Short"} {trade.market}
+            </button>
+          ) : (
+            <p className={cn("mt-3 flex h-9 items-center justify-center gap-1.5 t-label", state === "opened" ? "text-(--g-st-done-text)" : "text-g-3")}>
+              {state === "opened" && <Check className="size-4" />}
+              {state === "opened" ? "Opened" : "Not opened"}
+            </p>
+          )}
+          <div className="mt-3 border-t border-border/60 pt-2.5">
+            <button
+              type="button"
+              aria-expanded={rulesOpen}
+              onClick={() => setRulesOpen((o) => !o)}
+              className="flex w-full items-center gap-1.5 t-meta text-g-3 outline-hidden hover:text-g-1"
+            >
+              <ShieldCheck className="size-3.5 text-primary" />
+              Checked against your rules
+              <ChevronDown className={cn("ml-auto size-3.5 transition-transform", rulesOpen && "rotate-180")} />
+            </button>
+            {rulesOpen && (
+              <ul className="mt-2 flex flex-col gap-0.5 pl-5 t-meta text-g-3">
+                {trade.rules.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+        <div className="flex min-h-10 items-center px-2">
+          {state === "asking" && (
+            <button
+              type="button"
+              onClick={() => setState("declined")}
+              className="rounded-full px-2 py-1 text-[12px] text-g-3 transition-colors hover:bg-foreground/[0.05] hover:text-g-1"
+            >
+              Not now
+            </button>
+          )}
+        </div>
       </div>
-      <div className="flex justify-between t-meta text-g-3">
-        <span>{swap.rate}</span>
-        <span>Network fee {swap.fee}</span>
-      </div>
-      <Decision onApprove={onApprove} />
-    </div>
-  )
-}
-
-function PaymentCard({ payment, onApprove }: { payment: Payment; onApprove?: () => void }) {
-  return (
-    <div className="flex max-w-[380px] flex-col gap-3 rounded-(--g-r-xl) bg-(--g-raised) p-3.5 shadow-(--g-sh-card)">
-      <div className="flex items-center justify-between gap-3">
-        <span className="t-label text-g-1">Send {payment.amount}</span>
-        <span className="flex items-center gap-1.5 t-meta text-g-3">
-          <ChainLogo family={payment.chain} className="size-4" /> Base
-        </span>
-      </div>
-      <div className="flex justify-between t-meta text-g-3">
-        <span>To {payment.to}</span>
-      </div>
-      <p className="t-meta text-g-3">{payment.limit}</p>
-      <Decision onApprove={onApprove} />
     </div>
   )
 }
@@ -358,8 +382,9 @@ function AgentMessage({ message, onPaid }: { message: Extract<Message, { tools?:
       <div className="flex flex-col gap-1 t-read text-g-1">
         <Rich text={message.text} />
       </div>
-      {message.payment && <PaymentCard payment={message.payment} onApprove={() => onPaid?.(message.payment!.sent)} />}
-      {message.swap && <SwapCard swap={message.swap} onApprove={() => onPaid?.(message.swap!.sent)} />}
+      {message.trade && <TradeCard trade={message.trade} onApprove={() => onPaid?.(message.trade!.sent)} />}
+      {message.quotes && <QuotesCard quotes={message.quotes} />}
+      {message.book && <BookCard book={message.book} />}
     </div>
   )
 }
@@ -371,7 +396,7 @@ function statusOf(chat: Chat, messages: Message[], working: boolean) {
   const last = [...messages].reverse().find((m) => m.from !== "you")
   if (!last) return { label: "Ready", detail: "", tone: "text-g-2" }
   // Waiting on an approval: the user's turn.
-  if ("swap" in last && last.swap) return { label: "Needs you", detail: "Approve a swap", tone: "text-(--g-st-needs)" }
+  if ("trade" in last && last.trade) return { label: "Needs you", detail: "Approve a trade", tone: "text-(--g-st-needs)" }
   return { label: "Done", detail: last.text.replace(/\*\*/g, ""), tone: "text-(--g-st-done-text)" }
 }
 
