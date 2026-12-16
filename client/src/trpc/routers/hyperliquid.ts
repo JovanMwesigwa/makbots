@@ -2,6 +2,8 @@ import { z } from "zod"
 
 import type {
   AgentPerpsRules,
+  CandleBar,
+  CandleSummary,
   PerpAccount,
   PerpBook,
   PerpExchange,
@@ -53,6 +55,22 @@ export const hyperliquidRouter = createTRPCRouter({
       backend<PerpMarket[]>(`/integrations/hyperliquid/markets?dex=${encodeURIComponent(input.dex)}`, {
         token: ctx.accessToken,
       }),
+    ),
+
+  /** GET /integrations/hyperliquid/candles?market=&interval=&count= : price history and what it says. */
+  candles: protectedProcedure
+    .input(
+      z.object({
+        market: MARKET,
+        interval: z.enum(["5m", "15m", "1h", "4h", "1d"]),
+        count: z.number().int().min(20).max(300).default(150),
+      }),
+    )
+    .query(({ ctx, input }) =>
+      backend<{ market: string; interval: string; candles: CandleBar[]; summary: CandleSummary | null }>(
+        `/integrations/hyperliquid/candles?market=${encodeURIComponent(input.market)}&interval=${input.interval}&count=${input.count}`,
+        { token: ctx.accessToken },
+      ),
     ),
 
   /** GET /integrations/hyperliquid/book?market= : the best levels each side, now. */

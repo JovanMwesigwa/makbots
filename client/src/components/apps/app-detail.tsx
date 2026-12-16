@@ -15,6 +15,7 @@ import { leaveFor, useConnectApp } from "@/components/apps/use-connect-app"
 import { OrdersCenter } from "@/components/apps/orders-center"
 import { PerpsCenter } from "@/components/apps/perps"
 import { SchedulesCenter } from "@/components/apps/schedules-center"
+import { StrategiesCenter } from "@/components/apps/strategies-center"
 import { SlackSetup } from "@/components/apps/slack-setup"
 import { TelegramSetup } from "@/components/apps/telegram-setup"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
@@ -250,6 +251,8 @@ export function AppDetail({ appKey }: { appKey: string }) {
 
           {app.key === "schedules" ? (
             <SchedulesCenter />
+          ) : app.key === "trading_strategies" ? (
+            <StrategiesCenter />
           ) : app.key === "telegram" ? (
             <TelegramSetup />
           ) : (

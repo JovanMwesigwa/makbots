@@ -12,6 +12,13 @@ import { Wallets } from '../wallet/wallet.client.js';
 import { DappWallets } from '../wallets/dapp-wallets.js';
 import { HyperliquidApi } from './hyperliquid.api.js';
 import {
+  DEFAULT_CANDLES,
+  INTERVAL_MS,
+  MAX_CANDLES,
+  type Candle,
+  type Interval,
+} from './hyperliquid-candles.js';
+import {
   assetIdOf,
   dexOf,
   liquidationEstimate,
@@ -654,6 +661,31 @@ export class Hyperliquid {
           `${m.name} (${m.dex ? names.get(m.dex) : 'main exchange'}, ${priceWords(m.midPx ?? m.markPx)}, ${usd(m.dayVolumeUsd ?? 0)} traded in 24h)`,
       )
       .join('; ');
+  }
+
+  /** A market's last `count` candles of an interval, oldest first, with what they say (summarize). */
+  async candles(name: string, interval: Interval, count = DEFAULT_CANDLES) {
+    const market = await this.market(name);
+    const n = Math.min(Math.max(Math.floor(count), 20), MAX_CANDLES);
+    const endTime = Date.now();
+    const raw = await this.call(() =>
+      this.api.info().candleSnapshot({
+        coin: market.name,
+        interval,
+        // One more than asked: the current candle is still forming.
+        startTime: endTime - (n + 1) * INTERVAL_MS[interval],
+        endTime,
+      }),
+    );
+    const candles: Candle[] = raw.slice(-n).map((k) => ({
+      t: k.t,
+      o: Number(k.o),
+      h: Number(k.h),
+      l: Number(k.l),
+      c: Number(k.c),
+      v: Number(k.v),
+    }));
+    return { market: market.name, interval, candles };
   }
 
   /** The order book's best levels on a market. */

@@ -835,3 +835,30 @@ export interface PerpMarket {
   /** Words it's known by, e.g. ["anthropic", "claude"] for xyz:ANT. */
   keywords?: string[]
 }
+
+/** One candle: opening time (ms), open, high, low, close, volume. */
+export interface CandleBar {
+  t: number
+  o: number
+  h: number
+  l: number
+  c: number
+  v: number
+}
+
+/** What the backend read from the candles (hyperliquid-candles.ts summarize). */
+export interface CandleSummary {
+  close: number
+  changePercent: number
+  high: number
+  low: number
+  recentHigh: number
+  recentLow: number
+  atr?: number
+  atrPercent?: number
+  stopForLong?: number
+  stopForShort?: number
+  sma20?: number
+  sma50?: number
+  trend?: "up" | "down" | "sideways"
+}

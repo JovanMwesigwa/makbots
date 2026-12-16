@@ -6,7 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronDownIcon, ShieldCheckIcon, ZapIcon } from "lucide-react"
 
 import { AppMark } from "@/components/apps/apps-catalog"
-import { RulesFields, StrategyStatus, rulesDraftOf, rulesFrom, type RulesDraft } from "@/components/apps/perps"
+import { RulesFields, rulesDraftOf, rulesFrom, type RulesDraft } from "@/components/apps/perps"
+import { StrategyStatus } from "@/components/apps/strategies-center"
 import { OrderTicket, draftOf, type TicketDraft, type TicketOrder } from "@/components/apps/perps-ticket"
 import { DrawnCheck } from "@/components/kokonutui/ai-schedule"
 import { Button } from "@/components/ui/button"
@@ -449,7 +450,7 @@ export function StrategyCard({
             </TextButton>
           )}
           <Link
-            href="/apps/hyperliquid"
+            href="/apps/trading_strategies"
             className="rounded-full px-1.5 py-0.5 text-g-3 outline-hidden transition-colors hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             View

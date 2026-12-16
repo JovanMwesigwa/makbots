@@ -13,6 +13,13 @@ import {
 } from './hyperliquid.service.js';
 import { AUTONOMY, MARGIN_MODES, SIDES } from './perps-rules.js';
 import { PerpsRulesService } from './perps-rules.service.js';
+import {
+  DEFAULT_CANDLES,
+  INTERVALS,
+  MAX_CANDLES,
+  summarize,
+  type Interval,
+} from './hyperliquid-candles.js';
 import { PerpsStrategies } from './perps-strategies.js';
 import {
   MAX_WAIT_DAYS,
@@ -364,6 +371,51 @@ export class HyperliquidTools {
   }
 
   @AgentFunction({
+    name: 'hyperliquid_candles',
+    description:
+      "A Hyperliquid market's price history (candles), shown to the user as a chart, and what it says, worked out in code: the change over the period, its high and low, the recent high and low (the last 20 candles: levels to break out above or buy dips near), the trend (closes against their 20 and 50 candle averages), ATR (how far a candle normally moves, in price and %), and stops 1.5 ATR from the last close for a long or a short (outside the normal noise). Read it before proposing a strategy or a stop: base levels and stops on these numbers, never on a guess. 1h candles suit most trades; 15m for quick ones, 4h or 1d for swings.",
+    inputSchema: objectSchema<{
+      market: string;
+      interval?: Interval;
+      count?: number;
+    }>(
+      {
+        market: MARKET,
+        interval: {
+          type: 'string',
+          enum: INTERVALS,
+          description: 'Candle length: 5m, 15m, 1h (default), 4h or 1d',
+        },
+        count: {
+          type: 'integer',
+          description: `How many candles, 20 to ${MAX_CANDLES}. ${DEFAULT_CANDLES} if not given.`,
+        },
+      },
+      ['market'],
+    ),
+  })
+  candles(
+    input: { market: string; interval?: Interval; count?: number },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('hyperliquid_candles', ctx, async () => {
+      const found = await this.hyperliquid.candles(
+        input.market,
+        input.interval ?? '1h',
+        input.count ?? DEFAULT_CANDLES,
+      );
+      return {
+        shown:
+          "The user sees these candles as a chart in the chat. Don't list prices from it: say what matters (the trend, the levels, how much it moves) in a line or two.",
+        venue: VENUE,
+        venueName: 'Hyperliquid',
+        ...found,
+        summary: summarize(found.candles),
+      };
+    });
+  }
+
+  @AgentFunction({
     name: 'hyperliquid_order_book',
     description:
       "A Hyperliquid market's order book now, shown to the user as a card: the best 10 bids and asks (price, size, number of orders).",
@@ -427,7 +479,7 @@ export class HyperliquidTools {
   @AgentFunction({
     name: 'hyperliquid_create_strategy',
     description:
-      'Sets up a rule-based strategy on Hyperliquid that runs while the user is away: when the market\'s price rises above (or falls below) a level, makbots opens the position in code within the rules (checked again then), with its take profit and stop loss on Hyperliquid, and an optional trailing stop it moves as the price goes. Paper mode fills it on paper instead. It fires once. On autopilot it starts at once; when the user chose "ask", they approve it once on a card (that approval covers its fill). Checked now against the rules and the account, as if it opened at the level. You post here when it fires, fills, fails, closes on paper or expires. Use it for "buy BTC if it breaks 100k", "short ETH if it loses 3,000", "test a strategy on paper". A refusal says what\'s wrong and how to fix it, with the price now: tell the user that, with its numbers, without restating the rule another way.',
+      'Sets up a rule-based strategy on Hyperliquid that runs while the user is away: when the market\'s price rises above (or falls below) a level, makbots opens the position in code within the rules (checked again then), with its take profit and stop loss on Hyperliquid, and an optional trailing stop it moves as the price goes. Paper mode fills it on paper instead. It fires once. On autopilot it starts at once; when the user chose "ask", they approve it once on a card (that approval covers its fill). Checked now against the rules and the account, as if it opened at the level. You post here when it fires, fills, fails, closes on paper or expires. Use it for "buy BTC if it breaks 100k", "short ETH if it loses 3,000", "test a strategy on paper". Before setting one, read hyperliquid_candles: put the level at a real one (a recent high to break, a recent low to buy near) and the stop at least about 1.5 ATR away (its stopForLong / stopForShort), not a tight guess. A refusal says what\'s wrong and how to fix it, with the price now: tell the user that, with its numbers, without restating the rule another way.',
     inputSchema: STRATEGY,
   })
   createStrategy(input: StrategyInput, ctx: AgentFunctionContext) {

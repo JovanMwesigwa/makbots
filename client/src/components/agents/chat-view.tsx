@@ -65,12 +65,15 @@ import {
 import {
   AccountCard,
   BookCard,
+  CandlesCard,
   QuotesCard,
   bookOf,
+  candlesOf,
   perpAccountOf,
   quotesOf,
   type AccountAnswer,
   type BookAnswer,
+  type CandlesAnswer,
   type Quotes,
 } from "@/components/agents/market-cards";
 import { useWorkspace } from "@/components/agents/use-workspace";
@@ -781,6 +784,8 @@ function AgentTurn({
             <WalletDeposit key={index} deposit={group.deposit} />
           ) : group.kind === "quotes" ? (
             <QuotesCard key={index} quotes={group.quotes} />
+          ) : group.kind === "candles" ? (
+            <CandlesCard key={index} candles={group.candles} />
           ) : group.kind === "book" ? (
             <BookCard key={index} book={group.book} />
           ) : group.kind === "account" ? (
@@ -892,6 +897,7 @@ type PartGroup =
   /** Depositing into a wallet (any wallet's deposit tool): its address as a QR code, to copy. */
   | { kind: "deposit"; deposit: Deposit }
   | { kind: "quotes"; quotes: Quotes }
+  | { kind: "candles"; candles: CandlesAnswer }
   | { kind: "book"; book: BookAnswer }
   | { kind: "account"; account: AccountAnswer }
   /** An agent asking to connect an app (request_connect): a card of its own. */
@@ -1084,6 +1090,8 @@ function groupParts(parts: Part[]): PartGroup[] {
     // Market data a trading app answered: cards by the answer's shape.
     } else if (isToolUIPart(part) && part.state === "output-available" && quotesOf(part.output)) {
       groups.push({ kind: "quotes", quotes: quotesOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && candlesOf(part.output)) {
+      groups.push({ kind: "candles", candles: candlesOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && bookOf(part.output)) {
       groups.push({ kind: "book", book: bookOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && strategyStartedOf(part.output)) {
