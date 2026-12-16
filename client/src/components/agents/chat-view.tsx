@@ -62,6 +62,7 @@ import {
   strategyProposalOf,
   strategyStartedOf,
 } from "@/components/agents/perps-cards";
+import { IdeasCard, ideasOf, type IdeasAnswer } from "@/components/agents/idea-cards"
 import {
   AccountCard,
   BookCard,
@@ -786,6 +787,8 @@ function AgentTurn({
             <QuotesCard key={index} quotes={group.quotes} />
           ) : group.kind === "candles" ? (
             <CandlesCard key={index} candles={group.candles} />
+          ) : group.kind === "ideas" ? (
+            <IdeasCard key={index} ideas={group.ideas} messageId={message.id} toolCallId={group.toolCallId} />
           ) : group.kind === "book" ? (
             <BookCard key={index} book={group.book} />
           ) : group.kind === "account" ? (
@@ -898,6 +901,7 @@ type PartGroup =
   | { kind: "deposit"; deposit: Deposit }
   | { kind: "quotes"; quotes: Quotes }
   | { kind: "candles"; candles: CandlesAnswer }
+  | { kind: "ideas"; ideas: IdeasAnswer; toolCallId: string }
   | { kind: "book"; book: BookAnswer }
   | { kind: "account"; account: AccountAnswer }
   /** An agent asking to connect an app (request_connect): a card of its own. */
@@ -1090,6 +1094,8 @@ function groupParts(parts: Part[]): PartGroup[] {
     // Market data a trading app answered: cards by the answer's shape.
     } else if (isToolUIPart(part) && part.state === "output-available" && quotesOf(part.output)) {
       groups.push({ kind: "quotes", quotes: quotesOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && ideasOf(part.output)) {
+      groups.push({ kind: "ideas", ideas: ideasOf(part.output)!, toolCallId: part.toolCallId })
     } else if (isToolUIPart(part) && part.state === "output-available" && candlesOf(part.output)) {
       groups.push({ kind: "candles", candles: candlesOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && bookOf(part.output)) {

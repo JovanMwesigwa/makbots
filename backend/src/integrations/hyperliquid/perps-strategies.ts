@@ -50,6 +50,25 @@ type Target = Pick<
   'organisationId' | 'userId' | 'agentId' | 'conversationId'
 >;
 
+/** A saved find-ideas call in a reply, as far as starting an idea needs it. */
+interface IdeasPart {
+  type?: string;
+  toolCallId?: string;
+  state?: string;
+  output?: {
+    ideas?: (Pick<
+      StrategyInput,
+      | 'market'
+      | 'side'
+      | 'trigger'
+      | 'triggerPrice'
+      | 'sizeUsd'
+      | 'leverage'
+      | 'expiresInHours'
+    > & { id: string; stopLoss: string; takeProfit: string })[];
+  };
+}
+
 /** On a STRATEGY_TICK_MS grid, so two plans (two strategies set up) land on one check. */
 export const nextTick = (now = Date.now(), every = STRATEGY_TICK_MS) =>
   new Date((Math.floor(now / every) + 1) * every).toISOString();
@@ -211,6 +230,86 @@ export class PerpsStrategies {
       strategy: strategyWords(s),
       note: "makbots checks the price every 15 seconds and acts on it in code: you'll post in this chat when it fires, fills or closes. Cancel it with hyperliquid_cancel_strategy.",
     };
+  }
+
+  /**
+   * Starts an idea from its card in the chat (hyperliquid_find_ideas), on
+   * paper or live: the user's tap is the approval. The idea is read from
+   * the saved reply, never from the request, and the strategy runs for the
+   * agent that found it, in that chat. Tapping twice starts it once.
+   */
+  async startIdea(
+    userId: string,
+    pick: {
+      messageId: string;
+      toolCallId: string;
+      ideaId: string;
+      paper: boolean;
+    },
+  ) {
+    const message = await this.prisma.message.findUnique({
+      where: { id: pick.messageId },
+      select: {
+        parts: true,
+        metadata: true,
+        conversation: {
+          select: {
+            id: true,
+            userId: true,
+            agentId: true,
+            organisationId: true,
+          },
+        },
+      },
+    });
+    if (!message || message.conversation.userId !== userId)
+      throw new NotFoundException('Idea not found');
+    const part = (message.parts as IdeasPart[]).find(
+      (p) =>
+        p.type === 'tool-hyperliquid_find_ideas' &&
+        p.toolCallId === pick.toolCallId &&
+        p.state === 'output-available',
+    );
+    const idea = part?.output?.ideas?.find((i) => i.id === pick.ideaId);
+    if (!idea) throw new NotFoundException('Idea not found');
+    const { conversation } = message;
+    const metadata = message.metadata as { agentId?: string } | null;
+    const target: Target = {
+      organisationId: conversation.organisationId,
+      userId,
+      agentId: metadata?.agentId ?? conversation.agentId,
+      conversationId: conversation.id,
+    };
+    const started = await this.prisma.perpsStrategy.findFirst({
+      where: {
+        userId,
+        conversationId: conversation.id,
+        market: idea.market,
+        side: idea.side,
+        trigger: idea.trigger,
+        triggerPrice: idea.triggerPrice,
+        paper: pick.paper,
+        status: { in: [...LIVE, 'firing'] },
+      },
+    });
+    if (started) return { already: true, strategy: view(started) };
+    const review = await this.review(userId, target.agentId, {
+      market: idea.market,
+      side: idea.side,
+      trigger: idea.trigger,
+      triggerPrice: idea.triggerPrice,
+      sizeUsd: idea.sizeUsd,
+      leverage: idea.leverage,
+      stopLoss: idea.stopLoss,
+      takeProfit: idea.takeProfit,
+      expiresInHours: idea.expiresInHours,
+      paper: pick.paper,
+    });
+    const { strategyId } = await this.start(target, review.input);
+    const row = await this.prisma.perpsStrategy.findUniqueOrThrow({
+      where: { id: strategyId },
+    });
+    return { already: false, strategy: view(row) };
   }
 
   /** The user's strategies (an agent's only, if given), newest first: live ones and the last finished. */

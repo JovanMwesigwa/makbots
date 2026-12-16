@@ -40,6 +40,10 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: "show that market's price history as a chart (hyperliquid_candles, 1h unless another interval is given). Then a line or two: the trend, the recent high and low, and how much it normally moves (ATR %).",
   },
   {
+    usage: '/ideas [market…] [1h|4h|1d]',
+    does: 'scan for trade ideas (hyperliquid_find_ideas, on those markets if given, 4h unless another interval is given) and show them as cards. Then a line or two: which one to look at first, and why.',
+  },
+  {
     usage: '/book <market>',
     does: "show that market's order book on a card (hyperliquid_order_book). Then a line on the spread and where the size sits.",
   },

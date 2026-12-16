@@ -7,6 +7,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -161,4 +162,21 @@ export class CancelOrderDto {
   @IsInt()
   @Min(0)
   orderId!: number;
+}
+
+/** POST /integrations/hyperliquid/ideas/start — an idea card's Paper or Live button. */
+export class StartIdeaDto {
+  @IsUUID()
+  messageId!: string;
+
+  @IsString()
+  @MaxLength(200)
+  toolCallId!: string;
+
+  @IsString()
+  @MaxLength(80)
+  ideaId!: string;
+
+  @IsBoolean()
+  paper!: boolean;
 }

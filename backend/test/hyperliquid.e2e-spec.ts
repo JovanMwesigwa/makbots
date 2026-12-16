@@ -45,6 +45,7 @@ interface Part {
   output?: Record<string, unknown>;
 }
 interface Message {
+  id: string;
   role: string;
   parts: Part[];
   metadata: { status: string };
@@ -928,6 +929,133 @@ describe('Hyperliquid perps (e2e)', () => {
       .get('/integrations/hyperliquid/candles?market=BTC&interval=2m')
       .auth(me.token, { type: 'bearer' })
       .expect(400);
+  });
+
+  it('finds trade ideas in the candles, and starts one from its card on paper, once', async () => {
+    const me = await account('hl-ideas');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'i-1',
+            name: 'hyperliquid_find_ideas',
+            input: { markets: ['BTC'], interval: '1h' },
+          },
+        ],
+      },
+      'The dip looks closest.',
+    ];
+    await c.send(id, '/ideas BTC 1h');
+    const [, reply] = await c.settled(id, 2);
+    const out = output(reply, 'hyperliquid_find_ideas')!;
+    // Rising $10 an hour, ATR 50: a dip to the 20 hour average, or a breakout over the recent high.
+    expect(out).toMatchObject({
+      venue: 'hyperliquid',
+      interval: '1h',
+      scanned: [{ market: 'BTC', trend: 'up', price: 100000, ideas: 2 }],
+    });
+    const ideas = out.ideas as Record<string, unknown>[];
+    expect(
+      ideas.map((i) => String(i.id)).sort((a, b) => a.localeCompare(b)),
+    ).toEqual(['BTC:breakout', 'BTC:dip']);
+    expect(ideas.find((i) => i.id === 'BTC:dip')).toMatchObject({
+      side: 'long',
+      trigger: 'below',
+      triggerPrice: '99905',
+      stopLoss: '99830',
+      takeProfit: '100060',
+      sizeUsd: '100',
+      leverage: 2,
+      expiresInHours: 48,
+      rewardRisk: 2,
+      score: expect.any(Number),
+      scoreParts: { rewardRisk: 50 },
+    });
+
+    const pick = {
+      messageId: reply.id,
+      toolCallId: 'i-1',
+      ideaId: 'BTC:dip',
+      paper: true,
+    };
+    const { body } = await http()
+      .post('/integrations/hyperliquid/ideas/start')
+      .auth(me.token, { type: 'bearer' })
+      .send(pick)
+      .expect(200);
+    expect(body).toMatchObject({
+      already: false,
+      strategy: {
+        market: 'BTC',
+        side: 'long',
+        trigger: 'below',
+        triggerPrice: 99905,
+        stopLoss: 99830,
+        takeProfit: 100060,
+        paper: true,
+        status: 'active',
+        agentId: me.agentId,
+      },
+    });
+    // A second tap starts nothing more.
+    const again = await http()
+      .post('/integrations/hyperliquid/ideas/start')
+      .auth(me.token, { type: 'bearer' })
+      .send(pick)
+      .expect(200);
+    expect(again.body).toMatchObject({
+      already: true,
+      strategy: { id: body.strategy.id },
+    });
+    expect(
+      await prisma.perpsStrategy.count({ where: { userId: me.userId } }),
+    ).toBe(1);
+
+    // Live needs the agent's rules; an idea not in the reply, or someone else's, isn't found.
+    const live = await http()
+      .post('/integrations/hyperliquid/ideas/start')
+      .auth(me.token, { type: 'bearer' })
+      .send({ ...pick, paper: false })
+      .expect(400);
+    expect(live.body.message).toMatch(/rules/i);
+    await http()
+      .post('/integrations/hyperliquid/ideas/start')
+      .auth(me.token, { type: 'bearer' })
+      .send({ ...pick, ideaId: 'BTC:moon' })
+      .expect(404);
+    const other = await account('hl-ideas-other');
+    await http()
+      .post('/integrations/hyperliquid/ideas/start')
+      .auth(other.token, { type: 'bearer' })
+      .send(pick)
+      .expect(404);
+
+    // With rules set: their markets scanned, only the sides they allow.
+    await http()
+      .put(`/integrations/hyperliquid/rules/${other.agentId}`)
+      .auth(other.token, { type: 'bearer' })
+      .send({ ...RULES, sides: 'short' })
+      .expect(200);
+    const o = chat(other.token, other.orgId, other.agentId);
+    const id2 = randomUUID();
+    answers = [
+      { toolCalls: [{ id: 'i-2', name: 'hyperliquid_find_ideas', input: {} }] },
+      'Nothing to short yet.',
+    ];
+    await o.send(id2, '/ideas');
+    const [, scan] = await o.settled(id2, 2);
+    const ruled = output(scan, 'hyperliquid_find_ideas')!;
+    expect(ruled).toMatchObject({
+      interval: '4h',
+      scanned: [
+        { market: 'BTC', trend: 'up' },
+        { market: 'xyz:GOLD', trend: 'up' },
+      ],
+    });
+    // Both rising: no shorts to offer.
+    expect(ruled.ideas).toEqual([]);
   });
 
   it('finds a market on any exchange: named without its exchange, or searched across all of them', async () => {
