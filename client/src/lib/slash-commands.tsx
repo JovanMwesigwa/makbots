@@ -16,6 +16,7 @@ import {
   ChartCandlestickIcon,
   ChartLineIcon,
   LightbulbIcon,
+  SunriseIcon,
   ChartNoAxesColumnIcon,
   PercentIcon,
   QrCodeIcon,
@@ -192,6 +193,15 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       example: "/chart BTC 4h",
       icon: <ChartLineIcon />,
       options: markets?.length ? markets : marketOptions,
+      group: TRADING,
+    },
+    {
+      id: "opportunities",
+      label: "opportunities",
+      hint: "[1h|4h|1d]",
+      description: "A morning brief: the market's mood, the best setups, what to watch",
+      example: "/opportunities",
+      icon: <SunriseIcon />,
       group: TRADING,
     },
     {

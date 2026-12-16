@@ -27,6 +27,7 @@ export const HYPERLIQUID = {
         'hyperliquid_markets',
         'hyperliquid_candles',
         'hyperliquid_find_ideas',
+        'hyperliquid_opportunities',
         'hyperliquid_order_book',
         'hyperliquid_account',
       ],

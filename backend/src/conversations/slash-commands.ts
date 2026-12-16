@@ -44,6 +44,10 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: 'scan for trade ideas (hyperliquid_find_ideas, on those markets if given, 4h unless another interval is given) and show them as cards. Then a line or two: which one to look at first, and why.',
   },
   {
+    usage: '/opportunities [1h|4h|1d]',
+    does: 'a morning brief of the best opportunities across Hyperliquid (hyperliquid_opportunities, 4h unless another interval is given), shown as a card. Then two or three sentences: what the market is doing, which opportunity stands out and why, and one market to watch.',
+  },
+  {
     usage: '/book <market>',
     does: "show that market's order book on a card (hyperliquid_order_book). Then a line on the spread and where the size sits.",
   },

@@ -41,6 +41,8 @@ export interface Idea {
   sizeUsd: string
   leverage: number
   expiresInHours: number
+  /** false: its market isn't in the agent's rules, so it can only run on paper. */
+  allowed?: boolean
   candles: CandleBar[]
 }
 
@@ -56,8 +58,37 @@ type Answer = Record<string, unknown> | null | undefined
 
 export function ideasOf(output: unknown): IdeasAnswer | null {
   const o = output as Answer
-  return o?.shown && typeof o.venue === "string" && typeof o.interval === "string" && Array.isArray(o.ideas) && Array.isArray(o.scanned)
+  return o?.shown && !o.mood && typeof o.venue === "string" && typeof o.interval === "string" && Array.isArray(o.ideas) && Array.isArray(o.scanned)
     ? (o as unknown as IdeasAnswer)
+    : null
+}
+
+export interface Watch {
+  market: string
+  price: number
+  change24hPercent: number
+  fundingHourlyPercent: number
+  trend: string | null
+  why: string[]
+}
+
+export type OpportunitiesAnswer = IdeasAnswer & {
+  at: string
+  mood: {
+    up: number
+    down: number
+    sideways: number
+    scanned: number
+    lean: "up" | "down" | "mixed"
+    btc?: { price: number; change24hPercent: number | null; trend: string | null }
+  }
+  watch: Watch[]
+}
+
+export function opportunitiesOf(output: unknown): OpportunitiesAnswer | null {
+  const o = output as Answer
+  return o?.shown && typeof o.venue === "string" && typeof o.mood === "object" && o.mood && Array.isArray(o.ideas) && Array.isArray(o.watch)
+    ? (o as unknown as OpportunitiesAnswer)
     : null
 }
 
@@ -186,6 +217,7 @@ function Level({ label, value, className }: { label: string; value: string; clas
 
 function IdeaRow({
   idea,
+  rank,
   best,
   running,
   onStart,
@@ -193,6 +225,8 @@ function IdeaRow({
   error,
 }: {
   idea: Idea
+  /** Its place in the brief, from 1. */
+  rank?: number
   /** The best scored of several. */
   best: boolean
   running?: PerpsStrategy
@@ -223,10 +257,17 @@ function IdeaRow({
     <li className="flex flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1.5">
-          <div className="flex min-w-0 items-center gap-2 t-body-strong text-g-1">
-            <MarketName market={idea.market} />
-            <SideBadge isLong={isLong} leverage={idea.leverage} />
-            <span className="truncate t-meta text-g-3">{idea.name}</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 t-body-strong text-g-1">
+            {rank !== undefined && (
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-[11px] font-semibold text-g-2 tabular-nums">
+                {rank}
+              </span>
+            )}
+            <MarketName market={idea.market} className="shrink-0" />
+            <span className="shrink-0 whitespace-nowrap">
+              <SideBadge isLong={isLong} leverage={idea.leverage} />
+            </span>
+            <span className="shrink-0 whitespace-nowrap t-meta text-g-3">{idea.name}</span>
             {best && (
               <span className="shrink-0 rounded-full bg-(--g-accent-soft) px-2 py-0.5 text-[11px] font-medium text-(--g-accent-text)">
                 Best setup
@@ -285,7 +326,13 @@ function IdeaRow({
               </>
             ) : (
               <>
-                <Button size="sm" variant="outline" disabled={starting !== null} onClick={() => setConfirmLive(true)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={starting !== null || idea.allowed === false}
+                  title={idea.allowed === false ? "Not one of the markets in this agent's rules: paper only" : undefined}
+                  onClick={() => setConfirmLive(true)}
+                >
                   <ZapIcon data-icon="inline-start" />
                   Live
                 </Button>
@@ -298,16 +345,19 @@ function IdeaRow({
           </span>
         )}
       </div>
+      {idea.allowed === false && !running && (
+        <p className="t-meta text-g-3">Not in this agent&apos;s trading rules: paper only, unless you add {idea.market} to them.</p>
+      )}
       {error && !running && <p className="t-meta text-(--g-danger)">{error}</p>}
     </li>
   )
 }
 
-/** The ideas from one scan, nearest to the price first; or, with none, what each market is doing. */
-export function IdeasCard({ ideas: answer, messageId, toolCallId }: { ideas: IdeasAnswer; messageId: string; toolCallId: string }) {
+/** Starting ideas from a card: what's running already, each one's error, and the start. */
+function useIdeaStarts(messageId: string, toolCallId: string, enabled: boolean) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
-  const strategies = useQuery({ ...trpc.hyperliquid.strategies.queryOptions(), enabled: answer.ideas.length > 0 })
+  const strategies = useQuery({ ...trpc.hyperliquid.strategies.queryOptions(), enabled })
   const [errors, setErrors] = React.useState<Record<string, string>>({})
   const start = useMutation(
     trpc.hyperliquid.startIdea.mutationOptions({
@@ -322,9 +372,62 @@ export function IdeasCard({ ideas: answer, messageId, toolCallId }: { ideas: Ide
       onError: (error, pick) => setErrors((e) => ({ ...e, [pick.ideaId]: errorInfo(error).message })),
     }),
   )
-  const name = answer.venueName ?? answer.venue
-  const all = strategies.data?.strategies ?? []
+  return {
+    strategies: strategies.data?.strategies ?? [],
+    errors,
+    startingOf: (id: string) =>
+      start.isPending && start.variables?.ideaId === id ? (start.variables.paper ? "paper" : "live") : null,
+    start: (id: string, paper: boolean) => start.mutate({ messageId, toolCallId, ideaId: id, paper }),
+  }
+}
 
+/** Ideas as rows, best scored first: the first marked when there's a choice and it's a fair one at least. */
+function IdeaList({ ideas, messageId, toolCallId, ranked = false }: { ideas: Idea[]; messageId: string; toolCallId: string; ranked?: boolean }) {
+  const starts = useIdeaStarts(messageId, toolCallId, ideas.length > 0)
+  return (
+    <ul className="flex flex-col divide-y divide-border/60">
+      {ideas.map((idea, i) => (
+        <IdeaRow
+          key={idea.id}
+          idea={idea}
+          rank={ranked ? i + 1 : undefined}
+          best={i === 0 && ideas.length > 1 && (idea.score ?? 0) >= 45}
+          running={runningFrom(idea, starts.strategies)}
+          error={starts.errors[idea.id]}
+          starting={starts.startingOf(idea.id)}
+          onStart={(paper) => starts.start(idea.id, paper)}
+        />
+      ))}
+    </ul>
+  )
+}
+
+/** Each scanned market's trend and price, when no setup was found. */
+function ScannedList({ scanned }: { scanned: IdeasAnswer["scanned"] }) {
+  return (
+    <ul className="flex flex-col divide-y divide-border/60">
+      {scanned.map((s) => (
+        <li key={s.market} className="flex items-center justify-between gap-3 px-4 py-2.5">
+          <MarketName market={s.market} className="t-body-strong text-g-1" />
+          <span className="flex items-center gap-3 t-meta text-g-3 tabular-nums">
+            {s.error ?? (
+              <>
+                <span>{s.trend ? TREND[s.trend] : "No trend yet"}</span>
+                {s.price !== null && <span className="text-g-1">${priceText(s.price)}</span>}
+              </>
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+const FOOTER = "Scores rate the setup, not the chance it wins · before fees"
+
+/** The ideas from one scan, best scored first; or, with none, what each market is doing. */
+export function IdeasCard({ ideas: answer, messageId, toolCallId }: { ideas: IdeasAnswer; messageId: string; toolCallId: string }) {
+  const name = answer.venueName ?? answer.venue
   return (
     <Panel
       venue={answer.venue}
@@ -332,44 +435,137 @@ export function IdeasCard({ ideas: answer, messageId, toolCallId }: { ideas: Ide
       aside={<span>{answer.ideas.length ? `${answer.ideas.length} found · best first` : "None near the price"}</span>}
       footer={
         <>
-          <span>Scores rate the setup, not the chance it wins · before fees</span>
+          <span>{FOOTER}</span>
           <FooterLink href="/apps/trading_strategies">Strategies</FooterLink>
         </>
       }
     >
       {answer.ideas.length ? (
-        <ul className="flex flex-col divide-y divide-border/60">
-          {answer.ideas.map((idea, i) => (
-            <IdeaRow
-              key={idea.id}
-              idea={idea}
-              // Scored best first; marked when there's a choice, and it's a fair one at least.
-              best={i === 0 && answer.ideas.length > 1 && (idea.score ?? 0) >= 45}
-              running={runningFrom(idea, all)}
-              error={errors[idea.id]}
-              starting={
-                start.isPending && start.variables?.ideaId === idea.id ? (start.variables.paper ? "paper" : "live") : null
-              }
-              onStart={(paper) => start.mutate({ messageId, toolCallId, ideaId: idea.id, paper })}
-            />
-          ))}
-        </ul>
+        <IdeaList ideas={answer.ideas} messageId={messageId} toolCallId={toolCallId} />
       ) : (
-        <ul className="flex flex-col divide-y divide-border/60">
-          {answer.scanned.map((s) => (
-            <li key={s.market} className="flex items-center justify-between gap-3 px-4 py-2.5">
-              <MarketName market={s.market} className="t-body-strong text-g-1" />
-              <span className="flex items-center gap-3 t-meta text-g-3 tabular-nums">
-                {s.error ?? (
-                  <>
-                    <span>{s.trend ? TREND[s.trend] : "No trend yet"}</span>
-                    {s.price !== null && <span className="text-g-1">${priceText(s.price)}</span>}
-                  </>
-                )}
+        <ScannedList scanned={answer.scanned} />
+      )}
+    </Panel>
+  )
+}
+
+const LEAN = {
+  up: "Most markets are rising",
+  down: "Most markets are falling",
+  mixed: "No clear direction",
+} as const
+
+/** A section's heading inside the brief. */
+function Section({ title, aside }: { title: string; aside?: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 border-t border-border/60 px-4 pt-3 pb-1 first:border-t-0">
+      <h3 className="t-caption tracking-wide text-g-3 uppercase">{title}</h3>
+      {aside && <span className="t-meta text-g-3">{aside}</span>}
+    </div>
+  )
+}
+
+/** The market's mood: its lean in words, BTC's day, and the trends as one bar (green up, grey sideways, red down). */
+function Mood({ mood }: { mood: OpportunitiesAnswer["mood"] }) {
+  const total = mood.up + mood.down + mood.sideways || 1
+  const btcChange = mood.btc?.change24hPercent
+  return (
+    <div className="flex flex-col gap-2.5 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <span className="t-body-strong text-g-1">{LEAN[mood.lean]}</span>
+        {mood.btc && (
+          <span className="t-meta text-g-3 tabular-nums">
+            BTC <span className="text-g-1">${priceText(mood.btc.price)}</span>
+            {typeof btcChange === "number" && (
+              <span className={cn("ml-1.5 font-medium", btcChange > 0 ? "text-(--g-st-done-text)" : btcChange < 0 ? "text-(--g-danger)" : "")}>
+                {btcChange > 0 ? "+" : ""}
+                {btcChange}% today
               </span>
-            </li>
-          ))}
-        </ul>
+            )}
+          </span>
+        )}
+      </div>
+      <div className="flex h-2 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+        {mood.up > 0 && <span className="bg-(--g-st-done)" style={{ width: `${(mood.up / total) * 100}%` }} />}
+        {mood.sideways > 0 && <span className="bg-foreground/15" style={{ width: `${(mood.sideways / total) * 100}%` }} />}
+        {mood.down > 0 && <span className="bg-(--g-danger)" style={{ width: `${(mood.down / total) * 100}%` }} />}
+      </div>
+      <div className="flex gap-4 t-meta text-g-3 tabular-nums">
+        <span>
+          <span className="font-semibold text-(--g-st-done-text)">{mood.up}</span> trending up
+        </span>
+        <span>
+          <span className="font-semibold text-g-1">{mood.sideways}</span> sideways
+        </span>
+        <span>
+          <span className="font-semibold text-(--g-danger)">{mood.down}</span> trending down
+        </span>
+        <span className="ml-auto">of {mood.scanned} busiest markets</span>
+      </div>
+    </div>
+  )
+}
+
+/** Markets worth a look: the day's move, funding, and why. */
+function WatchList({ watch }: { watch: Watch[] }) {
+  return (
+    <ul className="flex flex-col divide-y divide-border/60">
+      {watch.map((w) => (
+        <li key={w.market} className="flex items-center justify-between gap-3 px-4 py-2.5">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <MarketName market={w.market} className="t-body-strong text-g-1" />
+            <span className="truncate t-meta text-g-3">{w.why.join(" · ")}</span>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
+            <span className="t-body-strong text-g-1">${priceText(w.price)}</span>
+            <span
+              className={cn(
+                "t-meta font-medium",
+                w.change24hPercent > 0 ? "text-(--g-st-done-text)" : w.change24hPercent < 0 ? "text-(--g-danger)" : "text-g-3",
+              )}
+            >
+              {w.change24hPercent > 0 ? "+" : ""}
+              {w.change24hPercent}%
+            </span>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** The morning brief: the market's mood, the top opportunities to start, and markets worth watching. */
+export function OpportunitiesCard({ brief, messageId, toolCallId }: { brief: OpportunitiesAnswer; messageId: string; toolCallId: string }) {
+  const name = brief.venueName ?? brief.venue
+  const when = new Date(brief.at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+  return (
+    <Panel
+      venue={brief.venue}
+      title={`Opportunities · ${name} · ${brief.interval} candles`}
+      aside={<span>{when}</span>}
+      footer={
+        <>
+          <span>{FOOTER}</span>
+          <FooterLink href="/apps/trading_strategies">Strategies</FooterLink>
+        </>
+      }
+    >
+      <Section title="Market mood" />
+      <Mood mood={brief.mood} />
+      <Section
+        title="Top opportunities"
+        aside={brief.ideas.length ? "best first" : undefined}
+      />
+      {brief.ideas.length ? (
+        <IdeaList ideas={brief.ideas} messageId={messageId} toolCallId={toolCallId} ranked />
+      ) : (
+        <p className="px-4 pt-1 pb-4 t-side text-g-3">No setups near the price right now. Try another interval, or check back later.</p>
+      )}
+      {brief.watch.length > 0 && (
+        <>
+          <Section title="Worth watching" />
+          <WatchList watch={brief.watch} />
+        </>
       )}
     </Panel>
   )

@@ -50,7 +50,13 @@ type Target = Pick<
   'organisationId' | 'userId' | 'agentId' | 'conversationId'
 >;
 
-/** A saved find-ideas call in a reply, as far as starting an idea needs it. */
+/** The tools whose answers carry trade ideas a card can start. */
+const IDEA_TOOLS = [
+  'tool-hyperliquid_find_ideas',
+  'tool-hyperliquid_opportunities',
+];
+
+/** A saved find-ideas (or opportunities) call in a reply, as far as starting an idea needs it. */
 interface IdeasPart {
   type?: string;
   toolCallId?: string;
@@ -266,7 +272,7 @@ export class PerpsStrategies {
       throw new NotFoundException('Idea not found');
     const part = (message.parts as IdeasPart[]).find(
       (p) =>
-        p.type === 'tool-hyperliquid_find_ideas' &&
+        IDEA_TOOLS.includes(p.type ?? '') &&
         p.toolCallId === pick.toolCallId &&
         p.state === 'output-available',
     );

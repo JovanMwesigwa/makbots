@@ -1058,6 +1058,63 @@ describe('Hyperliquid perps (e2e)', () => {
     expect(ruled.ideas).toEqual([]);
   });
 
+  it('briefs the best opportunities across the busiest markets, each one started from the card', async () => {
+    const me = await account('hl-opportunities');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          { id: 'o-1', name: 'hyperliquid_opportunities', input: {} },
+        ],
+      },
+      'Everything is rising; the BTC dip stands out.',
+    ];
+    await c.send(id, '/opportunities');
+    const [, reply] = await c.settled(id, 2);
+    const out = output(reply, 'hyperliquid_opportunities')!;
+    const scanned = out.scanned as { market: string; trend: string }[];
+    // Every market trades enough, and every one is rising in the fake candles.
+    expect(scanned.map((s) => s.market)).toEqual(
+      expect.arrayContaining(['BTC', 'ETH', 'xyz:GOLD']),
+    );
+    expect(out).toMatchObject({
+      venue: 'hyperliquid',
+      interval: '4h',
+      mood: {
+        up: scanned.length,
+        down: 0,
+        lean: 'up',
+        btc: { price: 100000, change24hPercent: 0, trend: 'up' },
+      },
+      // No market moved today or has crowded funding.
+      watch: [],
+    });
+    const ideas = out.ideas as { id: string; market: string; score: number }[];
+    expect(ideas.length).toBeGreaterThan(0);
+    expect(ideas.length).toBeLessThanOrEqual(3);
+    // One per market, best scored first.
+    expect(new Set(ideas.map((i) => i.market)).size).toBe(ideas.length);
+    expect(ideas.map((i) => i.score)).toEqual(
+      ideas.map((i) => i.score).sort((a, b) => b - a),
+    );
+
+    const { body } = await http()
+      .post('/integrations/hyperliquid/ideas/start')
+      .auth(me.token, { type: 'bearer' })
+      .send({
+        messageId: reply.id,
+        toolCallId: 'o-1',
+        ideaId: ideas[0].id,
+        paper: true,
+      })
+      .expect(200);
+    expect(body).toMatchObject({
+      already: false,
+      strategy: { market: ideas[0].market, paper: true, status: 'active' },
+    });
+  });
+
   it('finds a market on any exchange: named without its exchange, or searched across all of them', async () => {
     const me = await account('hl-find');
     const c = chat(me.token, me.orgId, me.agentId);
