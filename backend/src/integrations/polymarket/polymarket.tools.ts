@@ -1,20 +1,29 @@
 import { Injectable } from '@nestjs/common';
 import { AgentFunction, type AgentFunctionContext } from '@nestjs/ai';
 import { Can } from '@nestjs/authorization';
+import { ApprovalsService } from '../../tools/approvals.service.js';
 import { currentReply } from '../../tools/reply-context.js';
 import { objectSchema } from '../../tools/tool-schema.js';
 import { IntegrationTools } from '../integration-tools.js';
 import type { HistoryRange } from './polymarket.api.js';
 import {
+  DEPOSIT_NETWORKS,
+  MIN_LIVE_BET_USD,
+  PolymarketLive,
+} from './polymarket-live.js';
+import { AUTONOMY, RULES_CEILING_USD } from './prediction-rules.js';
+import {
   marketLink,
   MAX_BET_USD,
   MIN_BET_USD,
   Polymarket,
+  PREDICTION_CATEGORIES,
+  type PredictionCategory,
   VENUE,
 } from './polymarket.service.js';
 
 const RANGES: HistoryRange[] = ['1d', '1w', '1m', 'max'];
-const MAX_EVENTS = 8;
+const MAX_EVENTS = 10;
 
 const MARKET_ID = {
   type: 'string',
@@ -28,15 +37,27 @@ const MARKET_ID = {
 export class PolymarketTools {
   constructor(
     private readonly polymarket: Polymarket,
+    private readonly live: PolymarketLive,
+    private readonly approvals: ApprovalsService,
     private readonly runner: IntegrationTools,
   ) {}
 
   @AgentFunction({
     name: 'polymarket_search',
     description:
-      "Finds open prediction markets on Polymarket about a topic (an election, the Fed, a match, a launch…), or with no topic the most traded today, shown to the user as cards. Each event has its markets, likeliest first: each market's id, question, outcomes with their price (the chance the market gives it, 0 to 1: 0.62 is 62%), volume, the day's move and when it's decided. Prices are what traders pay, not facts or predictions of makbots: say them as \"the market gives it 62%\". Use it before polymarket_market or a paper bet, to find the market's id.",
-    inputSchema: objectSchema<{ query?: string; limit?: number }>(
+      "Finds open prediction markets on Polymarket about a topic (an election, the Fed, a match, a launch…), or with no topic the most traded today (in a category: sports, crypto, politics, tech, commodities or weather), shown to the user as cards they can bet on from. Each event has its markets, likeliest first: each market's id, question, outcomes with their price (the chance the market gives it, 0 to 1: 0.62 is 62%), volume, the day's move and when it's decided. Prices are what traders pay, not facts or predictions of makbots: say them as \"the market gives it 62%\". Use it before polymarket_market or a paper bet, to find the market's id.",
+    inputSchema: objectSchema<{
+      query?: string;
+      category?: PredictionCategory;
+      limit?: number;
+    }>(
       {
+        category: {
+          type: 'string',
+          enum: [...PREDICTION_CATEGORIES],
+          description:
+            'With no topic: the most traded today in this Polymarket category. Only when the user names one ("/odds sports").',
+        },
         query: {
           type: 'string',
           description:
@@ -51,19 +72,24 @@ export class PolymarketTools {
       [],
     ),
   })
-  search(input: { query?: string; limit?: number }, ctx: AgentFunctionContext) {
+  search(
+    input: { query?: string; category?: PredictionCategory; limit?: number },
+    ctx: AgentFunctionContext,
+  ) {
     return this.runner.run('polymarket_search', ctx, async () => {
       const limit = Math.min(
         Math.max(Math.floor(input.limit ?? 5), 1),
         MAX_EVENTS,
       );
-      const events = await this.polymarket.search(input.query, limit);
+      const category = PREDICTION_CATEGORIES.find((c) => c === input.category);
+      const events = await this.polymarket.search(input.query, limit, category);
       return {
         shown:
           "The user sees these markets as cards with their odds. Don't repeat the list: say what stands out in a line or two.",
         venue: VENUE,
         venueName: 'Polymarket',
         query: input.query?.trim() || null,
+        category: input.query?.trim() ? null : (category ?? null),
         events: events.map((e) => ({
           ...e,
           url: e.slug
@@ -194,7 +220,7 @@ export class PolymarketTools {
   @AgentFunction({
     name: 'polymarket_positions',
     description:
-      "This agent's paper positions on Polymarket: open ones with what they're worth at today's price and the result so far, then the latest closed (sold or decided) with their result.",
+      "This agent's positions on Polymarket, paper and live (each says which): open ones with what they're worth at today's price and the result so far, then the latest closed (sold or decided) with their result.",
     inputSchema: objectSchema<Record<string, never>>({}, []),
   })
   positions(_input: Record<string, never>, ctx: AgentFunctionContext) {
@@ -203,9 +229,215 @@ export class PolymarketTools {
       return {
         venue: VENUE,
         venueName: 'Polymarket',
-        paper: true,
         ...(await this.polymarket.positions(reply.userId, reply.agentId)),
       };
+    });
+  }
+
+  @AgentFunction({
+    name: 'polymarket_account',
+    description:
+      "The user's live Polymarket account: whether it's connected and set up, its Deposit Wallet, its pUSD (what live bets are paid from), and this agent's betting rules. Read it before a live bet, or when the user asks what they have there.",
+    inputSchema: objectSchema<Record<string, never>>({}, []),
+  })
+  account(_input: Record<string, never>, ctx: AgentFunctionContext) {
+    return this.runner.run('polymarket_account', ctx, async () => {
+      const reply = currentReply();
+      const [account, rules] = await Promise.all([
+        this.live.view(reply.userId),
+        this.live.rules(reply.userId, reply.agentId),
+      ]);
+      return {
+        account,
+        rules:
+          rules ?? 'None set yet: polymarket_set_rules before any live bet.',
+      };
+    });
+  }
+
+  @AgentFunction({
+    name: 'polymarket_bet',
+    description: `A live bet on Polymarket, with the user's real money (pUSD in their Polymarket account): buys an outcome at market, at most 2 cents a share above the book's price now. A winning share pays $1 when the market is decided, a losing one $0; makbots redeems winnings and you post the result here. It must fit the betting rules the user set for this agent (a bet, a day, all open bets); a refusal says which rule, so change the ask or tell the user, never work around it. On autopilot (the rules' autonomy) it's placed at once and answers with the fill; when the user chose "ask", they see a card to approve and it answers "pending". Only bets the user asked for, or that their stated plan calls for: never on your own hunch. At least $${MIN_LIVE_BET_USD}. Read the market first (polymarket_market). For practice without money, polymarket_paper_buy.`,
+    inputSchema: objectSchema<{
+      marketId: string;
+      outcome: string;
+      amountUsd: number;
+    }>(
+      {
+        marketId: MARKET_ID,
+        outcome: {
+          type: 'string',
+          description: 'The outcome to back: "Yes", "No" or a named one',
+          maxLength: 80,
+        },
+        amountUsd: {
+          type: 'number',
+          description: 'How many dollars to bet, fees included, e.g. 10',
+        },
+      },
+      ['marketId', 'outcome', 'amountUsd'],
+    ),
+  })
+  bet(
+    input: { marketId: string; outcome: string; amountUsd: number },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('polymarket_bet', ctx, async () => {
+      const reply = currentReply();
+      const review = await this.live.reviewBet(
+        reply.userId,
+        reply.agentId,
+        input,
+      );
+      const rules = await this.live.rules(reply.userId, reply.agentId);
+      if (rules?.autonomy !== 'ask')
+        return {
+          venue: VENUE,
+          venueName: 'Polymarket',
+          paper: false,
+          autopilot:
+            'Placed on autopilot, within the rules: tell the user what filled.',
+          ...(await this.live.bet(reply, review.input)),
+        };
+      return this.approvals.request(reply, {
+        toolCallId: ctx.toolCallId,
+        toolName: 'polymarket_bet',
+        input: review.input as object,
+        title: review.title,
+        detail: review.detail,
+      });
+    });
+  }
+
+  @AgentFunction({
+    name: 'polymarket_sell',
+    description:
+      "Sells a whole open live position on Polymarket at market (at most 2 cents a share below the best bids now), closing it with its result; if buyers want only part, what's left stays open. No approval: it only takes risk off. When the user asks, or their stated plan calls for it. The position's id is in polymarket_positions. Paper positions: polymarket_paper_sell.",
+    inputSchema: objectSchema<{ positionId: string }>(
+      {
+        positionId: {
+          type: 'string',
+          description: 'The live position id, from polymarket_positions',
+          maxLength: 36,
+        },
+      },
+      ['positionId'],
+    ),
+  })
+  sell(input: { positionId: string }, ctx: AgentFunctionContext) {
+    return this.runner.run('polymarket_sell', ctx, async () => {
+      const reply = currentReply();
+      return {
+        venue: VENUE,
+        venueName: 'Polymarket',
+        paper: false,
+        ...(await this.live.sell(reply.userId, input.positionId)),
+      };
+    });
+  }
+
+  @AgentFunction({
+    name: 'polymarket_set_rules',
+    description: `Shows the user a form card for this agent's betting rules on Polymarket (replacing any): the most one bet, a day of bets (UTC) and all open bets together may cost, in USD, and whether bets within them go through on their own ("autopilot") or each waits for approval ("ask"). Give only what the user has said; leave out the rest, never fill in your own numbers: they complete every field on the card and save it. Don't ask for the rules in text first: this card is how they set them. It answers "pending"; once saved, live bets are checked against them in code. Up to $${RULES_CEILING_USD.toLocaleString('en-US')} each.`,
+    inputSchema: objectSchema<{
+      maxBetUsd?: number;
+      maxDailyUsd?: number;
+      maxOpenUsd?: number;
+      autonomy?: string;
+    }>(
+      {
+        maxBetUsd: {
+          type: 'number',
+          description: 'The most one bet may cost, in USD, if the user said',
+        },
+        maxDailyUsd: {
+          type: 'number',
+          description:
+            'The most a day of bets may cost, in USD, if the user said',
+        },
+        maxOpenUsd: {
+          type: 'number',
+          description:
+            'The most all open bets together may have cost, in USD, if the user said',
+        },
+        autonomy: {
+          type: 'string',
+          enum: [...AUTONOMY],
+          description:
+            '"autopilot": bets within the rules go through at once; "ask": each waits for approval. Only if the user said',
+        },
+      },
+      [],
+    ),
+  })
+  setRules(
+    input: {
+      maxBetUsd?: number;
+      maxDailyUsd?: number;
+      maxOpenUsd?: number;
+      autonomy?: string;
+    },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('polymarket_set_rules', ctx, async () => {
+      const reply = currentReply();
+      const before = await this.live.rules(reply.userId, reply.agentId);
+      // The card starts from what's set, with what the user said on top.
+      const draft = { ...before, ...input };
+      const missing = ['maxBetUsd', 'maxDailyUsd', 'maxOpenUsd'].filter(
+        (k) => draft[k as keyof typeof draft] === undefined,
+      );
+      return this.approvals.request(reply, {
+        toolCallId: ctx.toolCallId,
+        toolName: 'polymarket_set_rules',
+        input: {
+          predictionRules: { autonomy: 'autopilot', ...draft },
+          ...(missing.length && { missing }),
+        },
+        title: 'Betting rules on Polymarket',
+        detail: missing.length
+          ? 'The user completes the rules on the card.'
+          : this.live.reviewRules(draft).detail,
+      });
+    });
+  }
+
+  @AgentFunction({
+    name: 'polymarket_deposit',
+    description: `Asks the user to approve adding USDC to their Polymarket account from their Privy wallet, through Polymarket's bridge: from ${DEPOSIT_NETWORKS.join(', ')} (Base unless the user names one; if Base doesn't hold enough, the first that does). It arrives as pUSD in a few minutes. They see a card; once approved it's sent.`,
+    inputSchema: objectSchema<{ amount: string; from?: string }>(
+      {
+        amount: {
+          type: 'string',
+          description: 'How much USDC, as a plain number, e.g. "50"',
+          maxLength: 20,
+        },
+        from: {
+          type: 'string',
+          enum: [...DEPOSIT_NETWORKS],
+          description:
+            'The network the USDC is on, if the user named one. Leave out to use Base (or wherever there is enough).',
+        },
+      },
+      ['amount'],
+    ),
+  })
+  deposit(input: { amount: string; from?: string }, ctx: AgentFunctionContext) {
+    return this.runner.run('polymarket_deposit', ctx, async () => {
+      const reply = currentReply();
+      const review = await this.live.reviewDeposit(
+        reply.userId,
+        reply.agentId,
+        input.amount,
+        input.from,
+      );
+      return this.approvals.request(reply, {
+        toolCallId: ctx.toolCallId,
+        toolName: 'polymarket_deposit',
+        input: review.input as object,
+        title: review.title,
+        detail: review.detail,
+      });
     });
   }
 }

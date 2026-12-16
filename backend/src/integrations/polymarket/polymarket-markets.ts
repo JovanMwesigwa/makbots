@@ -13,6 +13,9 @@ export interface GammaMarket {
   outcomes?: string;
   outcomePrices?: string;
   clobTokenIds?: string;
+  /** "v2" markets trade by position id, not CLOB token id. */
+  version?: string | null;
+  positionIds?: string | string[] | null;
   volume?: string | number;
   volume24hr?: number;
   liquidityNum?: number;
@@ -26,6 +29,8 @@ export interface GammaMarket {
   groupItemTitle?: string;
   description?: string;
   orderMinSize?: number;
+  /** A game's market: "moneyline" (who wins), "spreads", "totals"… */
+  sportsMarketType?: string | null;
 }
 
 export interface GammaEvent {
@@ -37,6 +42,22 @@ export interface GammaEvent {
   volume24hr?: number;
   closed?: boolean;
   markets?: GammaMarket[];
+  /** A game's sides, with Polymarket's colour and logo for each. */
+  teams?: {
+    name?: string;
+    alias?: string | null;
+    abbreviation?: string | null;
+    color?: string | null;
+    logo?: string | null;
+  }[];
+}
+
+/** A side in a game, as the card shows it: its name and Polymarket's colour and logo for it. */
+export interface Team {
+  name: string;
+  alias: string | null;
+  color: string | null;
+  logo: string | null;
 }
 
 export interface Outcome {
@@ -44,6 +65,8 @@ export interface Outcome {
   /** The market's price for it: the chance it gives it, 0 to 1. */
   price: number;
   tokenId: string;
+  /** What an order names: the token id, or a v2 market's position id. */
+  assetId: string;
 }
 
 export interface Market {
@@ -61,8 +84,14 @@ export interface Market {
   endDate: string | null;
   /** Trading has stopped: decided, or waiting to be. */
   closed: boolean;
+  /** The order book takes orders now. */
+  acceptingOrders: boolean;
+  /** The smallest order, in shares. */
+  minShares: number;
   /** The outcome that won, once decided (its price 1). */
   winner: string | null;
+  /** A game's market: "moneyline" (who wins the game), "spreads", "totals"…; null outside sports. */
+  kind: string | null;
 }
 
 export interface Event {
@@ -72,11 +101,16 @@ export interface Event {
   endDate: string | null;
   volumeUsd: number;
   volume24hUsd: number;
-  /** Its open markets, likeliest first. */
+  /** How many open markets it has (a game: dozens; only some are listed). */
+  marketCount: number;
+  /** A game's sides (empty outside sports). */
+  teams: Team[];
+  /** Its open markets: a game's winner first, others likeliest first. */
   markets: Market[];
 }
 
-const list = (text: string | undefined): string[] => {
+const list = (text: string | string[] | null | undefined): string[] => {
+  if (Array.isArray(text)) return text.map(String);
   if (!text) return [];
   try {
     const parsed: unknown = JSON.parse(text);
@@ -96,10 +130,12 @@ export function marketOf(m: GammaMarket): Market {
   const names = list(m.outcomes);
   const prices = list(m.outcomePrices).map(Number);
   const tokens = list(m.clobTokenIds);
+  const positions = m.version === 'v2' ? list(m.positionIds) : [];
   const outcomes = names.map((name, i) => ({
     name,
     price: Number.isFinite(prices[i]) ? prices[i] : 0,
     tokenId: tokens[i] ?? '',
+    assetId: positions[i] ?? tokens[i] ?? '',
   }));
   const closed = m.closed === true;
   // Decided when it's closed and one outcome is priced at 1 (paid in full).
@@ -117,16 +153,31 @@ export function marketOf(m: GammaMarket): Market {
       typeof m.oneDayPriceChange === 'number' ? m.oneDayPriceChange : null,
     endDate: m.endDate ?? null,
     closed,
+    acceptingOrders: !closed && m.acceptingOrders !== false,
+    minShares: num(m.orderMinSize),
     winner: won?.name ?? null,
+    kind: m.sportsMarketType?.trim() || null,
   };
 }
 
-/** An event and its open markets, likeliest first (the first outcome's price). */
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/**
+ * An event and its open markets: a game's with who wins it first (then the
+ * busiest), any other's likeliest first (the first outcome's price).
+ */
 export function eventOf(e: GammaEvent, most = 8): Event {
-  const markets = (e.markets ?? [])
+  const open = (e.markets ?? [])
     .map(marketOf)
-    .filter((m) => !m.closed && m.outcomes.length)
-    .sort((a, b) => (b.outcomes[0]?.price ?? 0) - (a.outcomes[0]?.price ?? 0))
+    .filter((m) => !m.closed && m.outcomes.length);
+  const game = open.some((m) => m.kind === 'moneyline');
+  const markets = open
+    .sort((a, b) =>
+      game
+        ? Number(b.kind === 'moneyline') - Number(a.kind === 'moneyline') ||
+          b.volume24hUsd - a.volume24hUsd
+        : (b.outcomes[0]?.price ?? 0) - (a.outcomes[0]?.price ?? 0),
+    )
     .slice(0, most);
   return {
     id: String(e.id),
@@ -135,6 +186,22 @@ export function eventOf(e: GammaEvent, most = 8): Event {
     endDate: e.endDate ?? null,
     volumeUsd: Math.round(num(e.volume)),
     volume24hUsd: Math.round(num(e.volume24hr)),
+    marketCount: open.length,
+    teams: (e.teams ?? []).flatMap((t) =>
+      t.name
+        ? [
+            {
+              name: t.name,
+              alias: t.alias?.trim() || null,
+              color: HEX.test(t.color ?? '') ? t.color! : null,
+              // Only Polymarket's own images.
+              logo: t.logo?.startsWith('https://polymarket-upload.s3.')
+                ? t.logo
+                : null,
+            },
+          ]
+        : [],
+    ),
     markets,
   };
 }
@@ -158,6 +225,8 @@ export interface Fill {
   usd: number;
   /** The book ran out before the whole amount filled. */
   partial: boolean;
+  /** The worst price it reached (the last level it took from); 0 with no fill. */
+  worstPrice: number;
 }
 
 /**
@@ -171,11 +240,13 @@ export function buyFill(asks: BookLevel[], usd: number): Fill {
     .sort((a, b) => a.price - b.price);
   let left = usd;
   let shares = 0;
+  let worstPrice = 0;
   for (const l of levels) {
     if (left <= 1e-9) break;
     const take = Math.min(l.size, left / l.price);
     shares += take;
     left -= take * l.price;
+    worstPrice = l.price;
   }
   const spent = usd - Math.max(left, 0);
   return {
@@ -183,6 +254,7 @@ export function buyFill(asks: BookLevel[], usd: number): Fill {
     avgPrice: shares ? spent / shares : 0,
     usd: spent,
     partial: left > 1e-6,
+    worstPrice,
   };
 }
 
@@ -194,11 +266,13 @@ export function sellFill(bids: BookLevel[], shares: number): Fill {
     .sort((a, b) => b.price - a.price);
   let left = shares;
   let usd = 0;
+  let worstPrice = 0;
   for (const l of levels) {
     if (left <= 1e-9) break;
     const take = Math.min(l.size, left);
     usd += take * l.price;
     left -= take;
+    worstPrice = l.price;
   }
   const sold = shares - Math.max(left, 0);
   return {
@@ -206,6 +280,7 @@ export function sellFill(bids: BookLevel[], shares: number): Fill {
     avgPrice: sold ? usd / sold : 0,
     usd,
     partial: left > 1e-6,
+    worstPrice,
   };
 }
 

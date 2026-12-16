@@ -15,6 +15,7 @@ import {
   SettingsIcon,
   SquarePenIcon,
   Trash2Icon,
+  TicketIcon,
   ZapIcon,
 } from "lucide-react"
 
@@ -129,6 +130,7 @@ export function AgentChat({
   const ordersShown = panel === "orders"
   const positionsShown = panel === "positions"
   const strategiesShown = panel === "strategies"
+  const betsShown = panel === "bets"
   const setPanel = useSessionStore((s) => s.setPanel)
   const toggle = (kind: PanelKind) => setPanel(agentId, pane, panel === kind ? null : kind)
   // What "/new", "/orders", "/playbooks" and "/memory" do: open it (not toggle: it was asked for).
@@ -137,6 +139,7 @@ export function AgentChat({
     showOrders: () => setPanel(agentId, pane, "orders"),
     showPositions: () => setPanel(agentId, pane, "positions"),
     showStrategies: () => setPanel(agentId, pane, "strategies"),
+    showBets: () => setPanel(agentId, pane, "bets"),
     showPlaybooks: () => setPanel(agentId, pane, "playbooks"),
     showMemory: () => setPanel(agentId, pane, "memory"),
   }
@@ -198,6 +201,10 @@ export function AgentChat({
                   <DropdownMenuItem className={ITEM} onClick={() => toggle("strategies")}>
                     <ZapIcon />
                     {strategiesShown ? "Hide strategies" : "Show strategies"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={ITEM} onClick={() => toggle("bets")}>
+                    <TicketIcon />
+                    {betsShown ? "Hide bets" : "Show bets"}
                   </DropdownMenuItem>
                   <DropdownMenuItem className={ITEM} render={<Link href={profile} />}>
                     <SettingsIcon />

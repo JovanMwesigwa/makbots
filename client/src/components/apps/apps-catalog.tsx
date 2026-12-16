@@ -1,6 +1,6 @@
 import Image from "next/image"
 import type { IconType } from "react-icons"
-import { LuCalendarClock, LuZap } from "react-icons/lu"
+import { LuCalendarClock, LuTicket, LuZap } from "react-icons/lu"
 import { FaSlack } from "react-icons/fa"
 import { SiGithub, SiGmail, SiGooglecalendar, SiLinear, SiTelegram } from "react-icons/si"
 
@@ -453,6 +453,18 @@ export const APPS: AppInfo[] = [
     ],
     safeguard: "Each opens in code, checked against the agent's trading rules when it fires. On \"Ask me first\" you approve each strategy before it starts.",
   },
+  {
+    key: "prediction_bets",
+    name: "Bets",
+    description: "Every bet on prediction markets, paper and live: open ones with what they're worth now, and how the decided ones went.",
+    category: "automation",
+    builtIn: true,
+    capabilities: [
+      "Bet from an odds card in the chat (/odds), or ask an agent",
+      "Sell an open bet here; decided ones settle on their own, and the agent posts the result",
+    ],
+    safeguard: "Paper bets move no money. Live bets need your Polymarket account and the agent's betting rules.",
+  },
 ]
 
 /**
@@ -531,6 +543,7 @@ const ICONS: Record<string, { color: string } & ({ Icon: IconType; className: st
   telegram: { Icon: SiTelegram, className: "text-[#26A5E4]", color: "#26A5E4" },
   schedules: { Icon: LuCalendarClock, className: "text-primary", color: "#8639AC" },
   trading_strategies: { Icon: LuZap, className: "text-[#D97706]", color: "#D97706" },
+  prediction_bets: { Icon: LuTicket, className: "text-[#0EA5E9]", color: "#0EA5E9" },
   wallet: { src: "/assets/privy.svg", color: "#010110" },
   privy_bridge: { src: "/assets/privy.svg", color: "#010110" },
   relay: { src: "/assets/relay.svg", color: "#4615C8" },

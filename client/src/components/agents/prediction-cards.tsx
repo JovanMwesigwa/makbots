@@ -1,20 +1,31 @@
 "use client"
 
 import * as React from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpRightIcon, FlaskConicalIcon } from "lucide-react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import Link from "next/link"
+import { ArrowUpRightIcon, CircleDollarSignIcon, FlaskConicalIcon, SparklesIcon, XIcon } from "lucide-react"
 
-import { FooterLink, Panel } from "@/components/agents/market-cards"
+import { useChatSender } from "@/components/agents/chat-sender"
+import { Panel, PanelLink } from "@/components/agents/market-cards"
+import { DrawnCheck } from "@/components/kokonutui/ai-schedule"
+import { useAnimation } from "@/hooks/use-animation"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { errorInfo } from "@/lib/api/errors"
-import type { PredictionEvent, PredictionMarket, PredictionPosition } from "@/lib/api/types"
+import type {
+  PredictionEvent,
+  PredictionMarket,
+  PredictionOutcome,
+  PredictionPosition,
+  PredictionTeam,
+} from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 
 /*
  * Cards for what a prediction-market app answers: markets and their odds,
- * one market's odds over time, a paper bet, and the paper positions. Chosen
+ * one market's odds over time, a bet (paper or live), the positions, and a
+ * live bet or betting rules to approve. Chosen
  * by the answer's shape, not the tool. Each shows the answer the agent got,
  * so an old card stays as it was when asked (positions' sell buttons act now).
  */
@@ -24,7 +35,7 @@ interface Venue {
   venueName?: string
 }
 
-export type OddsAnswer = Venue & { query: string | null; events: PredictionEvent[] }
+export type OddsAnswer = Venue & { query: string | null; category?: string | null; events: PredictionEvent[] }
 
 export type PredictionMarketAnswer = Venue & {
   url: string
@@ -36,14 +47,15 @@ export type PredictionMarketAnswer = Venue & {
   bestAsk: number | null
 }
 
-export type PaperBetAnswer = Venue & {
-  paper: true
+export type BetAnswer = Venue & {
+  /** Paper (pretend dollars) or live (the user's pUSD on Polymarket). */
+  paper: boolean
   position: PredictionPosition
   fill?: { usd: number; shares: number; avgPrice: number; partial: boolean }
   addedTo?: boolean
 }
 
-export type PaperPositionsAnswer = Venue & { paper: true; open: PredictionPosition[]; closed: PredictionPosition[] }
+export type PositionsAnswer = Venue & { open: PredictionPosition[]; closed: PredictionPosition[] }
 
 type Answer = Record<string, unknown> | null | undefined
 
@@ -60,17 +72,22 @@ export function predictionMarketOf(output: unknown): PredictionMarketAnswer | nu
     : null
 }
 
-export function paperBetOf(output: unknown): PaperBetAnswer | null {
+export function betOf(output: unknown): BetAnswer | null {
   const o = output as Answer
   const position = o?.position as Partial<PredictionPosition> | undefined
-  return o?.paper === true && typeof position?.outcome === "string" && typeof position.question === "string"
-    ? (o as unknown as PaperBetAnswer)
+  return typeof o?.paper === "boolean" &&
+    typeof o.venue === "string" &&
+    typeof position?.outcome === "string" &&
+    typeof position.question === "string"
+    ? (o as unknown as BetAnswer)
     : null
 }
 
-export function paperPositionsOf(output: unknown): PaperPositionsAnswer | null {
+export function positionsOf(output: unknown): PositionsAnswer | null {
   const o = output as Answer
-  return o?.paper === true && Array.isArray(o.open) && Array.isArray(o.closed) ? (o as unknown as PaperPositionsAnswer) : null
+  return typeof o?.venue === "string" && Array.isArray(o.open) && Array.isArray(o.closed)
+    ? (o as unknown as PositionsAnswer)
+    : null
 }
 
 // ---- Numbers ----
@@ -105,11 +122,17 @@ function ExternalLink({ href, children }: { href: string; children: React.ReactN
   )
 }
 
-function PaperBadge() {
-  return (
+/** Paper (pretend dollars) or live (real money): said on every bet. */
+export function ModeBadge({ paper }: { paper: boolean }) {
+  return paper ? (
     <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-(--g-st-researching-soft) px-2 text-[11px] font-medium text-(--g-st-researching-text)">
       <FlaskConicalIcon className="size-3" />
       Paper
+    </span>
+  ) : (
+    <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full bg-(--g-st-done-soft) px-2 text-[11px] font-medium text-(--g-st-done-text)">
+      <CircleDollarSignIcon className="size-3" />
+      Live
     </span>
   )
 }
@@ -130,55 +153,596 @@ function Pnl({ value, className }: { value: number | null; className?: string })
   )
 }
 
-/** An outcome's chance as a bar filled to it, the name on it and the number after. */
-function OddsBar({ name, price, lead = false }: { name: string; price: number; lead?: boolean }) {
+/** What a share pays back per dollar if it wins: 0.6 → "1.67x". */
+const multiple = (price: number) => (price <= 0 || price >= 1 ? "—" : price < 0.01 ? "100x+" : `${(1 / price).toFixed(2)}x`)
+
+/** The card a bet is placed from: the saved reply and its tool call (the backend reads the market from it). */
+export interface CardRef {
+  messageId: string
+  toolCallId: string
+}
+
+/** An outcome picked on a card: its market and name. */
+interface Picked {
+  marketId: string
+  outcome: string
+}
+
+// ---- Polymarket's look: a game's team colours, green Yes, red No ----
+
+const YES = "#27AE60"
+const NO = "#E64C4C"
+/** Named outcomes without a team colour, in turn. */
+const PALETTE = ["#2D6CDF", "#D6453D", "#1E9E62", "#E08A1E", "#8656E0", "#14A0A0"]
+
+interface Look {
+  color: string
+  logo: string | null
+}
+
+const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+/** Two colours a glance can't tell apart. */
+const alike = (a: string, b: string) => {
+  const [x, y] = [rgb(a), rgb(b)]
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) < 90
+}
+
+/** A game's team's colour: its own, unless the team before it has nearly the same one (then the palette's). */
+function teamColor(teams: PredictionTeam[], i: number): string {
+  const own = teams[i].color ?? PALETTE[i % PALETTE.length]
+  const before = teams.slice(0, i).map((t, j) => teamColor(teams, j))
+  return before.some((c) => alike(c, own)) ? (PALETTE.find((p) => !before.some((c) => alike(c, p))) ?? own) : own
+}
+
+/** An outcome's colour (and a team's logo): its team's, green for Yes (and Up), red for No (and Down), else the palette. */
+function lookOf(name: string, index: number, teams: PredictionTeam[] = []): Look {
+  const n = name.trim().toLowerCase()
+  const t = teams.findIndex((t) => t.name.toLowerCase() === n || t.alias?.toLowerCase() === n)
+  if (t >= 0) return { color: teamColor(teams, t), logo: teams[t].logo }
+  if (n === "yes" || n === "up") return { color: YES, logo: null }
+  if (n === "no" || n === "down") return { color: NO, logo: null }
+  return { color: PALETTE[index % PALETTE.length], logo: null }
+}
+
+/** Dark or light text, whichever reads on that colour. */
+function inkOn(hex: string) {
+  const [r, g, b] = rgb(hex).map((v) => v / 255)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.62 ? "#14161a" : "#ffffff"
+}
+
+/** A side's logo, or its colour as a dot. */
+function Mark({ look, size = "size-6" }: { look: Look; size?: string }) {
+  return look.logo ? (
+    // eslint-disable-next-line @next/next/no-img-element -- Polymarket's own team images, any size
+    <img src={look.logo} alt="" loading="lazy" className={cn(size, "shrink-0 rounded-full object-cover ring-1 ring-border/60")} />
+  ) : (
+    <span className={cn(size, "flex shrink-0 items-center justify-center")} aria-hidden>
+      <span className="size-2.5 rounded-full" style={{ backgroundColor: look.color }} />
+    </span>
+  )
+}
+
+const PRESS =
+  "outline-hidden transition-[filter,transform,box-shadow] duration-150 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-[0.97]"
+
+/**
+ * An outcome's line, like Polymarket's: its logo or colour, its name over a
+ * bar filled to its chance in its colour, what a dollar pays back if it
+ * wins, and its chance as a button in its colour that opens a bet on it
+ * (just the number once closed, or with no card to bet from).
+ */
+function OutcomeRow({
+  name,
+  price,
+  look,
+  selected = false,
+  onPick,
+}: {
+  name: string
+  price: number
+  look: Look
+  selected?: boolean
+  onPick?: () => void
+}) {
+  const pill = "flex h-10 w-[4.75rem] shrink-0 items-center justify-center rounded-(--g-r-lg) text-[14px] font-semibold tabular-nums shadow-xs"
+  const style = { backgroundColor: look.color, color: inkOn(look.color) }
   return (
-    <div className="flex items-center gap-2.5">
-      <div className="relative h-7 min-w-0 flex-1 overflow-hidden rounded-(--g-r-2xs) bg-foreground/[0.04]">
-        <div
-          className={cn("absolute inset-y-0 left-0", lead ? "bg-(--g-accent-soft-2)" : "bg-foreground/[0.06]")}
-          style={{ width: `${Math.max(0, Math.min(1, price)) * 100}%` }}
-        />
-        <span className="relative flex h-full items-center truncate px-2.5 text-[13px] text-g-1">{name}</span>
+    <div className="flex items-center gap-3">
+      <Mark look={look} />
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <span className="truncate text-[14px] leading-5 font-medium text-g-1">{name}</span>
+        <span className="h-[3px] w-full overflow-hidden rounded-full bg-foreground/[0.06]">
+          <span
+            className="block h-full rounded-full"
+            style={{ width: `${Math.max(0, Math.min(1, price)) * 100}%`, backgroundColor: look.color }}
+          />
+        </span>
       </div>
-      <span
-        className={cn(
-          "w-12 shrink-0 text-right text-[13px] font-medium tabular-nums",
-          lead ? "text-(--g-accent-text)" : "text-g-2",
-        )}
+      <span className="w-12 shrink-0 text-right text-[13px] text-g-3 tabular-nums" title="What $1 pays back if it wins">
+        {multiple(price)}
+      </span>
+      {onPick ? (
+        <button
+          type="button"
+          aria-pressed={selected}
+          aria-label={`Bet on ${name}, ${chanceText(price)}`}
+          onClick={onPick}
+          style={style}
+          className={cn(pill, PRESS, selected && "ring-2 ring-foreground/70 ring-offset-2 ring-offset-background")}
+        >
+          {chanceText(price)}
+        </button>
+      ) : (
+        <span className={pill} style={style}>
+          {chanceText(price)}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** One of several markets in an event (a candidate, a date…): its label, its chance, and Yes and No to bet on. */
+function ChoiceRow({
+  market,
+  picked,
+  onPick,
+}: {
+  market: PredictionMarket
+  picked: Picked | null
+  onPick?: (pick: Picked) => void
+}) {
+  const [yes, no] = market.outcomes
+  if (!yes) return null
+  const side = (o: PredictionOutcome | undefined, color: string) => {
+    if (!o) return null
+    const on = picked?.marketId === market.id && picked.outcome === o.name
+    const soft = { backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)`, color }
+    const solid = { backgroundColor: color, color: inkOn(color) }
+    const body = (
+      <>
+        {o.name} <span className="tabular-nums">{cents(o.price)}</span>
+      </>
+    )
+    const cls = "flex h-8 min-w-[4.75rem] items-center justify-center gap-1 rounded-(--g-r-ctl) px-2.5 text-[12.5px] font-semibold"
+    return onPick && !market.closed ? (
+      <button
+        type="button"
+        aria-pressed={on}
+        aria-label={`Bet ${o.name} on ${market.label ?? market.question}, ${chanceText(o.price)}`}
+        onClick={() => onPick({ marketId: market.id, outcome: o.name })}
+        style={on ? solid : soft}
+        className={cn(cls, PRESS)}
       >
-        {chanceText(price)}
+        {body}
+      </button>
+    ) : (
+      <span className={cls} style={soft}>
+        {body}
+      </span>
+    )
+  }
+  return (
+    <div className="flex items-center gap-3">
+      <span className="min-w-0 flex-1 truncate text-[14px] leading-5 font-medium text-g-1">{market.label ?? market.question}</span>
+      <span className="w-12 shrink-0 text-right text-[14px] font-semibold text-g-1 tabular-nums">{chanceText(yes.price)}</span>
+      <span className="flex shrink-0 gap-1.5">
+        {side(yes, YES)}
+        {side(no, NO)}
       </span>
     </div>
   )
 }
 
-/** A market's line in an event: its own label (or question), backed by its first outcome ("Yes"). */
-function MarketOdds({ market, many, lead }: { market: PredictionMarket; many: boolean; lead: boolean }) {
-  // An event with one yes/no market shows both outcomes; with several, each market's "Yes".
-  if (!many)
-    return (
+/** A market's outcomes: a row each (a game's sides, Yes and No…), or, as one of several in an event, its Yes and No. */
+function MarketOutcomes({
+  market,
+  many,
+  teams,
+  picked,
+  onPick,
+}: {
+  market: PredictionMarket
+  many: boolean
+  teams?: PredictionTeam[]
+  picked: Picked | null
+  onPick?: (pick: Picked) => void
+}) {
+  if (many) return <ChoiceRow market={market} picked={picked} onPick={onPick} />
+  const open = !market.closed && onPick
+  return (
+    <div className="flex flex-col gap-2.5">
+      {market.outcomes.map((o, i) => (
+        <OutcomeRow
+          key={o.name}
+          name={o.name}
+          price={o.price}
+          look={lookOf(o.name, i, teams)}
+          selected={picked?.marketId === market.id && picked.outcome === o.name}
+          onPick={open ? () => onPick({ marketId: market.id, outcome: o.name }) : undefined}
+        />
+      ))}
+    </div>
+  )
+}
+
+// ---- The bet: amount, what it risks and could pay, the signals, and paper or live ----
+
+const AMOUNTS = [5, 10, 25, 50]
+const AMOUNT = /^\d{1,5}(\.\d{1,2})?$/
+
+type Tone = "good" | "bad" | "warn" | "plain"
+
+/** What the numbers say about this bet, in words: worked out here from the market, not a prediction. */
+function signalsOf(market: PredictionMarket, outcome: string, price: number, usd: number, endDate: string | null) {
+  const out: { tone: Tone; text: string }[] = []
+  const pct = chanceText(price)
+  if (price >= 0.95) out.push({ tone: "warn", text: `Near-certain at ${pct}: pays only ${multiple(price)}, so a surprise costs far more than a win earns` })
+  else if (price >= 0.65) out.push({ tone: "plain", text: `Favourite: the market gives it ${pct}` })
+  else if (price >= 0.4) out.push({ tone: "plain", text: `Toss-up: the market gives it ${pct}` })
+  else if (price >= 0.1) out.push({ tone: "plain", text: `Underdog at ${pct}: pays ${multiple(price)} if it wins` })
+  else out.push({ tone: "warn", text: `Long shot at ${pct}: pays ${multiple(price)}, but loses most of the time` })
+
+  // The day's move is the first outcome's; the other side of a two-way market moves the opposite way.
+  const first = market.outcomes[0]?.name === outcome
+  const move = market.dayChange === null ? null : (first ? 1 : market.outcomes.length === 2 ? -1 : 0) * market.dayChange
+  if (move !== null && Math.abs(move) >= 0.02) {
+    const pts = Number(Math.abs(move * 100).toFixed(1))
+    out.push(move > 0 ? { tone: "good", text: `Up ${pts} pts today: traders are warming to it` } : { tone: "bad", text: `Down ${pts} pts today: traders are cooling on it` })
+  }
+
+  if (market.liquidityUsd > 0 && usd > 0) {
+    const share = usd / market.liquidityUsd
+    if (share > 0.05)
+      out.push({
+        tone: "warn",
+        text: `Thin market: ${money(usd)} is ${Math.round(share * 100)}% of its ${compactUsd(market.liquidityUsd)} liquidity, so it fills at worse prices`,
+      })
+    else out.push({ tone: "good", text: `Deep enough: ${compactUsd(market.liquidityUsd)} of liquidity` })
+  }
+
+  const end = endDate ?? market.endDate
+  if (end) {
+    const hours = (new Date(end).getTime() - Date.now()) / 3_600_000
+    if (hours > 0 && hours < 48) out.push({ tone: "plain", text: `Decided in about ${Math.max(1, Math.round(hours))} hour${Math.round(hours) === 1 ? "" : "s"}` })
+    else if (hours > 24 * 60) out.push({ tone: "warn", text: `Decided by ${dateText(end)}: the money is tied up until then (or sold early)` })
+  }
+  return out
+}
+
+const TONE: Record<Tone, string> = {
+  good: "bg-(--g-st-done)",
+  bad: "bg-(--g-danger)",
+  warn: "bg-(--g-st-needs)",
+  plain: "bg-foreground/35",
+}
+
+/** What the bet risks and could make, as a red and green bar, then what happens, the signals, and asking the agent. */
+function BetCheck({
+  market,
+  outcome,
+  price,
+  usd,
+  endDate,
+}: {
+  market: PredictionMarket
+  outcome: string
+  price: number
+  usd: number
+  endDate: string | null
+}) {
+  const sender = useChatSender()
+  const [asked, setAsked] = React.useState(false)
+  const payout = price > 0 ? usd / price : 0
+  const profit = payout - usd
+  const riskShare = (usd / (usd + profit || 1)) * 100
+  const end = endDate ?? market.endDate
+  const signals = signalsOf(market, outcome, price, usd, endDate)
+  const ask = async () => {
+    if (!sender) return
+    const ok = await sender.send(
+      `Analyze this bet before I place it: ${money(usd)} on "${outcome}" in "${market.question}" (Polymarket market ${market.id}), at about ${chanceText(price)}. Look at how its odds have moved and its order book, then tell me the risks and what you make of the price. Don't place it.`,
+    )
+    if (ok) setAsked(true)
+  }
+  return (
+    <div className="flex flex-col gap-3 rounded-(--g-r-lg) bg-background p-3 ring-1 ring-border/60">
       <div className="flex flex-col gap-1.5">
-        {market.outcomes.map((o, i) => (
-          <OddsBar key={o.name} name={o.name} price={o.price} lead={i === 0 ? o.price >= 0.5 : o.price > 0.5} />
+        <div className="flex items-baseline justify-between gap-3 text-[12.5px] text-g-3 tabular-nums">
+          <span>
+            Risks <span className="font-semibold text-(--g-danger)">{money(usd)}</span>
+          </span>
+          <span>{multiple(price)} payout</span>
+          <span>
+            Could make <span className="font-semibold text-(--g-st-done-text)">{money(profit)}</span>
+          </span>
+        </div>
+        <div className="flex h-1.5 gap-0.5 overflow-hidden rounded-full" aria-hidden>
+          <span className="rounded-l-full bg-(--g-danger)" style={{ width: `${riskShare}%` }} />
+          <span className="flex-1 rounded-r-full bg-(--g-st-done)" />
+        </div>
+      </div>
+      <p className="text-[12.5px] leading-[18px] text-g-2">
+        If <span className="font-medium text-g-1">{outcome}</span> wins{end ? ` (decided by ${dateText(end)})` : ""}, each of
+        your about {Number(payout.toFixed(2))} shares pays $1: about {money(payout)} back. If not, the {money(usd)} is lost.
+        You can sell it before then at what buyers pay; a decided bet settles on its own.
+      </p>
+      <ul className="flex flex-col gap-1">
+        {signals.map((s) => (
+          <li key={s.text} className="flex items-start gap-2 text-[12.5px] leading-[18px] text-g-2">
+            <span className={cn("mt-[6px] size-1.5 shrink-0 rounded-full", TONE[s.tone])} aria-hidden />
+            {s.text}
+          </li>
         ))}
+      </ul>
+      {sender && (
+        <div className="flex items-center gap-2 border-t border-border/60 pt-2.5">
+          {asked ? (
+            <span className="flex items-center gap-1.5 text-[12.5px] text-g-2">
+              <SparklesIcon className="size-3.5 text-primary" />
+              Asked {sender.agentName}: the analysis is coming in the chat
+            </span>
+          ) : (
+            <>
+              <span className="min-w-0 flex-1 text-[12px] text-g-3">
+                Odds are what traders pay, not facts. Want a second look first?
+              </span>
+              <Button type="button" size="xs" variant="secondary" onClick={() => void ask()}>
+                <SparklesIcon data-icon="inline-start" />
+                Ask {sender.agentName}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A bet on the outcome picked, inside the card: the outcome (switchable),
+ * how much, the bet check, and Paper or Live. Placing it is the approval;
+ * it fills at the real order book, so the numbers are estimates at the
+ * price shown. Live needs the user's Polymarket account, and a second tap.
+ */
+function BetTicket({
+  card,
+  market,
+  outcome,
+  teams,
+  endDate,
+  onOutcome,
+  onClose,
+}: {
+  card: CardRef
+  market: PredictionMarket
+  outcome: string
+  teams?: PredictionTeam[]
+  endDate: string | null
+  onOutcome: (outcome: string) => void
+  onClose: () => void
+}) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const fade = useAnimation("fade")
+  const [amount, setAmount] = React.useState("10")
+  const [confirmLive, setConfirmLive] = React.useState(false)
+  const [needsAccount, setNeedsAccount] = React.useState(false)
+  const account = useQuery(trpc.polymarket.account.queryOptions())
+  const canLive = account.data?.connected === true && account.data.ready
+  const place = useMutation(
+    trpc.polymarket.bet.mutationOptions({
+      onSuccess: async () => {
+        await queryClient.invalidateQueries(trpc.polymarket.positions.queryFilter())
+        await queryClient.invalidateQueries(trpc.polymarket.account.queryFilter())
+      },
+    }),
+  )
+  const price = market.outcomes.find((o) => o.name === outcome)?.price ?? 0
+  const usd = AMOUNT.test(amount) ? Number(amount) : 0
+  const valid = usd >= 1 && usd <= 10_000
+  const id = React.useId()
+  const go = (paper: boolean) => {
+    if (valid && !place.isPending) place.mutate({ ...card, marketId: market.id, outcome, amountUsd: usd, paper })
+  }
+  const live = () => {
+    if (!canLive) return setNeedsAccount(true)
+    if (!confirmLive) return setConfirmLive(true)
+    setConfirmLive(false)
+    go(false)
+  }
+
+  if (place.data) {
+    const { fill, position } = place.data
+    return (
+      <div {...fade} className="flex flex-col gap-2 rounded-(--g-r-lg) bg-foreground/[0.03] p-3 ring-1 ring-border/60">
+        <div className="flex items-start gap-2 text-[13px] text-g-1">
+          <DrawnCheck />
+          <span className="min-w-0 flex-1">
+            {place.data.paper ? "Paper bet" : "Bet"} {place.data.addedTo ? "added" : "placed"}: {money(fill.usd)} on{" "}
+            <span className="font-medium">{position.outcome}</span>, {Number(fill.shares.toFixed(2))} shares at{" "}
+            {cents(fill.avgPrice)}. Pays {money(fill.shares)} if it wins.
+            {fill.partial && " The book ran out before the whole amount filled."}
+          </span>
+        </div>
+        <div className="flex items-center gap-2 pl-7">
+          <ModeBadge paper={place.data.paper} />
+          <span className="ml-auto flex items-center gap-1">
+            <Button size="xs" variant="ghost" onClick={() => place.reset()}>
+              Bet again
+            </Button>
+            <PanelLink kind="bets" href="/apps/prediction_bets">
+              View bets
+            </PanelLink>
+          </span>
+        </div>
       </div>
     )
-  const first = market.outcomes[0]
-  return first ? <OddsBar name={market.label ?? market.question} price={first.price} lead={lead} /> : null
+  }
+
+  return (
+    <form
+      {...fade}
+      className="flex flex-col gap-3 rounded-(--g-r-lg) bg-foreground/[0.03] p-3 ring-1 ring-border/60"
+      onSubmit={(e) => {
+        e.preventDefault()
+        go(true)
+      }}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 text-[12.5px] leading-[18px] text-g-2">{market.question}</span>
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="-mt-1 -mr-1 flex size-7 shrink-0 items-center justify-center rounded-full text-g-4 outline-hidden hover:bg-foreground/[0.06] hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <XIcon className="size-3.5" />
+        </button>
+      </div>
+      {market.outcomes.length > 1 && (
+        <div role="radiogroup" aria-label="Outcome" className="flex gap-1.5">
+          {market.outcomes.map((o, i) => {
+            const on = o.name === outcome
+            const look = lookOf(o.name, i, teams)
+            return (
+              <button
+                key={o.name}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => onOutcome(o.name)}
+                style={on ? { backgroundColor: look.color, color: inkOn(look.color) } : undefined}
+                className={cn(
+                  "flex h-10 min-w-0 flex-1 items-center justify-center gap-2 truncate rounded-(--g-r-lg) px-3 text-[13.5px] font-semibold",
+                  PRESS,
+                  !on && "bg-foreground/[0.05] text-g-2 ring-1 ring-border/60 hover:text-g-1",
+                )}
+              >
+                <span className="truncate">{o.name}</span>
+                <span className={cn("tabular-nums", on ? "opacity-85" : "text-g-4")}>{cents(o.price)}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <label
+          htmlFor={`${id}-amount`}
+          className={cn(
+            "flex h-9 w-28 items-center gap-1 rounded-(--g-r-lg) bg-background px-2.5 ring-1 ring-border/70 focus-within:ring-ring/60",
+            amount && !valid && "ring-(--g-danger)/60",
+          )}
+        >
+          <span className="text-[14px] text-g-3">$</span>
+          <input
+            id={`${id}-amount`}
+            inputMode="decimal"
+            aria-label="Amount in dollars"
+            value={amount}
+            onChange={(e) => {
+              setAmount(e.target.value.replace(/[^\d.]/g, ""))
+              setConfirmLive(false)
+            }}
+            className="w-full min-w-0 bg-transparent text-[14px] font-medium text-g-1 tabular-nums outline-hidden"
+          />
+        </label>
+        {AMOUNTS.map((a) => (
+          <button
+            key={a}
+            type="button"
+            onClick={() => {
+              setAmount(String(a))
+              setConfirmLive(false)
+            }}
+            className={cn(
+              "h-8 rounded-full px-2.5 text-[12.5px] tabular-nums outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
+              usd === a ? "bg-(--g-accent-soft) text-(--g-accent-text)" : "bg-foreground/[0.05] text-g-2 hover:bg-foreground/[0.08]",
+            )}
+          >
+            ${a}
+          </button>
+        ))}
+      </div>
+      {valid && price > 0 && price < 1 ? (
+        <BetCheck market={market} outcome={outcome} price={price} usd={usd} endDate={endDate} />
+      ) : (
+        <p className="text-[12.5px] text-g-3">From $1 to $10,000.</p>
+      )}
+      {needsAccount && !canLive && (
+        <p className="text-[12.5px] text-g-2">
+          Live bets use your own Polymarket account.{" "}
+          <Link href="/apps/polymarket" className="text-primary hover:underline">
+            Connect it in Apps → Polymarket
+          </Link>
+          ; paper bets work now.
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {confirmLive && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmLive(false)}>
+            Keep it on paper
+          </Button>
+        )}
+        <Button type="submit" size="sm" variant="secondary" disabled={!valid || place.isPending}>
+          {place.isPending && place.variables?.paper ? <Spinner data-icon="inline-start" /> : <FlaskConicalIcon data-icon="inline-start" />}
+          Paper {valid ? money(usd) : ""}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          disabled={!valid || place.isPending}
+          onClick={live}
+          style={{ backgroundColor: YES, color: "#fff" }}
+          className="hover:brightness-110"
+        >
+          {place.isPending && place.variables && !place.variables.paper ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <CircleDollarSignIcon data-icon="inline-start" />
+          )}
+          {confirmLive ? `Confirm ${money(usd)} live` : `Live ${valid ? money(usd) : ""}`}
+        </Button>
+      </div>
+      {place.error && (
+        <p role="alert" className="text-[12px] text-(--g-danger)">
+          {errorInfo(place.error).message}
+        </p>
+      )}
+    </form>
+  )
 }
 
 const MARKETS_SHOWN = 5
 
-export function OddsCard({ odds }: { odds: OddsAnswer }) {
+const CATEGORY_WORDS: Record<string, string> = {
+  sports: "sports",
+  crypto: "crypto",
+  politics: "politics",
+  tech: "tech",
+  commodities: "commodities",
+  weather: "weather",
+}
+
+export function OddsCard({ odds, card }: { odds: OddsAnswer; card?: CardRef }) {
+  const [picked, setPicked] = React.useState<Picked | null>(null)
+  const pick = (p: Picked) =>
+    setPicked((now) => (now?.marketId === p.marketId && now.outcome === p.outcome ? null : p))
+  const venueName = odds.venueName ?? "Polymarket"
+  const title = odds.query
+    ? `${venueName} · ${odds.query}`
+    : odds.category
+      ? `${venueName} · ${CATEGORY_WORDS[odds.category] ?? odds.category}, most traded today`
+      : `${venueName} · most traded today`
   return (
     <Panel
       venue={odds.venue}
-      title={odds.query ? `${odds.venueName ?? "Polymarket"} · ${odds.query}` : `${odds.venueName ?? "Polymarket"} · most traded today`}
+      title={title}
       footer={
         <>
-          <span>Odds are what traders pay, not facts</span>
-          <FooterLink href={`/apps/${odds.venue}`}>Paper bets</FooterLink>
+          <span>{card ? "Tap a chance to bet on it" : "Odds are what traders pay, not facts"}</span>
+          <PanelLink kind="bets" href="/apps/prediction_bets">
+            Bets
+          </PanelLink>
         </>
       }
     >
@@ -187,31 +751,64 @@ export function OddsCard({ odds }: { odds: OddsAnswer }) {
       ) : (
         <ul className="divide-y divide-border/60">
           {odds.events.map((event) => {
-            const many = event.markets.length > 1
-            const shown = event.markets.slice(0, MARKETS_SHOWN)
+            // A game: who wins it, both sides (its other markets on Polymarket).
+            const game = event.markets[0]?.kind === "moneyline"
+            const many = !game && event.markets.length > 1
+            const shown = game ? event.markets.slice(0, 1) : event.markets.slice(0, MARKETS_SHOWN)
+            const total = event.marketCount ?? event.markets.length
+            const pickedMarket = picked ? shown.find((m) => m.id === picked.marketId) : undefined
             return (
-              <li key={event.id} className="flex flex-col gap-2.5 px-4 py-3.5">
-                <div className="flex items-start justify-between gap-3">
+              <li key={event.id} className="flex flex-col gap-3 px-4 py-3.5">
+                <div className="flex flex-col gap-0.5">
                   <a
                     href={event.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-w-0 text-[14px] leading-5 font-medium text-g-1 hover:underline"
+                    className="min-w-0 text-[14.5px] leading-5 font-medium text-g-1 hover:underline"
                   >
                     {event.title}
                   </a>
+                  <span className="flex flex-wrap gap-x-2 text-[12px] text-g-3 tabular-nums">
+                    {event.endDate && <span>Decided by {dateText(event.endDate)}</span>}
+                    <span>{compactUsd(event.volume24hUsd)} traded today</span>
+                    <span>{compactUsd(event.volumeUsd)} in all</span>
+                  </span>
                 </div>
-                <div className="flex flex-col gap-1.5">
-                  {shown.map((m, i) => (
-                    <MarketOdds key={m.id} market={m} many={many} lead={i === 0} />
+                <div className="flex flex-col gap-2.5">
+                  {shown.map((m) => (
+                    <MarketOutcomes
+                      key={m.id}
+                      market={m}
+                      many={many}
+                      teams={event.teams}
+                      picked={picked}
+                      onPick={card ? pick : undefined}
+                    />
                   ))}
                 </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-g-3 tabular-nums">
-                  <span>{compactUsd(event.volume24hUsd)} traded today</span>
-                  <span>{compactUsd(event.volumeUsd)} in all</span>
-                  {event.endDate && <span>Decided by {dateText(event.endDate)}</span>}
-                  {event.markets.length > MARKETS_SHOWN && <span>+{event.markets.length - MARKETS_SHOWN} more</span>}
-                </div>
+                {card && pickedMarket && picked && (
+                  <BetTicket
+                    key={pickedMarket.id}
+                    card={card}
+                    market={pickedMarket}
+                    outcome={picked.outcome}
+                    teams={event.teams}
+                    endDate={event.endDate}
+                    onOutcome={(outcome) => setPicked({ marketId: pickedMarket.id, outcome })}
+                    onClose={() => setPicked(null)}
+                  />
+                )}
+                {total > shown.length && (
+                  <a
+                    href={event.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1 self-start rounded-full bg-foreground/[0.04] px-2.5 py-1 text-[12px] text-g-3 ring-1 ring-border/60 transition-colors hover:text-g-1"
+                  >
+                    {total} markets
+                    <ArrowUpRightIcon className="size-3" />
+                  </a>
+                )}
               </li>
             )
           })}
@@ -247,8 +844,9 @@ function OddsChart({ history }: { history: { timestamp: number; price: number }[
 
 const RANGE_WORDS: Record<string, string> = { "1d": "today", "1w": "this week", "1m": "this month", max: "since it opened" }
 
-export function PredictionMarketCard({ answer }: { answer: PredictionMarketAnswer }) {
+export function PredictionMarketCard({ answer, card }: { answer: PredictionMarketAnswer; card?: CardRef }) {
   const { market, history } = answer
+  const [picked, setPicked] = React.useState<Picked | null>(null)
   const first = history[0]?.price
   const last = history.at(-1)?.price
   const move = first !== undefined && last !== undefined ? last - first : null
@@ -268,11 +866,26 @@ export function PredictionMarketCard({ answer }: { answer: PredictionMarketAnswe
     >
       <div className="flex flex-col gap-3 px-4 py-3.5">
         <p className="text-[14px] leading-5 font-medium text-g-1">{market.question}</p>
-        <div className="flex flex-col gap-1.5">
-          {market.outcomes.map((o) => (
-            <OddsBar key={o.name} name={o.name} price={o.price} lead={o.name === answer.outcome} />
-          ))}
-        </div>
+        <MarketOutcomes
+          market={market}
+          many={false}
+          picked={picked}
+          onPick={
+            card
+              ? (p) => setPicked((now) => (now?.outcome === p.outcome ? null : p))
+              : undefined
+          }
+        />
+        {card && picked && (
+          <BetTicket
+            card={card}
+            market={market}
+            outcome={picked.outcome}
+            endDate={market.endDate}
+            onOutcome={(outcome) => setPicked({ marketId: market.id, outcome })}
+            onClose={() => setPicked(null)}
+          />
+        )}
         {history.length > 1 && (
           <div className="flex flex-col gap-1">
             <div className="flex items-baseline justify-between gap-2 text-[12px] text-g-3">
@@ -317,19 +930,22 @@ function PositionLine({ p }: { p: PredictionPosition }) {
   )
 }
 
-function usePaperSell() {
+function useSell() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   return useMutation(
     trpc.polymarket.sell.mutationOptions({
-      onSettled: () => queryClient.invalidateQueries(trpc.polymarket.positions.queryFilter()),
+      onSettled: async () => {
+        await queryClient.invalidateQueries(trpc.polymarket.positions.queryFilter())
+        await queryClient.invalidateQueries(trpc.polymarket.account.queryFilter())
+      },
     }),
   )
 }
 
-/** A paper position as a row: its question, outcome, numbers and result, and selling it while open. */
+/** A position as a row: its question, outcome, numbers and result, and selling it while open (paper or live). */
 export function PredictionPositionRow({ position: p }: { position: PredictionPosition }) {
-  const sell = usePaperSell()
+  const sell = useSell()
   const [confirm, setConfirm] = React.useState(false)
   const error = sell.error ? errorInfo(sell.error).message : null
   const sold = sell.data?.position
@@ -347,6 +963,7 @@ export function PredictionPositionRow({ position: p }: { position: PredictionPos
           {shown.outcome}
           {shown.price !== null && shown.status === "open" ? ` · ${chanceText(shown.price)}` : ""}
         </span>
+        {!shown.paper && <ModeBadge paper={false} />}
         <PositionLine p={shown} />
         {shown.status === "open" && (
           <span className="ml-auto flex items-center gap-1.5">
@@ -362,7 +979,7 @@ export function PredictionPositionRow({ position: p }: { position: PredictionPos
               onClick={() => (confirm ? sell.mutate({ id: p.id }) : setConfirm(true))}
             >
               {sell.isPending && <Spinner data-icon="inline-start" />}
-              {confirm ? "Sell at the bids" : "Sell"}
+              {confirm ? (shown.paper ? "Sell at the bids" : "Sell at market") : "Sell"}
             </Button>
           </span>
         )}
@@ -372,25 +989,28 @@ export function PredictionPositionRow({ position: p }: { position: PredictionPos
   )
 }
 
-export function PaperBetCard({ bet }: { bet: PaperBetAnswer }) {
+export function BetCard({ bet }: { bet: BetAnswer }) {
   const p = bet.position
+  const kind = bet.paper ? "Paper bet" : "Bet"
   const title =
     p.status === "open"
       ? bet.addedTo
-        ? "Added to a paper bet"
-        : "Paper bet placed"
+        ? `Added to a ${kind.toLowerCase()}`
+        : `${kind} placed`
       : p.status === "sold"
-        ? "Paper bet sold"
-        : "Paper bet decided"
+        ? `${kind} sold`
+        : `${kind} decided`
   return (
     <Panel
       venue={bet.venue}
       title={title}
-      aside={<PaperBadge />}
+      aside={<ModeBadge paper={bet.paper} />}
       footer={
         <>
-          <span>No money moved</span>
-          <FooterLink href={`/apps/${bet.venue}`}>Paper bets</FooterLink>
+          <span>{bet.paper ? "No money moved" : "Paid in pUSD from your Polymarket account"}</span>
+          <PanelLink kind="bets" href="/apps/prediction_bets">
+            All bets
+          </PanelLink>
         </>
       }
     >
@@ -415,22 +1035,25 @@ export function PaperBetCard({ bet }: { bet: PaperBetAnswer }) {
   )
 }
 
-export function PaperPositionsCard({ positions }: { positions: PaperPositionsAnswer }) {
+export function PositionsCard({ positions }: { positions: PositionsAnswer }) {
   const all = [...positions.open, ...positions.closed.slice(0, 5)]
+  const onlyPaper = all.length > 0 && all.every((p) => p.paper)
   return (
     <Panel
       venue={positions.venue}
-      title={`${positions.venueName ?? "Polymarket"} · paper bets`}
-      aside={<PaperBadge />}
+      title={`${positions.venueName ?? "Polymarket"} · ${onlyPaper ? "paper bets" : "bets"}`}
+      aside={onlyPaper ? <ModeBadge paper /> : undefined}
       footer={
         <>
           <span>{positions.open.length} open</span>
-          <FooterLink href={`/apps/${positions.venue}`}>All paper bets</FooterLink>
+          <PanelLink kind="bets" href="/apps/prediction_bets">
+            All bets
+          </PanelLink>
         </>
       }
     >
       {all.length === 0 ? (
-        <p className="px-4 py-5 text-[13px] text-g-3">No paper bets yet.</p>
+        <p className="px-4 py-5 text-[13px] text-g-3">No bets yet.</p>
       ) : (
         <ul className="divide-y divide-border/60">
           {all.map((p) => (

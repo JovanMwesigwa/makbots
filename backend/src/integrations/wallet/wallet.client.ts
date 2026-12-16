@@ -14,6 +14,11 @@ import { IntegrationApiError } from '../integration-tools.js';
 import { COW_CHAIN_IDS, COW_SETTLEMENT } from '../cow/cow-network.js';
 import { HYPERLIQUID_SIGNING } from '../hyperliquid/hyperliquid-network.js';
 import {
+  CLOB_AUTH,
+  POLYMARKET_CHAIN_ID,
+  POLYMARKET_EXCHANGES,
+} from '../polymarket/polymarket-network.js';
+import {
   cardNetwork,
   type DepositNetworkKey,
   SOLANA,
@@ -82,7 +87,7 @@ const USDC_PAYS = {
  * takes only `eq` on the signing domain's chainId). 5: Hyperliquid's
  * account actions (approving makbots' trading key, withdrawals).
  */
-const POLICY_VERSION = 5;
+const POLICY_VERSION = 6;
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 export const USDC_DECIMALS = 6;
@@ -121,20 +126,21 @@ export class Wallets {
   async connect(userId: string, appId: string, appSecret: string) {
     const privy = client(appId, appSecret);
     const externalId = `makbots-${userId}`;
+    const depositWallet = await this.polymarketWalletOf(userId);
     const wallet = await this.keysCall(async () => {
       for await (const found of privy
         .wallets()
         .list({ external_id: externalId, chain_type: 'ethereum' })) {
-        await privy
-          .wallets()
-          .update(found.id, { policy_ids: [(await policyIn(privy)).id] });
+        await privy.wallets().update(found.id, {
+          policy_ids: [(await policyIn(privy, depositWallet)).id],
+        });
         return found;
       }
       return privy.wallets().create({
         chain_type: 'ethereum',
         external_id: externalId,
         display_name: 'makbots',
-        policy_ids: [(await policyIn(privy)).id],
+        policy_ids: [(await policyIn(privy, depositWallet)).id],
         // Two clicks on "Connect" make one wallet.
         idempotency_key: `makbots-wallet-${userId}`,
       });
@@ -628,6 +634,23 @@ export class Wallets {
     return signed.signature as `0x${string}`;
   }
 
+  /**
+   * Puts the policy on the wallet again, now: after the user's Polymarket
+   * Deposit Wallet is made, so the wallet may sign its batches.
+   */
+  async refreshPolicy(userId: string) {
+    await this.applyPolicy(userId);
+  }
+
+  /** The user's Polymarket Deposit Wallet, if they have one: its batches are signed by this wallet. */
+  private async polymarketWalletOf(userId: string) {
+    const account = await this.prisma.polymarketAccount.findUnique({
+      where: { userId },
+      select: { depositWallet: true },
+    });
+    return account?.depositWallet ?? undefined;
+  }
+
   /** Brings the wallet's policy up to date if it's older than makbots' (POLICY_VERSION). */
   private async policyCurrent(userId: string) {
     const { policyVersion } = (await this.row(userId))
@@ -642,8 +665,11 @@ export class Wallets {
     call: <T>(run: () => Promise<T>) => Promise<T> = (run) => this.call(run),
   ) {
     const { privy, id } = await this.walletOf(userId);
+    const depositWallet = await this.polymarketWalletOf(userId);
     await call(async () =>
-      privy.wallets().update(id, { policy_ids: [(await policyIn(privy)).id] }),
+      privy.wallets().update(id, {
+        policy_ids: [(await policyIn(privy, depositWallet)).id],
+      }),
     );
     // Read again: what else is in settings may have changed meanwhile.
     const row = await this.row(userId);
@@ -811,12 +837,86 @@ async function walletIn(
 
 const POLICY_NAME = 'makbots: its networks only';
 
+/** A typed-data rule for one verifying contract on one network, per spelling of the address. */
+const typedDataRules = (label: string, contract: string, chainId: number) =>
+  [contract, contract.toLowerCase()].map((spelled, i) => ({
+    // Privy takes rule names under 50 characters.
+    name: `${label}${i ? ' (lowercase)' : ''}`.slice(0, 49),
+    method: 'eth_signTypedData_v4' as const,
+    action: 'ALLOW' as const,
+    conditions: [
+      {
+        field_source: 'ethereum_typed_data_domain' as const,
+        field: 'verifyingContract' as const,
+        operator: 'eq' as const,
+        value: spelled,
+      },
+      {
+        field_source: 'ethereum_typed_data_domain' as const,
+        field: 'chainId' as const,
+        operator: 'eq' as const,
+        value: String(chainId),
+      },
+    ],
+  }));
+
+/**
+ * Polymarket, on Polygon: signing in to its order book (a fixed message),
+ * orders to its exchanges, and the user's Deposit Wallet's batches (its
+ * gasless setup: the exchanges' allowances, redeeming won shares), once
+ * it exists.
+ */
+function polymarketRules(depositWallet?: string) {
+  return [
+    {
+      name: 'Polymarket sign-in',
+      method: 'eth_signTypedData_v4' as const,
+      action: 'ALLOW' as const,
+      conditions: [
+        {
+          field_source: 'ethereum_typed_data_domain' as const,
+          field: 'chainId' as const,
+          operator: 'eq' as const,
+          value: String(POLYMARKET_CHAIN_ID),
+        },
+        {
+          field_source: 'ethereum_typed_data_message' as const,
+          typed_data: {
+            types: CLOB_AUTH.types as unknown as Record<
+              string,
+              { name: string; type: string }[]
+            >,
+            primary_type: CLOB_AUTH.primaryType,
+          },
+          field: 'message',
+          operator: 'eq' as const,
+          value: CLOB_AUTH.message,
+        },
+      ],
+    },
+    ...POLYMARKET_EXCHANGES.flatMap((exchange, i) =>
+      typedDataRules(
+        `Polymarket orders, exchange ${i + 1}`,
+        exchange,
+        POLYMARKET_CHAIN_ID,
+      ),
+    ),
+    ...(depositWallet
+      ? typedDataRules(
+          'Polymarket Deposit Wallet',
+          depositWallet,
+          POLYMARKET_CHAIN_ID,
+        )
+      : []),
+  ];
+}
+
 /**
  * The wallet's policy in the user's app: it may send only on makbots'
  * networks. One per app, kept up to date: found again by its name and its
  * networks updated (connecting again, or new keys), else made.
  */
-async function policyIn(privy: PrivyClient) {
+async function policyIn(privy: PrivyClient, depositWallet?: string) {
   const rules = [
     {
       name: "Send only on makbots' networks",
@@ -894,6 +994,7 @@ async function policyIn(privy: PrivyClient) {
         },
       ],
     },
+    ...polymarketRules(depositWallet),
   ];
   for await (const found of privy.policies().list())
     if (found.name === POLICY_NAME && found.chain_type === 'ethereum')

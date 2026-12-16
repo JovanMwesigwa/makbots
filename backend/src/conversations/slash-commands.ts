@@ -3,7 +3,7 @@
  * lib/slash-commands.tsx lists the same ones): a message starting with one
  * is sent as typed ("/deposit base"), and the agent's instructions say
  * what each means, so it does it straight away with its tools. Shortcuts
- * that only open something in the app (/orders, /positions, /strategies, /playbooks) never reach
+ * that only open something in the app (/orders, /positions, /strategies, /bets, /playbooks) never reach
  * the agent.
  */
 export const SLASH_COMMANDS: { usage: string; does: string }[] = [
@@ -70,8 +70,8 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: 'set up a strategy on Hyperliquid (hyperliquid_create_strategy): when the price gets there, open that position. "trail 2%" is trailPercent; "paper" fills it on paper. Read your trading rules first (hyperliquid_account) unless it\'s paper; anything they require that is missing, ask for in one line.',
   },
   {
-    usage: '/odds [topic]',
-    does: 'find prediction markets on Polymarket about that topic, or the most traded today with none (polymarket_search), shown as cards. Then a line or two: what the market expects and what stands out, as "the market gives it 62%", never as a fact.',
+    usage: '/odds [category] [how many] [topic]',
+    does: 'show prediction markets on Polymarket as cards the user can bet on from (polymarket_search). A category (sports, crypto, politics, tech, commodities or weather) lists the most traded today in it (category), a number from 1 to 10 is how many (limit: 10 when a category is given without one), any other words are the topic (query); nothing: the most traded today. Then a line or two: what the market expects and what stands out, as "the market gives it 62%", never as a fact.',
   },
   {
     usage: '/schedule <what> <when>',

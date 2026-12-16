@@ -87,9 +87,11 @@ class FakePolymarketApi {
       },
     ];
   }
-  async trending() {
+  trending(limit: number, tag?: string) {
+    this.trendingAsked.push({ limit, tag });
     return this.search('');
   }
+  trendingAsked: { limit: number; tag?: string }[] = [];
   async market(id: string) {
     if (id === market.id) return market;
     if (id === hold.id) return hold;
@@ -353,6 +355,62 @@ describe('Polymarket read-only and paper (e2e)', () => {
       bestBid: 0.59,
       bestAsk: 0.61,
     });
+  });
+
+  it("lists a category's busiest markets, and bets on paper from the card for the agent whose card it is", async () => {
+    const me = await account('pm-card');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 's-2',
+            name: 'polymarket_search',
+            input: { category: 'sports', limit: 10 },
+          },
+        ],
+      },
+      'Here are the busiest sports markets.',
+    ];
+    await c.send(id, '/odds sports');
+    const [, reply] = await c.settled(id, 2);
+    expect(output(reply, 'polymarket_search')).toMatchObject({
+      category: 'sports',
+      query: null,
+    });
+    expect(api.trendingAsked.at(-1)).toEqual({ limit: 15, tag: 'sports' });
+
+    const bet = (body: Record<string, unknown>) =>
+      http()
+        .post('/integrations/polymarket/bets')
+        .auth(me.token, { type: 'bearer' })
+        .send({
+          messageId: reply.id,
+          toolCallId: 's-2',
+          marketId: '101',
+          outcome: 'Yes',
+          amountUsd: 5,
+          paper: true,
+          ...body,
+        });
+    const { body: placed } = await bet({}).expect(200);
+    expect(placed).toMatchObject({
+      venue: 'polymarket',
+      paper: true,
+      addedTo: false,
+      fill: { usd: 5 },
+      position: { outcome: 'Yes', agentId: me.agentId, costUsd: 5 },
+    });
+    // Only what the card showed: another market, an outcome it hasn't, another card.
+    await bet({ marketId: '999' }).expect(404);
+    await bet({ outcome: 'Maybe' }).expect(400);
+    await bet({ toolCallId: 'nope' }).expect(404);
+    const { body: positions } = await http()
+      .get('/integrations/polymarket/positions')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(positions.open).toHaveLength(1);
   });
 
   it('fills a paper bet through the real book, adds to it, and settles it once when decided', async () => {

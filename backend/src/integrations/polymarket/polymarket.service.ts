@@ -22,6 +22,16 @@ export const POLYMARKET_SETTLE = 'polymarket/settle.check';
 
 /** The smallest and largest paper bet, in USD. */
 export const MIN_BET_USD = 1;
+/** Polymarket's categories (tag slugs) /odds and polymarket_search can list. */
+export const PREDICTION_CATEGORIES = [
+  'sports',
+  'crypto',
+  'politics',
+  'tech',
+  'commodities',
+  'weather',
+] as const;
+export type PredictionCategory = (typeof PREDICTION_CATEGORIES)[number];
 export const MAX_BET_USD = 10_000;
 /** How often open paper positions are checked for a decided market. */
 const SETTLE_EVERY_MS = 15 * 60_000;
@@ -60,6 +70,8 @@ export class PolymarketSettleQueue {
 /** A position as agents and the app see it, with its value now. */
 export interface PositionView {
   id: string;
+  /** The agent it's for: who placed it, or whose card it was placed from. */
+  agentId: string;
   marketId: string;
   question: string;
   url: string;
@@ -99,10 +111,16 @@ export class Polymarket {
   ) {}
 
   /** Open events about a topic (or the most traded today, with no topic), with their markets' odds. */
-  async search(query: string | undefined, limit: number) {
+  /** Open events about a topic, or the most traded today (in a category, if given). */
+  async search(
+    query: string | undefined,
+    limit: number,
+    category?: PredictionCategory,
+  ) {
     const events = query?.trim()
       ? await this.api.search(query.trim(), limit)
-      : await this.api.trending(limit);
+      : // A few spare: some come back closed or without open markets.
+        await this.api.trending(limit + 5, category);
     return events
       .filter((e) => !e.closed)
       .map((e) => eventOf(e))
@@ -257,7 +275,7 @@ export class Polymarket {
     return { position: this.view(closed, null) };
   }
 
-  /** The user's paper positions (an agent's, when given): open first, then the latest closed. */
+  /** The user's positions, paper and live (an agent's, when given): open first, then the latest closed. */
   async positions(userId: string, agentId?: string) {
     const where = { userId, venue: VENUE, ...(agentId ? { agentId } : {}) };
     const [open, closed] = await Promise.all([
@@ -328,9 +346,9 @@ export class Polymarket {
         'A position id is a UUID, as polymarket_positions gives it.',
       );
     const position = await this.prisma.predictionPosition.findFirst({
-      where: { id, userId, venue: VENUE },
+      where: { id, userId, venue: VENUE, paper: true },
     });
-    if (!position) throw new NotFoundException('No such position');
+    if (!position) throw new NotFoundException('No such paper position');
     if (position.status !== 'open')
       throw new ToolInputError('That position is already closed.');
     return position;
@@ -381,6 +399,7 @@ export class Polymarket {
     const value = price === null ? null : round(shares * price, 2);
     return {
       id: p.id,
+      agentId: p.agentId,
       marketId: p.marketId,
       question: p.question,
       url: marketLink(p.slug),
@@ -413,36 +432,5 @@ export class Polymarket {
     f: { usd: number; shares: number; avgPrice: number },
   ) {
     return `${dollars(f.usd)} on ${outcome}: ${round(f.shares, 2)} shares at ${chance(f.avgPrice)} each (pays ${dollars(f.shares)} if ${outcome} wins)`;
-  }
-}
-
-/** The Inngest function (served at /api/inngest): sleeps until due, settles, plans the next. */
-@Injectable()
-export class PolymarketSettleFunction {
-  readonly fn;
-
-  constructor(polymarket: Polymarket, queue: PolymarketSettleQueue) {
-    this.fn = inngest.createFunction(
-      {
-        id: 'polymarket-settle',
-        name: 'Polymarket paper settle',
-        triggers: [{ event: POLYMARKET_SETTLE }],
-        // One chain per user: planning twice makes one run.
-        concurrency: { key: 'event.data.userId', limit: 1 },
-        retries: 1,
-      },
-      async ({ event, step }) => {
-        const due = event.data as SettleCheck;
-        await step.sleepUntil('wait-until-due', new Date(due.at));
-        const next = await step.run('settle', () =>
-          polymarket.settle(due.userId),
-        );
-        if (next)
-          await step.run('plan-next', () =>
-            queue.plan({ userId: due.userId, at: next }),
-          );
-        return { next };
-      },
-    );
   }
 }

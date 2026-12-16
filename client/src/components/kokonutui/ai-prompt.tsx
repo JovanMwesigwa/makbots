@@ -266,7 +266,7 @@ function CommandMenu({
   const active = commands[activeIndex]
   return (
     <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10" {...fade}>
-      <div aria-label={label} className="max-h-72 overflow-y-auto" id={id} ref={listRef} role="listbox">
+      <div aria-label={label} className="max-h-72 overflow-x-hidden overflow-y-auto overscroll-contain" id={id} ref={listRef} role="listbox">
         {commands.map((command, i) => (
           <React.Fragment key={command.id}>
           {command.group && command.group !== commands[i - 1]?.group && (
@@ -292,8 +292,17 @@ function CommandMenu({
               {prefix && <span className="text-primary">{prefix}</span>}
               <MatchedLabel label={command.label} query={query ?? ""} />
             </span>
-            {command.hint && <span className="hidden shrink-0 text-xs text-g-4 sm:inline">{command.hint}</span>}
-            {command.description && <span className="ml-auto min-w-0 truncate pl-2 text-xs text-g-3">{command.description}</span>}
+            {/* Long hints and descriptions shorten (…) rather than widen the menu. */}
+            {command.hint && (
+              <span className="hidden min-w-0 shrink-[2] truncate text-xs text-g-4 sm:inline" title={command.hint}>
+                {command.hint}
+              </span>
+            )}
+            {command.description && (
+              <span className="ml-auto min-w-0 shrink truncate pl-2 text-xs text-g-3" title={command.description}>
+                {command.description}
+              </span>
+            )}
           </div>
           </React.Fragment>
         ))}
@@ -358,7 +367,7 @@ function MentionMenu({
   }, [activeIndex])
   return (
     <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10" {...fade}>
-      <div aria-label="Members" className="max-h-64 overflow-y-auto" id={id} ref={listRef} role="listbox">
+      <div aria-label="Members" className="max-h-64 overflow-x-hidden overflow-y-auto overscroll-contain" id={id} ref={listRef} role="listbox">
         {people.map((person, i) => (
           <div
             aria-selected={i === activeIndex}

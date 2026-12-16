@@ -27,6 +27,13 @@ import {
   TrendingDownIcon,
   TrendingUpIcon,
   WalletIcon,
+  BitcoinIcon,
+  CloudSunIcon,
+  CpuIcon,
+  GemIcon,
+  LandmarkIcon,
+  TicketIcon,
+  TrophyIcon,
   ZapIcon,
 } from "lucide-react"
 
@@ -57,6 +64,7 @@ export interface SlashActions {
   showOrders: () => void
   showPositions: () => void
   showStrategies: () => void
+  showBets: () => void
   showPlaybooks: () => void
   showMemory: () => void
 }
@@ -81,7 +89,18 @@ const marketOptions: PromptCommand[] = MARKETS.map(([id, label]) => ({
 
 const WALLET = "Wallet"
 const TRADING = "Trading"
+const PREDICTIONS = "Prediction markets"
 const AGENT = "This agent"
+
+/** Polymarket's categories for /odds: the most traded today in each (the backend's PREDICTION_CATEGORIES). */
+const ODDS_CATEGORIES: PromptCommand[] = [
+  { id: "sports", label: "sports", description: "Games and matches", icon: <TrophyIcon /> },
+  { id: "crypto", label: "crypto", description: "Bitcoin, Ether and other coins' prices", icon: <BitcoinIcon /> },
+  { id: "politics", label: "politics", description: "Elections, leaders and policy", icon: <LandmarkIcon /> },
+  { id: "tech", label: "tech", description: "AI, companies and launches", icon: <CpuIcon /> },
+  { id: "commodities", label: "commodities", description: "Gold, oil and other commodities", icon: <GemIcon /> },
+  { id: "weather", label: "weather", description: "Temperatures in cities around the world", icon: <CloudSunIcon /> },
+].map((c) => ({ ...c, hint: "[1-10]", example: `/odds ${c.label} 10`, group: "Categories" }))
 
 const CATEGORIES: Record<string, string> = {
   crypto: "Crypto",
@@ -217,15 +236,6 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       group: TRADING,
     },
     {
-      id: "odds",
-      label: "odds",
-      hint: "[topic]",
-      description: "Prediction markets on Polymarket: what the market expects",
-      example: "/odds fed rates",
-      icon: <VoteIcon />,
-      group: TRADING,
-    },
-    {
       id: "book",
       label: "book",
       hint: "<market>",
@@ -305,6 +315,24 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       group: TRADING,
     },
     {
+      id: "odds",
+      label: "odds",
+      hint: "[category] [1-10] or [topic]",
+      description: "Prediction markets on Polymarket, to bet on from the card",
+      example: "/odds sports 5",
+      icon: <VoteIcon />,
+      options: ODDS_CATEGORIES,
+      group: PREDICTIONS,
+    },
+    {
+      id: "bets",
+      label: "bets",
+      description: "Show this agent's bets, paper and live",
+      icon: <TicketIcon />,
+      run: actions.showBets,
+      group: PREDICTIONS,
+    },
+    {
       id: "schedule",
       label: "schedule",
       hint: "<what> <when>",
@@ -340,7 +368,7 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
   ]
 }
 
-const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showStrategies() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
+const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showStrategies() {}, showBets() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
 
 /** How long the "/command" a sent message starts with is ("/balance" of "/balance base"); 0 if none. */
 export function slashPrefixLength(text: string): number {
