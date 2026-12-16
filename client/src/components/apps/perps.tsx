@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ActivityIcon,
@@ -55,7 +56,6 @@ import type {
   PerpOrder,
   PerpPosition,
   PerpsRules,
-  PerpsStrategy,
 } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
@@ -86,13 +86,13 @@ import {
 } from "@/components/ui/combobox"
 
 /** How often the account is read again while it's on screen. */
-const REFRESH_MS = 15_000
+export const REFRESH_MS = 15_000
 
 const usdFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
 /** "$1,234.56", or "-$12.00". */
 export const money = (n: number) => usdFormat.format(n)
 /** A signed amount: "+$12.40", "-$3.10". */
-const signed = (n: number) => `${n > 0 ? "+" : ""}${money(n)}`
+export const signed = (n: number) => `${n > 0 ? "+" : ""}${money(n)}`
 /** A price with the digits it has: "$97,123", "$2,650.5", "$0.01234". */
 export const price = (n: number) => `$${n.toLocaleString("en-US", { maximumSignificantDigits: 6 })}`
 /** What the market is called, without its exchange: "GOLD" for "xyz:GOLD". */
@@ -730,6 +730,10 @@ export function PerpsCenter({ connected }: { connected: boolean }) {
                 <ArrowUpRightIcon data-icon="inline-start" />
                 Hyperliquid
               </Button>
+              <Button size="sm" variant="ghost" nativeButton={false} render={<Link href="/apps/trading_strategies" />}>
+                <ZapIcon data-icon="inline-start" />
+                Strategies
+              </Button>
               <NewPositionButton available={data.withdrawable} />
             </div>
           )}
@@ -758,136 +762,8 @@ export function PerpsCenter({ connected }: { connected: boolean }) {
           </>
         )}
       </section>
-      {connected && <StrategiesSection />}
       {connected && <PerpsRulesSection />}
     </>
-  )
-}
-
-const STRATEGY_STATUS: Record<PerpsStrategy["status"], { label: string; tone: string }> = {
-  active: { label: "Waiting", tone: "working" },
-  firing: { label: "Firing", tone: "working" },
-  open: { label: "Open", tone: "ready" },
-  done: { label: "Done", tone: "done" },
-  failed: { label: "Failed", tone: "needs" },
-  cancelled: { label: "Cancelled", tone: "paused" },
-  expired: { label: "Expired", tone: "paused" },
-}
-
-/** A strategy's status as a pill. */
-export function StrategyStatus({ status }: { status: PerpsStrategy["status"] }) {
-  const s = STRATEGY_STATUS[status] ?? STRATEGY_STATUS.done
-  return (
-    <span
-      className="inline-flex h-5.5 shrink-0 items-center gap-1.5 rounded-full px-2 t-caption"
-      style={{ background: `var(--g-st-${s.tone}-soft)`, color: `var(--g-st-${s.tone}-text)` }}
-    >
-      <span className="size-1.5 rounded-full" style={{ background: `var(--g-st-${s.tone})` }} />
-      {s.label}
-    </span>
-  )
-}
-
-/** A strategy in one line: when it fires and what it opens. */
-export function strategyLine(s: PerpsStrategy) {
-  return [
-    `${s.side === "long" ? "Long" : "Short"} ${money(s.sizeUsd)} at ${s.leverage}x when ${s.trigger === "above" ? "≥" : "≤"} ${price(s.triggerPrice)}`,
-    s.stopLoss ? `stop ${price(s.stopLoss)}` : null,
-    s.trailPercent ? `trailing ${s.trailPercent}%` : null,
-    s.takeProfit ? `target ${price(s.takeProfit)}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ")
-}
-
-/** What happened to a strategy, once it has: the fill, the stop now, a paper result, or why it ended. */
-function strategyOutcome(s: PerpsStrategy) {
-  if (s.paper && s.pnlUsd !== null) return `${signed(s.pnlUsd)} on paper, before fees`
-  if (s.status === "open" && s.entryPrice)
-    return `Filled at ${price(s.entryPrice)}${s.currentStop ? ` · stop now ${price(s.currentStop)}` : ""}`
-  if (s.status === "done" && s.entryPrice) return `Filled at ${price(s.entryPrice)}`
-  if (s.status === "failed" && s.note) return s.note
-  if (s.status === "active" && s.expiresAt)
-    return `Until ${new Date(s.expiresAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
-  return null
-}
-
-/** The strategies agents set up: waiting for their price, open, or finished; each one can be cancelled. */
-function StrategiesSection() {
-  const trpc = useTRPC()
-  const queryClient = useQueryClient()
-  const { agents } = useWorkspace()
-  const list = useQuery({ ...trpc.hyperliquid.strategies.queryOptions(), refetchInterval: REFRESH_MS })
-  const cancel = useMutation(
-    trpc.hyperliquid.cancelStrategy.mutationOptions({
-      onSuccess: async () => {
-        await queryClient.invalidateQueries(trpc.hyperliquid.strategies.queryFilter())
-        toast.add({ title: "Strategy cancelled", type: "success" })
-      },
-      onError: (error) => toast.add({ title: "Couldn't cancel it", description: errorInfo(error).message, type: "error" }),
-    }),
-  )
-  const strategies = list.data?.strategies ?? []
-  if (!list.isPending && !strategies.length) return null
-
-  return (
-    <section className="flex flex-col gap-3" aria-labelledby="perps-strategies">
-      <div className="flex min-w-0 flex-col gap-1">
-        <h2 id="perps-strategies" className="t-label text-g-1">
-          Strategies
-        </h2>
-        <p className="t-side text-g-3">
-          Set up by agents: each waits for its price, checked every 15 seconds, and opens within the rules in code.
-          Paper ones place nothing.
-        </p>
-      </div>
-      {list.isPending ? (
-        <Skeleton className="h-20 w-full rounded-(--g-r-xl)" />
-      ) : (
-        <ul className="-mx-2 flex flex-col divide-y divide-border/60">
-          {strategies.map((s) => {
-            const agent = agents.find((a) => a.id === s.agentId)
-            const outcome = strategyOutcome(s)
-            const live = s.status === "active" || s.status === "open"
-            return (
-              <li key={s.id} className="flex items-center gap-3 px-2 py-3">
-                <span
-                  className={cn(
-                    "flex size-8 shrink-0 items-center justify-center rounded-(--g-r-ctl) bg-foreground/[0.05]",
-                    s.side === "long" ? "text-(--g-st-done-text)" : "text-(--g-danger)",
-                  )}
-                >
-                  <ZapIcon className="size-4" />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate t-label text-g-1">{s.market}</span>
-                    {s.paper && (
-                      <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 t-caption text-g-3">Paper</span>
-                    )}
-                    <StrategyStatus status={s.status} />
-                  </span>
-                  <span className="truncate t-meta text-g-2">{strategyLine(s)}</span>
-                  <span className="truncate t-meta text-g-3">
-                    {[agent ? displayName(agent.name) : null, outcome].filter(Boolean).join(" · ")}
-                  </span>
-                </span>
-                {live && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={cancel.isPending && cancel.variables?.id === s.id}
-                    onClick={() => cancel.mutate({ id: s.id })}
-                  >
-                    {s.status === "open" && !s.paper ? "Stop trailing" : "Cancel"}
-                  </Button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
-      )}
-    </section>
   )
 }
 

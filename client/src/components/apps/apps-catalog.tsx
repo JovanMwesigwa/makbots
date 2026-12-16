@@ -1,6 +1,6 @@
 import Image from "next/image"
 import type { IconType } from "react-icons"
-import { LuCalendarClock } from "react-icons/lu"
+import { LuCalendarClock, LuZap } from "react-icons/lu"
 import { FaSlack } from "react-icons/fa"
 import { SiGithub, SiGmail, SiGooglecalendar, SiLinear, SiTelegram } from "react-icons/si"
 
@@ -419,6 +419,19 @@ export const APPS: AppInfo[] = [
     ],
     safeguard: "Each run is a message to the agent from you: anything that needs your approval still asks you first.",
   },
+  {
+    key: "trading_strategies",
+    name: "Trading strategies",
+    description: "Trades that wait for their price: open a position when a market breaks a level or dips to one, live or on paper.",
+    category: "automation",
+    builtIn: true,
+    capabilities: [
+      "Ask an agent for a strategy in words, or with /when",
+      "Stops and take profits placed with it, and trailing stops moved as the price goes",
+      "Paper mode to try a strategy without money; cancel any one here",
+    ],
+    safeguard: "Each opens in code, checked against the agent's trading rules when it fires. On \"Ask me first\" you approve each strategy before it starts.",
+  },
 ]
 
 /**
@@ -494,6 +507,7 @@ const ICONS: Record<string, { color: string } & ({ Icon: IconType; className: st
   textile: { src: "/assets/textile.svg", color: "#5272FF" },
   telegram: { Icon: SiTelegram, className: "text-[#26A5E4]", color: "#26A5E4" },
   schedules: { Icon: LuCalendarClock, className: "text-primary", color: "#8639AC" },
+  trading_strategies: { Icon: LuZap, className: "text-[#D97706]", color: "#D97706" },
   wallet: { src: "/assets/privy.svg", color: "#010110" },
   privy_bridge: { src: "/assets/privy.svg", color: "#010110" },
   relay: { src: "/assets/relay.svg", color: "#4615C8" },

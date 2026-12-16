@@ -209,6 +209,26 @@ function info(payload: Record<string, unknown>) {
       return [
         ['xyz:GOLD', { category: 'commodities', keywords: ['xau', 'bullion'] }],
       ];
+    case 'candleSnapshot': {
+      // An hour's candles rising $10 each, to the price now.
+      const req = payload.req as { coin: string; startTime: number };
+      const now = Number(PRICES[req.coin]);
+      return Array.from({ length: 60 }, (_, i) => {
+        const c = now - (59 - i) * 10;
+        return {
+          t: req.startTime + i * 3_600_000,
+          T: req.startTime + (i + 1) * 3_600_000 - 1,
+          s: req.coin,
+          i: '1h',
+          o: String(c - 10),
+          c: String(c),
+          h: String(c + 20),
+          l: String(c - 30),
+          v: '12.5',
+          n: 100,
+        };
+      });
+    }
     case 'allMids':
       return Object.fromEntries(
         universe[dex].map((m) => [m.name, PRICES[m.name]]),
@@ -853,6 +873,61 @@ describe('Hyperliquid perps (e2e)', () => {
       account: { accountValue: expect.any(Number), positions: [], orders: [] },
       rulesSet: false,
     });
+  });
+
+  it('answers price history as candles with its trend, levels and ATR-sized stops', async () => {
+    const me = await account('hl-candles');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'k-1',
+            name: 'hyperliquid_candles',
+            input: { market: 'btc', count: 60 },
+          },
+        ],
+      },
+      'Trending up.',
+    ];
+    await c.send(id, '/chart BTC');
+    const [, reply] = await c.settled(id, 2);
+    const out = output(reply, 'hyperliquid_candles')!;
+    expect(out).toMatchObject({
+      venue: 'hyperliquid',
+      market: 'BTC',
+      interval: '1h',
+      summary: {
+        close: 100000,
+        trend: 'up',
+        recentHigh: 100020,
+        recentLow: 99780,
+        atr: 50,
+        atrPercent: 0.05,
+        stopForLong: 99925,
+        stopForShort: 100075,
+      },
+    });
+    expect(out.candles).toHaveLength(60);
+    expect((out.candles as { c: number }[]).at(-1)).toMatchObject({
+      c: 100000,
+    });
+
+    // The chart's other intervals, from the app.
+    const { body } = await http()
+      .get('/integrations/hyperliquid/candles?market=BTC&interval=4h&count=60')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(body).toMatchObject({
+      market: 'BTC',
+      interval: '4h',
+      summary: { trend: 'up', atr: 50 },
+    });
+    await http()
+      .get('/integrations/hyperliquid/candles?market=BTC&interval=2m')
+      .auth(me.token, { type: 'bearer' })
+      .expect(400);
   });
 
   it('finds a market on any exchange: named without its exchange, or searched across all of them', async () => {

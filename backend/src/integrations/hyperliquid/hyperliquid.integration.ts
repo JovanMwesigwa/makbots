@@ -21,9 +21,10 @@ export const HYPERLIQUID = {
   permissions: [
     {
       key: 'read',
-      label: 'See markets, your account and positions',
+      label: 'See markets, price history, your account and positions',
       tools: [
         'hyperliquid_markets',
+        'hyperliquid_candles',
         'hyperliquid_order_book',
         'hyperliquid_account',
       ],

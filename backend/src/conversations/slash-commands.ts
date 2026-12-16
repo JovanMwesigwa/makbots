@@ -36,6 +36,10 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: 'show those Hyperliquid perps markets on a card (hyperliquid_markets with markets, e.g. ["BTC","ETH"]; commodities, stocks and FX with their exchange, e.g. "xyz:GOLD"). Then a line or two on what stands out.',
   },
   {
+    usage: '/chart <market> [5m|15m|1h|4h|1d]',
+    does: "show that market's price history as a chart (hyperliquid_candles, 1h unless another interval is given). Then a line or two: the trend, the recent high and low, and how much it normally moves (ATR %).",
+  },
+  {
     usage: '/book <market>',
     does: "show that market's order book on a card (hyperliquid_order_book). Then a line on the spread and where the size sits.",
   },
