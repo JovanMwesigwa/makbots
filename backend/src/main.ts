@@ -10,7 +10,7 @@ import { ScheduleRunFunction } from './schedules/schedule-run.function.js';
 import { TradeOrderCheckFunction } from './trading/trade-order-check.function.js';
 import { PerpsWatchFunction } from './integrations/hyperliquid/perps-watch.js';
 import { PerpsStrategiesFunction } from './integrations/hyperliquid/perps-strategies.js';
-import { PolymarketSettleFunction } from './integrations/polymarket/polymarket.service.js';
+import { PolymarketSettleFunction } from './integrations/polymarket/polymarket-settle.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {

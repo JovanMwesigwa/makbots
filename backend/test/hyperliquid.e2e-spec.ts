@@ -1013,13 +1013,59 @@ describe('Hyperliquid perps (e2e)', () => {
       await prisma.perpsStrategy.count({ where: { userId: me.userId } }),
     ).toBe(1);
 
-    // Live needs the agent's rules; an idea not in the reply, or someone else's, isn't found.
+    // Live from the card: what it needs first (here, nothing: the account has the margin).
+    const idea = {
+      messageId: pick.messageId,
+      toolCallId: pick.toolCallId,
+      ideaId: pick.ideaId,
+    };
+    const plan = await http()
+      .post('/integrations/hyperliquid/ideas/live-plan')
+      .auth(me.token, { type: 'bearer' })
+      .send(idea)
+      .expect(200);
+    expect(plan.body).toMatchObject({
+      wallet: true,
+      ready: true,
+      marginUsd: 52.5,
+    });
+    // Short of margin: not ready, and how to cover it.
+    withdrawable = '10';
+    const short = await http()
+      .post('/integrations/hyperliquid/ideas/live-plan')
+      .auth(me.token, { type: 'bearer' })
+      .send(idea)
+      .expect(200);
+    expect(short.body).toMatchObject({
+      ready: false,
+      marginUsd: 52.5,
+      freeUsd: 10,
+    });
+    expect(short.body.deposit ?? short.body.receive).toMatchObject({
+      amount: '43',
+    });
+    withdrawable = '1000';
+
+    // The user's own tap starts it live without the agent's rules (they limit what it does alone).
     const live = await http()
       .post('/integrations/hyperliquid/ideas/start')
       .auth(me.token, { type: 'bearer' })
       .send({ ...pick, paper: false })
-      .expect(400);
-    expect(live.body.message).toMatch(/rules/i);
+      .expect(200);
+    expect(live.body).toMatchObject({
+      already: false,
+      strategy: { paper: false, status: 'active' },
+    });
+    expect(
+      await prisma.perpsStrategy.findUnique({
+        where: { id: live.body.strategy.id },
+      }),
+    ).toMatchObject({ byUser: true });
+    await prisma.perpsStrategy.deleteMany({
+      where: { id: live.body.strategy.id },
+    });
+
+    // An idea not in the reply, or someone else's, isn't found.
     await http()
       .post('/integrations/hyperliquid/ideas/start')
       .auth(me.token, { type: 'bearer' })
@@ -1113,6 +1159,35 @@ describe('Hyperliquid perps (e2e)', () => {
       already: false,
       strategy: { market: ideas[0].market, paper: true, status: 'active' },
     });
+  });
+
+  it('briefs just the markets named: every setup on them, and their own trends', async () => {
+    const me = await account('hl-opportunities-btc');
+    const c = chat(me.token, me.orgId, me.agentId);
+    const id = randomUUID();
+    answers = [
+      {
+        toolCalls: [
+          {
+            id: 'o-2',
+            name: 'hyperliquid_opportunities',
+            input: { markets: ['btc'] },
+          },
+        ],
+      },
+      'BTC is rising.',
+    ];
+    await c.send(id, '/opportunities perps BTC');
+    const [, reply] = await c.settled(id, 2);
+    const out = output(reply, 'hyperliquid_opportunities')!;
+    expect(out.focus).toEqual(['BTC']);
+    expect((out.scanned as { market: string }[]).map((s) => s.market)).toEqual([
+      'BTC',
+    ]);
+    const ideas = out.ideas as { market: string }[];
+    // Both of BTC's setups, not just its best.
+    expect(ideas.length).toBe(2);
+    expect(ideas.every((i) => i.market === 'BTC')).toBe(true);
   });
 
   it('finds a market on any exchange: named without its exchange, or searched across all of them', async () => {

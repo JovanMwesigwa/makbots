@@ -48,8 +48,10 @@ export interface PromptCommand {
   hint?: string
   /** A command as it might be sent, shown under the menu for the highlighted one. */
   example?: string
-  /** What its first argument can be: a second menu once the command is written. */
+  /** What its first argument can be: a second menu once the command is written. An option's own options come next ("/opportunities perps " → markets). */
   options?: PromptCommand[]
+  /** Its options can be picked again and again ("BTC ETH"), not just once. */
+  many?: boolean
   /** Done here instead of being sent (e.g. opening a panel). */
   run?: () => void
   /** The menu's section it's listed under ("Wallet", "Trading"…), in the order sections first appear. */
@@ -266,7 +268,7 @@ function CommandMenu({
   const active = commands[activeIndex]
   return (
     <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10" {...fade}>
-      <div aria-label={label} className="max-h-72 overflow-y-auto" id={id} ref={listRef} role="listbox">
+      <div aria-label={label} className="max-h-72 overflow-x-hidden overflow-y-auto overscroll-contain" id={id} ref={listRef} role="listbox">
         {commands.map((command, i) => (
           <React.Fragment key={command.id}>
           {command.group && command.group !== commands[i - 1]?.group && (
@@ -292,8 +294,17 @@ function CommandMenu({
               {prefix && <span className="text-primary">{prefix}</span>}
               <MatchedLabel label={command.label} query={query ?? ""} />
             </span>
-            {command.hint && <span className="hidden shrink-0 text-xs text-g-4 sm:inline">{command.hint}</span>}
-            {command.description && <span className="ml-auto min-w-0 truncate pl-2 text-xs text-g-3">{command.description}</span>}
+            {/* Long hints and descriptions shorten (…) rather than widen the menu. */}
+            {command.hint && (
+              <span className="hidden min-w-0 shrink-[2] truncate text-xs text-g-4 sm:inline" title={command.hint}>
+                {command.hint}
+              </span>
+            )}
+            {command.description && (
+              <span className="ml-auto min-w-0 shrink truncate pl-2 text-xs text-g-3" title={command.description}>
+                {command.description}
+              </span>
+            )}
           </div>
           </React.Fragment>
         ))}
@@ -358,7 +369,7 @@ function MentionMenu({
   }, [activeIndex])
   return (
     <div className="absolute inset-x-0 bottom-full z-10 mb-2 rounded-xl bg-popover p-1 shadow-lg ring-1 ring-foreground/10" {...fade}>
-      <div aria-label="Members" className="max-h-64 overflow-y-auto" id={id} ref={listRef} role="listbox">
+      <div aria-label="Members" className="max-h-64 overflow-x-hidden overflow-y-auto overscroll-contain" id={id} ref={listRef} role="listbox">
         {people.map((person, i) => (
           <div
             aria-selected={i === activeIndex}
@@ -707,6 +718,45 @@ function matchOptions(options: PromptCommand[], query: string): PromptCommand[] 
   return found.sort((a, b) => sections.indexOf(a.group ?? "") - sections.indexOf(b.group ?? ""))
 }
 
+/**
+ * The options for the word being typed after a command (caret at the end,
+ * one line): the command's own, then, past each word that picked an
+ * option, that option's (an option of a `many` list keeps the same list).
+ * `prefix` is everything before that word.
+ */
+function optionLevel(
+  command: PromptCommand,
+  value: string,
+): { options: PromptCommand[]; query: string; prefix: string; picked: number } | null {
+  if (!command.options || value.includes("\n")) return null
+  const rest = value.slice(command.label.length + 1)
+  if (!rest.startsWith(" ")) return null
+  const words = rest.slice(1).split(" ")
+  const query = words.pop() ?? ""
+  let level: PromptCommand = command
+  // What's been picked from this level's list so far (a `many` list): not offered again.
+  let picked = new Set<string>()
+  for (const word of words) {
+    if (!word) continue
+    const found = level.options?.find((o) => o.label.toLowerCase() === word.toLowerCase())
+    if (!found) return null
+    if (found.options) {
+      level = found
+      picked = new Set()
+    } else if (level.many) picked.add(found.label)
+    else return null
+  }
+  if (!level.options) return null
+  // After a pick, the list waits for the next one to be typed: Enter sends, it doesn't add another.
+  if (picked.size > 0 && !query) return null
+  return {
+    options: level.options.filter((o) => !picked.has(o.label)),
+    query: query.toLowerCase(),
+    prefix: value.slice(0, value.length - query.length),
+    picked: picked.size,
+  }
+}
+
 /** The command a message starts with, written out in full: "/deposit" or "/deposit base". */
 function commandOf(commands: PromptCommand[], text: string): PromptCommand | null {
   const typed = /^\/(\S+)(?=\s|$)/.exec(text)?.[1].toLowerCase()
@@ -810,12 +860,9 @@ export function AIPrompt({
   const commandLabel = command?.label ?? null
   React.useEffect(() => onCommandChange?.(commandLabel), [commandLabel, onCommandChange])
   // Its first argument being typed, caret at the end: its options' menu.
-  const optionTyped = command?.options && caret === value.length ? /^\/\S+ (\S*)$/.exec(value) : null
-  const optionQuery = optionTyped ? optionTyped[1].toLowerCase() : null
-  const optionMatches =
-    optionQuery === null || !command?.options
-      ? []
-      : matchOptions(command.options, optionQuery)
+  const optionAt = command && caret === value.length ? optionLevel(command, value) : null
+  const optionQuery = optionAt ? optionAt.query : null
+  const optionMatches = optionAt ? matchOptions(optionAt.options, optionAt.query) : []
   const choosingOption = slashMatches.length === 0 && optionMatches.length > 0
   // "@" starting a word, up to the caret, opens the mentions; what follows filters them.
   const mention = slashMatches.length === 0 && !choosingOption && mentions.length > 0 ? /(^|\s)@([^\s@]*)$/.exec(value.slice(0, caret)) : null
@@ -846,7 +893,7 @@ export function AIPrompt({
 
   const pick = (picked: PromptCommand) => {
     if (mentioning) pickMention(picked)
-    else if (choosingOption && command) write(`/${command.label} ${picked.label} `)
+    else if (choosingOption && optionAt) write(`${optionAt.prefix}${picked.label} `)
     else if (picked.run) {
       picked.run()
       write("")

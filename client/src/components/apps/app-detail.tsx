@@ -14,7 +14,7 @@ import { ChainLogo } from "@/components/apps/crypto-logos"
 import { leaveFor, useConnectApp } from "@/components/apps/use-connect-app"
 import { OrdersCenter } from "@/components/apps/orders-center"
 import { PerpsCenter } from "@/components/apps/perps"
-import { PredictionCenter } from "@/components/apps/prediction-center"
+import { BetsCenter, PredictionCenter } from "@/components/apps/prediction-center"
 import { SchedulesCenter } from "@/components/apps/schedules-center"
 import { StrategiesCenter } from "@/components/apps/strategies-center"
 import { SlackSetup } from "@/components/apps/slack-setup"
@@ -254,6 +254,8 @@ export function AppDetail({ appKey }: { appKey: string }) {
             <SchedulesCenter />
           ) : app.key === "trading_strategies" ? (
             <StrategiesCenter />
+          ) : app.key === "prediction_bets" ? (
+            <BetsCenter />
           ) : app.key === "telegram" ? (
             <TelegramSetup />
           ) : (

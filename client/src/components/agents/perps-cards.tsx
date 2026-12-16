@@ -20,10 +20,10 @@ import type { ApprovalOutput, PerpsRules, PositionTicket } from "@/lib/api/types
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 
-type Decide = (approvalId: string, approved: boolean, edit?: { input?: Record<string, unknown> }) => Promise<boolean>
+export type Decide = (approvalId: string, approved: boolean, edit?: { input?: Record<string, unknown> }) => Promise<boolean>
 
 /** The card's frame: a header line, the body, and a footer with its actions (like the other proposal cards). */
-function Frame({
+export function Frame({
   state,
   venue,
   title,
@@ -63,7 +63,7 @@ function Frame({
 const VIEW_LINK =
   "rounded-full px-1.5 py-0.5 text-g-3 outline-hidden transition-colors hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
 
-function TextButton({ className, ...props }: React.ComponentProps<"button">) {
+export function TextButton({ className, ...props }: React.ComponentProps<"button">) {
   return (
     <button
       type="button"

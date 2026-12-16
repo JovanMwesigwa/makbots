@@ -165,7 +165,8 @@ export class CancelOrderDto {
 }
 
 /** POST /integrations/hyperliquid/ideas/start — an idea card's Paper or Live button. */
-export class StartIdeaDto {
+/** An idea on a card in the chat. */
+export class IdeaPickDto {
   @IsUUID()
   messageId!: string;
 
@@ -176,7 +177,9 @@ export class StartIdeaDto {
   @IsString()
   @MaxLength(80)
   ideaId!: string;
+}
 
+export class StartIdeaDto extends IdeaPickDto {
   @IsBoolean()
   paper!: boolean;
 }

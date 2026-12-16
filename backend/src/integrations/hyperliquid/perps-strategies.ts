@@ -6,6 +6,7 @@ import { TradeOrdersService } from '../../trading/trade-orders.service.js';
 import { ToolInputError } from '../integration-tools.js';
 import { dexOf, priceWords, usd } from './hyperliquid-markets.js';
 import { tradeLink } from './hyperliquid-network.js';
+import { walletNetworkNamed } from '../wallet/wallet-network.js';
 import { Hyperliquid, VENUE } from './hyperliquid.service.js';
 import { PerpsRulesService } from './perps-rules.service.js';
 import {
@@ -51,6 +52,24 @@ type Target = Pick<
 >;
 
 /** The tools whose answers carry trade ideas a card can start. */
+/** Which idea on which card: its reply, its tool call, its id. */
+export interface IdeaPick {
+  messageId: string;
+  toolCallId: string;
+  ideaId: string;
+}
+
+/** The margin a trade the user starts themselves takes: isolated, so it can lose at most what it holds. */
+const USER_MARGIN = 'isolated' as const;
+/** Room on top of an idea's margin, for fees and the move to its trigger. */
+const MARGIN_ROOM = 1.05;
+/** Circle's fee and rounding, on top of what a deposit must bring. */
+const FEE_ROOM_USD = 0.5;
+/** The least a top-up asks for. */
+const MIN_TOP_UP_USD = 2;
+const NO_WALLET =
+  "There's no wallet yet: set one up under Apps → Wallet, then try again.";
+
 const IDEA_TOOLS = [
   'tool-hyperliquid_find_ideas',
   'tool-hyperliquid_opportunities',
@@ -144,6 +163,8 @@ export class PerpsStrategies {
     userId: string,
     agentId: string,
     input: StrategyInput,
+    /** The user starts it themselves (a card's tap): checked as theirs, not against the agent's rules. */
+    byUser = false,
   ): Promise<{ input: StrategyApproval; title: string; detail: string }> {
     const market = await this.hyperliquid.market(input.market);
     const price = market.midPx ?? market.markPx;
@@ -173,15 +194,21 @@ export class PerpsStrategies {
       );
       // As if it opened at the level now: the rules, the market and the margin.
       try {
-        await this.hyperliquid.checkOpen(userId, agentId, {
-          market: market.name,
-          side: strategy.side,
-          sizeUsd: strategy.sizeUsd,
-          leverage,
-          limitPrice: strategy.triggerPrice,
-          takeProfit: strategy.takeProfit,
-          stopLoss: stop === undefined ? undefined : priceOf(stop),
-        });
+        await this.hyperliquid.checkOpen(
+          userId,
+          byUser ? null : agentId,
+          {
+            ...(byUser && { marginMode: USER_MARGIN }),
+            market: market.name,
+            side: strategy.side,
+            sizeUsd: strategy.sizeUsd,
+            leverage,
+            limitPrice: strategy.triggerPrice,
+            takeProfit: strategy.takeProfit,
+            stopLoss: stop === undefined ? undefined : priceOf(stop),
+          },
+          true,
+        );
       } catch (error) {
         if (error instanceof ToolInputError)
           throw new ToolInputError(
@@ -207,7 +234,7 @@ export class PerpsStrategies {
   }
 
   /** Starts a strategy (on autopilot, or approved): it waits for its trigger, checked every few seconds. */
-  async start(target: Target, approved: StrategyApproval) {
+  async start(target: Target, approved: StrategyApproval, byUser = false) {
     const s = approved.strategy;
     const row = await this.prisma.perpsStrategy.create({
       data: {
@@ -226,6 +253,7 @@ export class PerpsStrategies {
         stopLoss: s.stopLoss ?? null,
         trailPercent: s.trailPercent ?? null,
         paper: s.paper === true,
+        byUser,
         expiresAt: new Date(s.expiresAt),
       },
     });
@@ -244,15 +272,8 @@ export class PerpsStrategies {
    * the saved reply, never from the request, and the strategy runs for the
    * agent that found it, in that chat. Tapping twice starts it once.
    */
-  async startIdea(
-    userId: string,
-    pick: {
-      messageId: string;
-      toolCallId: string;
-      ideaId: string;
-      paper: boolean;
-    },
-  ) {
+  /** An idea on a card in the user's chat, and the agent and chat it belongs to (read from the saved reply). */
+  private async cardIdea(userId: string, pick: IdeaPick) {
     const message = await this.prisma.message.findUnique({
       where: { id: pick.messageId },
       select: {
@@ -286,10 +307,15 @@ export class PerpsStrategies {
       agentId: metadata?.agentId ?? conversation.agentId,
       conversationId: conversation.id,
     };
+    return { idea, target };
+  }
+
+  async startIdea(userId: string, pick: IdeaPick & { paper: boolean }) {
+    const { idea, target } = await this.cardIdea(userId, pick);
     const started = await this.prisma.perpsStrategy.findFirst({
       where: {
         userId,
-        conversationId: conversation.id,
+        conversationId: target.conversationId,
         market: idea.market,
         side: idea.side,
         trigger: idea.trigger,
@@ -299,23 +325,113 @@ export class PerpsStrategies {
       },
     });
     if (started) return { already: true, strategy: view(started) };
-    const review = await this.review(userId, target.agentId, {
-      market: idea.market,
-      side: idea.side,
-      trigger: idea.trigger,
-      triggerPrice: idea.triggerPrice,
-      sizeUsd: idea.sizeUsd,
-      leverage: idea.leverage,
-      stopLoss: idea.stopLoss,
-      takeProfit: idea.takeProfit,
-      expiresInHours: idea.expiresInHours,
-      paper: pick.paper,
-    });
-    const { strategyId } = await this.start(target, review.input);
+    const review = await this.review(
+      userId,
+      target.agentId,
+      {
+        market: idea.market,
+        side: idea.side,
+        trigger: idea.trigger,
+        triggerPrice: idea.triggerPrice,
+        sizeUsd: idea.sizeUsd,
+        leverage: idea.leverage,
+        stopLoss: idea.stopLoss,
+        takeProfit: idea.takeProfit,
+        expiresInHours: idea.expiresInHours,
+        paper: pick.paper,
+      },
+      true,
+    );
+    const { strategyId } = await this.start(target, review.input, true);
     const row = await this.prisma.perpsStrategy.findUniqueOrThrow({
       where: { id: strategyId },
     });
     return { already: false, strategy: view(row) };
+  }
+
+  /**
+   * What starting an idea live needs, for its card to walk the user
+   * through: a wallet, enough free margin on Hyperliquid, and if not, the
+   * deposit from the wallet that covers it (with its fees), or, when the
+   * wallet hasn't the USDC either, where to send it (Base) and how much.
+   */
+  async livePlan(userId: string, pick: IdeaPick) {
+    const { idea, target } = await this.cardIdea(userId, pick);
+    const address = await this.hyperliquid.address(userId).catch(() => null);
+    if (!address) return { wallet: false as const };
+    const account = await this.hyperliquid.account(userId, true);
+    // The margin it holds at its leverage, with room for fees and the move to the trigger.
+    const marginUsd =
+      Math.ceil(
+        (Number(idea.sizeUsd) / Math.max(idea.leverage, 1)) * MARGIN_ROOM * 100,
+      ) / 100;
+    const freeUsd = Math.floor(account.withdrawable * 100) / 100;
+    if (freeUsd >= marginUsd)
+      return { wallet: true as const, ready: true, marginUsd, freeUsd };
+    const amount = String(
+      Math.max(MIN_TOP_UP_USD, Math.ceil(marginUsd - freeUsd + FEE_ROOM_USD)),
+    );
+    const base = { wallet: true as const, ready: false, marginUsd, freeUsd };
+    try {
+      const review = await this.hyperliquid.reviewDeposit(
+        userId,
+        target.agentId,
+        amount,
+      );
+      const c = review.input.checkout as {
+        from: { name: string };
+        arrives: string;
+        fees: string;
+        receive: { amount: string };
+      };
+      return {
+        ...base,
+        deposit: {
+          amount,
+          from: c.from.name,
+          arrives: c.arrives,
+          fees: c.fees,
+          receive: c.receive.amount,
+        },
+      };
+    } catch (error) {
+      if (!(error instanceof ToolInputError)) throw error;
+      // Not enough USDC in the wallet on any network: where to send it.
+      const network = walletNetworkNamed('base')!;
+      return {
+        ...base,
+        receive: {
+          address,
+          amount,
+          token: { symbol: 'USDC', address: network.usdc },
+          chain: {
+            key: network.key,
+            name: network.name,
+            family: 'evm',
+            mainnet: true,
+          },
+        },
+        reason: error.message,
+      };
+    }
+  }
+
+  /** Moves the USDC an idea's live start is short of from the wallet to Hyperliquid (the user's tap on its card approves it). */
+  async fundIdea(userId: string, pick: IdeaPick) {
+    const plan = await this.livePlan(userId, pick);
+    if (!plan.wallet) throw new ToolInputError(NO_WALLET);
+    if (plan.ready) return { already: true };
+    if (!('deposit' in plan) || !plan.deposit)
+      throw new ToolInputError(
+        "The wallet doesn't hold enough USDC on any network yet: send it to the wallet first.",
+      );
+    const { target } = await this.cardIdea(userId, pick);
+    const review = await this.hyperliquid.reviewDeposit(
+      userId,
+      target.agentId,
+      plan.deposit.amount,
+    );
+    return this.hyperliquid.deposit(userId, target.agentId, review.input);
   }
 
   /** The user's strategies (an agent's only, if given), newest first: live ones and the last finished. */
@@ -471,11 +587,12 @@ export class PerpsStrategies {
     );
     const moved = `${row.market} ${row.trigger === 'above' ? 'rose to' : 'fell to'} ${priceWords(price)}`;
     try {
-      if (!rules)
+      if (!rules && !row.byUser)
         throw new ToolInputError(
           'the trading rules were removed, so it can’t open positions.',
         );
       const order = {
+        ...(row.byUser && { marginMode: USER_MARGIN }),
         market: row.market,
         side: row.side as 'long' | 'short',
         sizeUsd: row.sizeUsd,
@@ -487,10 +604,10 @@ export class PerpsStrategies {
       this.hyperliquid.forgetMarkets(dexOf(row.market));
       const review = await this.hyperliquid.reviewOpen(
         row.userId,
-        row.agentId,
+        row.byUser ? null : row.agentId,
         order,
       );
-      const opened = await this.watcher.open(row, review.input);
+      const opened = await this.watcher.open(row, review.input, row.byUser);
       if (!('filledPrice' in opened) || opened.filledPrice === undefined)
         throw new ToolInputError('it didn’t fill.');
       const entry = opened.filledPrice;

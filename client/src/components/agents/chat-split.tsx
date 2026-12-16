@@ -8,6 +8,7 @@ import { AgentOrders } from "@/components/agents/agent-orders"
 import { AgentPositions } from "@/components/agents/agent-positions"
 import { AgentPlaybooks } from "@/components/agents/agent-playbooks"
 import { AgentStrategies } from "@/components/agents/agent-strategies"
+import { AgentBets } from "@/components/agents/agent-bets"
 import { TEAM, useSplitSide } from "@/components/agents/use-split"
 import { useWorkspace } from "@/components/agents/use-workspace"
 import { TeamChat } from "@/components/team/team-chat"
@@ -25,7 +26,7 @@ const PANEL = { initial: 320, min: 280, max: 720 }
  * replaces it. The page's chat keeps its place either way, so opening or
  * closing the other doesn't reload it.
  *
- * An agent's memory, its playbooks, its orders, its positions, or its strategies, slides in on the right of its chat. In split view, that
+ * An agent's memory, its playbooks, its orders, its positions, its strategies, or its bets, slides in on the right of its chat. In split view, that
  * chat takes the window while it's shown (the other stays loaded, hidden);
  * on small screens, the memory takes the chat's place.
  */
@@ -119,6 +120,8 @@ export function ChatSplit({ main }: { main: string }) {
               <AgentPositions key={shown} agentId={shown} onClose={close} />
             ) : shownKind === "strategies" ? (
               <AgentStrategies key={shown} agentId={shown} onClose={close} />
+            ) : shownKind === "bets" ? (
+              <AgentBets key={shown} agentId={shown} onClose={close} />
             ) : (
               <AgentMemory key={shown} agentId={shown} onClose={close} />
             ))}

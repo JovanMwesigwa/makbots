@@ -989,8 +989,10 @@ export class Hyperliquid {
     userId: string,
     agentId: string | null,
     input: OpenPositionInput,
+    /** Read the account now, not from the cache (a deposit may just have landed). */
+    fresh = false,
   ): Promise<void> {
-    await this.prepareOpen(userId, agentId, input);
+    await this.prepareOpen(userId, agentId, input, fresh);
   }
 
   /** Each market's mid price now on an exchange ("" the main one), fresh (not cached): for strategies' triggers. */

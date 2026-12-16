@@ -73,17 +73,24 @@ import {
 import {
   OddsCard,
   oddsOf,
-  PaperBetCard,
-  paperBetOf,
-  PaperPositionsCard,
-  paperPositionsOf,
+  BetCard,
+  betOf,
+  PositionsCard,
+  positionsOf,
   PredictionMarketCard,
   predictionMarketOf,
   type OddsAnswer,
-  type PaperBetAnswer,
-  type PaperPositionsAnswer,
+  type BetAnswer,
+  type PositionsAnswer,
   type PredictionMarketAnswer,
 } from "@/components/agents/prediction-cards"
+import { ChatSenderProvider } from "@/components/agents/chat-sender";
+import {
+  BetApproval,
+  betApprovalOf,
+  PredictionRulesProposal,
+  predictionRulesProposalOf,
+} from "@/components/agents/prediction-approvals"
 import {
   AccountCard,
   BookCard,
@@ -251,110 +258,117 @@ export function ChatView({
   // its last reply is still in progress.
   const run = useRun(conversationId);
   const inProgress = isBusy(run) || run.waiting;
+  // What a card sends in this chat as the user (a bet's "Ask the agent").
+  const sender = React.useMemo(
+    () => ({ send: chat.send, agentName, agentAvatar }),
+    [chat.send, agentName, agentAvatar],
+  );
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      {messages.length === 0 ? (
-        group ? (
-          <TeamEmptyState
-            members={group.members}
-            lead={agentName}
-          />
+    <ChatSenderProvider value={sender}>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {messages.length === 0 ? (
+          group ? (
+            <TeamEmptyState
+              members={group.members}
+              lead={agentName}
+            />
+          ) : (
+            <AgentEmptyState
+              name={agentName}
+              avatar={agentAvatar}
+              role={agentRole}
+            />
+          )
         ) : (
-          <AgentEmptyState
-            name={agentName}
-            avatar={agentAvatar}
-            role={agentRole}
-          />
-        )
-      ) : (
-        <MessageScrollerProvider autoScroll defaultScrollPosition="end">
-          <FollowLatest lastUserId={lastUserId} viewportId={viewportId} />
-          <MessageScroller className="flex-1">
-            <MessageScrollerViewport id={viewportId}>
-              <MessageScrollerContent className="mx-auto flex w-full max-w-(--g-chat-measure) flex-col gap-5 px-4 pt-8 pb-44">
-                {messages.map((message, index) => (
-                  // History staggers in on open; new messages rise in at once.
-                  <ThreadItem
-                    key={message.id}
-                    id={message.id}
-                    index={index < loaded ? index : 0}
-                  >
-                    {message.role === "user" ? (
-                      <UserMessage
-                        message={message}
-                        names={mentionNames}
-                        shortcuts={!group}
+          <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+            <FollowLatest lastUserId={lastUserId} viewportId={viewportId} />
+            <MessageScroller className="flex-1">
+              <MessageScrollerViewport id={viewportId}>
+                <MessageScrollerContent className="mx-auto flex w-full max-w-(--g-chat-measure) flex-col gap-5 px-4 pt-8 pb-44">
+                  {messages.map((message, index) => (
+                    // History staggers in on open; new messages rise in at once.
+                    <ThreadItem
+                      key={message.id}
+                      id={message.id}
+                      index={index < loaded ? index : 0}
+                    >
+                      {message.role === "user" ? (
+                        <UserMessage
+                          message={message}
+                          names={mentionNames}
+                          shortcuts={!group}
+                        />
+                      ) : (
+                        <AgentTurn
+                          message={message}
+                          agentId={message.metadata?.agentId ?? agentId}
+                          sender={
+                            team.get(message.metadata?.agentId ?? "")?.name ??
+                            agentName
+                          }
+                          senderAvatar={
+                            message.metadata?.agentId
+                              ? (team.get(message.metadata.agentId)?.avatar ??
+                                null)
+                              : agentAvatar
+                          }
+                          team={team}
+                          mentions={mentionNames}
+                          handedTo={handedOver.get(message.id)}
+                          isLastMessage={message.id === lastId}
+                          isLast={message.id === lastAgentId}
+                          working={inProgress && message.id === lastAgentId}
+                          onDecide={chat.decide}
+                          // Back here from an app's consent screen.
+                          returnTo={
+                            group
+                              ? "/team"
+                              : `/agents/${agentId}?c=${conversationId}`
+                          }
+                          // Only the conversation's last reply can be written again.
+                          onRetry={
+                            message.id === lastId
+                              ? () => chat.retry(message.id)
+                              : undefined
+                          }
+                        />
+                      )}
+                    </ThreadItem>
+                  ))}
+                  {chat.error && (
+                    <ThreadItem id="error" index={0}>
+                      <ChatError
+                        message={chat.error}
+                        onDismiss={chat.clearError}
                       />
-                    ) : (
-                      <AgentTurn
-                        message={message}
-                        agentId={message.metadata?.agentId ?? agentId}
-                        sender={
-                          team.get(message.metadata?.agentId ?? "")?.name ??
-                          agentName
-                        }
-                        senderAvatar={
-                          message.metadata?.agentId
-                            ? (team.get(message.metadata.agentId)?.avatar ??
-                              null)
-                            : agentAvatar
-                        }
-                        team={team}
-                        mentions={mentionNames}
-                        handedTo={handedOver.get(message.id)}
-                        isLastMessage={message.id === lastId}
-                        isLast={message.id === lastAgentId}
-                        working={inProgress && message.id === lastAgentId}
-                        onDecide={chat.decide}
-                        // Back here from an app's consent screen.
-                        returnTo={
-                          group
-                            ? "/team"
-                            : `/agents/${agentId}?c=${conversationId}`
-                        }
-                        // Only the conversation's last reply can be written again.
-                        onRetry={
-                          message.id === lastId
-                            ? () => chat.retry(message.id)
-                            : undefined
-                        }
-                      />
-                    )}
-                  </ThreadItem>
-                ))}
-                {chat.error && (
-                  <ThreadItem id="error" index={0}>
-                    <ChatError
-                      message={chat.error}
-                      onDismiss={chat.clearError}
-                    />
-                  </ThreadItem>
-                )}
-              </MessageScrollerContent>
-            </MessageScrollerViewport>
-            <MessageScrollerButton className="bottom-40" />
-          </MessageScroller>
-        </MessageScrollerProvider>
-      )}
-      {messages.length === 0 && chat.error && (
-        <div className="absolute inset-x-0 bottom-40 flex justify-center px-4">
-          <ChatError message={chat.error} onDismiss={chat.clearError} />
-        </div>
-      )}
-      <Composer
-        organisationId={organisationId}
-        agentId={agentId}
-        agentName={agentName}
-        model={model}
-        conversationId={conversationId}
-        stopping={chat.stopping}
-        onSend={chat.send}
-        onStop={chat.stop}
-        group={group}
-        slashActions={slashActions}
-      />
-    </div>
+                    </ThreadItem>
+                  )}
+                </MessageScrollerContent>
+              </MessageScrollerViewport>
+              <MessageScrollerButton className="bottom-40" />
+            </MessageScroller>
+          </MessageScrollerProvider>
+        )}
+        {messages.length === 0 && chat.error && (
+          <div className="absolute inset-x-0 bottom-40 flex justify-center px-4">
+            <ChatError message={chat.error} onDismiss={chat.clearError} />
+          </div>
+        )}
+        <Composer
+          organisationId={organisationId}
+          agentId={agentId}
+          agentName={agentName}
+          model={model}
+          conversationId={conversationId}
+          stopping={chat.stopping}
+          onSend={chat.send}
+          onStop={chat.stop}
+          group={group}
+          slashActions={slashActions}
+        />
+      </div>
+    </ChatSenderProvider>
   );
 }
 
@@ -817,13 +831,31 @@ function AgentTurn({
           ) : group.kind === "account" ? (
             <AccountCard key={index} account={group.account} />
           ) : group.kind === "odds" ? (
-            <OddsCard key={index} odds={group.odds} />
+            <OddsCard key={index} odds={group.odds} card={{ messageId: message.id, toolCallId: group.toolCallId }} />
           ) : group.kind === "prediction" ? (
-            <PredictionMarketCard key={index} answer={group.answer} />
-          ) : group.kind === "paperBet" ? (
-            <PaperBetCard key={index} bet={group.bet} />
-          ) : group.kind === "paperPositions" ? (
-            <PaperPositionsCard key={index} positions={group.positions} />
+            <PredictionMarketCard
+              key={index}
+              answer={group.answer}
+              card={{ messageId: message.id, toolCallId: group.toolCallId }}
+            />
+          ) : group.kind === "bet" ? (
+            <BetCard key={index} bet={group.bet} />
+          ) : group.kind === "positions" ? (
+            <PositionsCard key={index} positions={group.positions} />
+          ) : group.kind === "betApproval" ? (
+            <BetApproval
+              key={group.approval.approvalId}
+              approval={group.approval}
+              proposal={group.proposal}
+              onDecide={decide}
+            />
+          ) : group.kind === "predictionRules" ? (
+            <PredictionRulesProposal
+              key={group.approval.approvalId}
+              approval={group.approval}
+              proposal={group.proposal}
+              onDecide={decide}
+            />
           ) : group.kind === "connect" ? (
             <ConnectRequest
               key={group.approval.approvalId}
@@ -935,10 +967,18 @@ type PartGroup =
   | { kind: "ideas"; ideas: IdeasAnswer; toolCallId: string }
   | { kind: "opportunities"; brief: OpportunitiesAnswer; toolCallId: string }
   | { kind: "book"; book: BookAnswer }
-  | { kind: "odds"; odds: OddsAnswer }
-  | { kind: "prediction"; answer: PredictionMarketAnswer }
-  | { kind: "paperBet"; bet: PaperBetAnswer }
-  | { kind: "paperPositions"; positions: PaperPositionsAnswer }
+  | { kind: "odds"; odds: OddsAnswer; toolCallId: string }
+  | { kind: "prediction"; answer: PredictionMarketAnswer; toolCallId: string }
+  | { kind: "bet"; bet: BetAnswer }
+  | { kind: "positions"; positions: PositionsAnswer }
+  /** A live bet waiting for the user (the agent's rules say to ask). */
+  | { kind: "betApproval"; approval: ApprovalOutput; proposal: NonNullable<ReturnType<typeof betApprovalOf>> }
+  /** Betting rules an agent proposed: a form to complete and save. */
+  | {
+      kind: "predictionRules";
+      approval: ApprovalOutput;
+      proposal: NonNullable<ReturnType<typeof predictionRulesProposalOf>>;
+    }
   | { kind: "account"; account: AccountAnswer }
   /** An agent asking to connect an app (request_connect): a card of its own. */
   | { kind: "connect"; approval: ApprovalOutput; integration: string; repos?: boolean }
@@ -1096,6 +1136,10 @@ function groupParts(parts: Part[]): PartGroup[] {
       });
     } else if (approval && rulesProposalOf(approval.input)) {
       groups.push({ kind: "rules", approval, rules: rulesProposalOf(approval.input)! });
+    } else if (approval && predictionRulesProposalOf(approval.input)) {
+      groups.push({ kind: "predictionRules", approval, proposal: predictionRulesProposalOf(approval.input)! });
+    } else if (approval && betApprovalOf(approval.input)) {
+      groups.push({ kind: "betApproval", approval, proposal: betApprovalOf(approval.input)! });
     } else if (
       approval?.action === "gmail_send_email" &&
       isToolUIPart(part) &&
@@ -1141,13 +1185,13 @@ function groupParts(parts: Part[]): PartGroup[] {
     } else if (isToolUIPart(part) && part.state === "output-available" && strategyStartedOf(part.output)) {
       groups.push({ kind: "strategy", started: strategyStartedOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && oddsOf(part.output)) {
-      groups.push({ kind: "odds", odds: oddsOf(part.output)! });
+      groups.push({ kind: "odds", odds: oddsOf(part.output)!, toolCallId: part.toolCallId });
     } else if (isToolUIPart(part) && part.state === "output-available" && predictionMarketOf(part.output)) {
-      groups.push({ kind: "prediction", answer: predictionMarketOf(part.output)! });
-    } else if (isToolUIPart(part) && part.state === "output-available" && paperPositionsOf(part.output)) {
-      groups.push({ kind: "paperPositions", positions: paperPositionsOf(part.output)! });
-    } else if (isToolUIPart(part) && part.state === "output-available" && paperBetOf(part.output)) {
-      groups.push({ kind: "paperBet", bet: paperBetOf(part.output)! });
+      groups.push({ kind: "prediction", answer: predictionMarketOf(part.output)!, toolCallId: part.toolCallId });
+    } else if (isToolUIPart(part) && part.state === "output-available" && positionsOf(part.output)) {
+      groups.push({ kind: "positions", positions: positionsOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && betOf(part.output)) {
+      groups.push({ kind: "bet", bet: betOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && perpAccountOf(part.output)) {
       groups.push({ kind: "account", account: perpAccountOf(part.output)! });
     } else if (approval && isToolUIPart(part)) {

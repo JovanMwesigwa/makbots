@@ -1,6 +1,6 @@
 import Image from "next/image"
 import type { IconType } from "react-icons"
-import { LuCalendarClock, LuZap } from "react-icons/lu"
+import { LuCalendarClock, LuTicket, LuZap } from "react-icons/lu"
 import { FaSlack } from "react-icons/fa"
 import { SiGithub, SiGmail, SiGooglecalendar, SiLinear, SiTelegram } from "react-icons/si"
 
@@ -383,19 +383,27 @@ export const APPS: AppInfo[] = [
     dapp: true,
     name: "Polymarket",
     description:
-      "Prediction markets on elections, central banks, sports, crypto and more: see what the market expects, how its odds moved, and practise with paper bets. Read-only and paper for now: no money moves.",
+      "Prediction markets on elections, central banks, sports, crypto and more: see what the market expects and how its odds moved, practise with pretend money, and place live bets from your own Polymarket account.",
     category: "trading",
     capabilities: [
       "Find markets about any topic, or the most traded today, with each outcome's odds",
       "An outcome's price history, the best bid and ask, volume and when it's decided",
-      "Paper bets filled at the real order book, settled when the market is decided",
+      "Practice bets with pretend money, filled at the real order book and settled when the market is decided",
+      "Live bets from your own Polymarket account, within the betting rules you set",
     ],
     safeguard:
-      "Read-only and paper only: nothing is placed on Polymarket and no money moves. An agent places a paper bet only when you ask for it, and makbots settles it in code when the market is decided.",
+      "Practice bets move no money. Live bets use your own Polymarket account, only within the betting rules you set for each agent (on autopilot, or with your approval each time), and adding funds always asks you first.",
     connectReason: "so agents can read prediction markets",
     permissions: [
       { key: "read", label: "See markets and odds", description: "Markets, their odds and history" },
-      { key: "paper", label: "Paper bets", description: "Placed and sold when you ask; no money moves", requires: ["read"] },
+      { key: "paper", label: "Practice bets", description: "Placed and sold when you ask; no money moves", requires: ["read"] },
+      {
+        key: "trade",
+        label: "Live bets",
+        description: "Real bets within your rules (on autopilot, or with your approval each time), and selling them",
+        requires: ["read"],
+      },
+      { key: "funds", label: "Add funds", description: "USDC from your wallet, with your approval each time", requires: ["read"] },
     ],
   },
   {
@@ -452,6 +460,18 @@ export const APPS: AppInfo[] = [
       "Paper mode to try a strategy without money; cancel any one here",
     ],
     safeguard: "Each opens in code, checked against the agent's trading rules when it fires. On \"Ask me first\" you approve each strategy before it starts.",
+  },
+  {
+    key: "prediction_bets",
+    name: "Bets",
+    description: "Every bet on prediction markets, paper and live: open ones with what they're worth now, and how the decided ones went.",
+    category: "automation",
+    builtIn: true,
+    capabilities: [
+      "Bet from an odds card in the chat (/odds), or ask an agent",
+      "Sell an open bet here; decided ones settle on their own, and the agent posts the result",
+    ],
+    safeguard: "Practice bets move no money. Live bets need your Polymarket account and the agent's betting rules.",
   },
 ]
 
@@ -528,9 +548,11 @@ const ICONS: Record<string, { color: string } & ({ Icon: IconType; className: st
   uniswap: { src: "/assets/uniswap.svg", color: "#F50DB4" },
   aave: { src: "/assets/aave.svg", color: "#9391F7" },
   textile: { src: "/assets/textile.svg", color: "#5272FF" },
+  polymarket: { src: "/assets/polymarket.svg", color: "#1652F0" },
   telegram: { Icon: SiTelegram, className: "text-[#26A5E4]", color: "#26A5E4" },
   schedules: { Icon: LuCalendarClock, className: "text-primary", color: "#8639AC" },
   trading_strategies: { Icon: LuZap, className: "text-[#D97706]", color: "#D97706" },
+  prediction_bets: { Icon: LuTicket, className: "text-[#0EA5E9]", color: "#0EA5E9" },
   wallet: { src: "/assets/privy.svg", color: "#010110" },
   privy_bridge: { src: "/assets/privy.svg", color: "#010110" },
   relay: { src: "/assets/relay.svg", color: "#4615C8" },
@@ -582,7 +604,6 @@ export function AppMark({ appKey, className }: { appKey: string; className?: str
 /** Apps without a mark in react-icons: initials on their brand colour. */
 const MONOGRAMS: Record<string, { text: string; className: string }> = {
   hyperliquid: { text: "HL", className: "bg-[#0F1A1F] text-[#97FCE4]" },
-  polymarket: { text: "PM", className: "bg-[#1652F0] text-white" },
 }
 
 /** An app's mark: bare in lists, on a tile (`tile`) in cards. */

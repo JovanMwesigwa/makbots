@@ -70,14 +70,15 @@ export class PolymarketApi {
     return found.events ?? [];
   }
 
-  /** The most traded open events over the last day. */
-  async trending(limit: number): Promise<GammaEvent[]> {
+  /** The most traded open events over the last day, in one of Polymarket's categories (its tag) if given. */
+  async trending(limit: number, tag?: string): Promise<GammaEvent[]> {
     const params = new URLSearchParams({
       order: 'volume24hr',
       ascending: 'false',
       active: 'true',
       closed: 'false',
       limit: String(limit),
+      ...(tag && { tag_slug: tag }),
     });
     return this.get<GammaEvent[]>(`${GAMMA}/events?${params}`);
   }

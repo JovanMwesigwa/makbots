@@ -369,6 +369,7 @@ export class HyperliquidTools {
       dex?: string;
       search?: string;
       sortBy?: 'volume' | 'funding' | 'change';
+      limit?: number;
     }>(
       {
         markets: {
@@ -396,6 +397,11 @@ export class HyperliquidTools {
           description:
             'volume (default), funding (highest hourly funding first), or change (biggest 24h move first, up or down)',
         },
+        limit: {
+          type: 'integer',
+          description:
+            'How many to list, 1 to 40 (40 if left out). Ignored when markets are named.',
+        },
       },
       [],
     ),
@@ -406,6 +412,7 @@ export class HyperliquidTools {
       dex?: string;
       search?: string;
       sortBy?: 'volume' | 'funding' | 'change';
+      limit?: number;
     },
     ctx: AgentFunctionContext,
   ) {
@@ -441,7 +448,7 @@ export class HyperliquidTools {
         : all
             .filter((m) => !search || marketMatches(m, search))
             .sort(order)
-            .slice(0, 40);
+            .slice(0, Math.min(Math.max(Math.floor(input.limit ?? 40), 1), 40));
       return {
         shown:
           "The user sees these markets as a card in the chat (prices, 24h change, funding, volume). Don't list each figure again: say what stands out, in a line or two.",
@@ -454,7 +461,7 @@ export class HyperliquidTools {
         quotes: shown.map(quoteOf),
         ...(!named &&
           all.length > shown.length && {
-            note: `${all.length - shown.length} more: narrow it with search or name the markets.`,
+            note: `${all.length - shown.length} more: narrow it with search, raise the limit or name the markets.`,
           }),
       };
     });
@@ -587,13 +594,21 @@ export class HyperliquidTools {
   @AgentFunction({
     name: 'hyperliquid_opportunities',
     description:
-      'A morning brief of the best opportunities across Hyperliquid, found in code, shown to the user as a card: the market\'s mood (how many of the busiest markets trend up, down or sideways, and BTC\'s day), the top setups across the busiest markets (crypto, commodities, stocks) and the user\'s own, best scored first, each a trade idea the user can start on paper or live from the card, and markets worth watching (a big move in 24 hours, or crowded funding). Use it for /opportunities, "what\'s the best opportunity?", "morning brief", "what should I look at today?". Wider than hyperliquid_find_ideas (a few markets). Opportunities are setups, not predictions: never promise they\'ll work.',
+      'A morning brief of the best opportunities across Hyperliquid, found in code, shown to the user as a card: the market\'s mood (how many of the busiest markets trend up, down or sideways, and BTC\'s day), the top setups across the busiest markets (crypto, commodities, stocks) and the user\'s own, best scored first, each a trade idea the user can start on paper or live from the card, and markets worth watching (a big move in 24 hours, or crowded funding). Use it for /opportunities, "what\'s the best opportunity?", "morning brief", "what should I look at today?". Wider than hyperliquid_find_ideas (a few markets); with markets named ("/opportunities perps BTC ETH"), the same brief for just those, every setup on them. Opportunities are setups, not predictions: never promise they\'ll work.',
     inputSchema: objectSchema<{
+      markets?: string[];
       interval?: Interval;
       sizeUsd?: string;
       leverage?: number;
     }>(
       {
+        markets: {
+          type: 'array',
+          items: MARKET,
+          maxItems: 10,
+          description:
+            'Only these markets, e.g. ["BTC"] or ["ETH","xyz:GOLD"], when the user names some. Leave out for the whole market.',
+        },
         interval: {
           type: 'string',
           enum: INTERVALS,
@@ -616,7 +631,12 @@ export class HyperliquidTools {
     ),
   })
   opportunities(
-    input: { interval?: Interval; sizeUsd?: string; leverage?: number },
+    input: {
+      markets?: string[];
+      interval?: Interval;
+      sizeUsd?: string;
+      leverage?: number;
+    },
     ctx: AgentFunctionContext,
   ) {
     return this.runner.run('hyperliquid_opportunities', ctx, async () => {
@@ -626,12 +646,27 @@ export class HyperliquidTools {
         this.hyperliquid.allMarkets(),
         this.rules.get(reply.userId, reply.agentId, VENUE),
       ]);
-      const names = universe(markets, rules?.markets ?? []);
+      // Named markets, as Hyperliquid names them (any exchange): the brief on just those.
+      const focus = input.markets?.length
+        ? (
+            await Promise.all(
+              [...new Set(input.markets)].map((m) =>
+                this.hyperliquid.market(m),
+              ),
+            )
+          ).map((m) => m.name)
+        : null;
+      const names = focus ?? universe(markets, rules?.markets ?? []);
       const scans = await this.scan(reply, names, interval, input);
-      // The best idea of each market, then the best of those.
-      const ideas = scans
-        .map((s) => [...s.ideas].sort(byScore)[0])
-        .filter((idea) => idea !== undefined)
+      // Across the market: the best idea of each, then the best of those.
+      // On named markets: every idea on them, best first.
+      const ideas = (
+        focus
+          ? scans.flatMap((s) => s.ideas)
+          : scans
+              .map((s) => [...s.ideas].sort(byScore)[0])
+              .filter((idea) => idea !== undefined)
+      )
         .sort(byScore)
         .slice(0, TOP_OPPORTUNITIES);
       const trends = new Map(scans.map((s) => [s.market, s.trend]));
@@ -643,6 +678,7 @@ export class HyperliquidTools {
         venue: VENUE,
         venueName: 'Hyperliquid',
         interval,
+        ...(focus && { focus }),
         at: new Date().toISOString(),
         mood: {
           ...moodOf(scans.map((s) => s.trend)),
@@ -657,7 +693,10 @@ export class HyperliquidTools {
           }),
         },
         ideas,
-        watch: watchList(markets, trends),
+        watch: watchList(
+          focus ? markets.filter((m) => focus.includes(m.name)) : markets,
+          trends,
+        ),
         scanned: scans.map(({ ideas: found, ...scan }) => ({
           ...scan,
           ideas: found.length,
@@ -921,7 +960,7 @@ export class HyperliquidTools {
   @AgentFunction({
     name: 'hyperliquid_deposit',
     description:
-      "Asks the user to approve depositing USDC to their Hyperliquid account from their Privy wallet, through Circle's CCTP: from Base, Arbitrum, Optimism, Ethereum or Polygon (Base unless the user names one; if Base doesn't hold enough, the first network that does). It arrives in seconds, less Circle's small fee. Their first deposit opens the account. They see a card. Once approved it's sent.",
+      "Asks the user to approve depositing USDC to their Hyperliquid account from their Privy wallet, through Circle's CCTP: from Base, Arbitrum, Optimism, Ethereum or Polygon (Base unless the user names one; if Base doesn't hold enough, the first network that does). It arrives in seconds, less Circle's small fee. Their first deposit opens the account. They see a card. Once approved it's sent. If the wallet doesn't hold enough USDC on any of those networks, don't stop at saying so: show the wallet's deposit card (wallet_show_deposit, USDC on Base) and tell the user, in one line, how much to send and that you'll move it to Hyperliquid once it's there.",
     inputSchema: objectSchema<{ amount: string; from?: string }>(
       {
         amount: {

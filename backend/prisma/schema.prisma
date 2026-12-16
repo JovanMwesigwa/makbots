@@ -55,6 +55,8 @@ model User {
   perpsPositions       PerpsPosition[]
   perpsStrategies      PerpsStrategy[]
   predictionPositions  PredictionPosition[]
+  polymarketAccount    PolymarketAccount?
+  predictionRules      PredictionRules[]
 
   @@map("users")
 }
@@ -189,6 +191,7 @@ model Agent {
   slackChats          SlackChat[]
   tradeOrders         TradeOrder[]
   perpsRules          PerpsRules[]
+  predictionRules     PredictionRules[]
   perpsPositions      PerpsPosition[]
   perpsStrategies     PerpsStrategy[]
   predictionPositions PredictionPosition[]
@@ -1018,6 +1021,9 @@ model PerpsStrategy {
   /// Trailing stop: the stop follows the best price by this percent.
   trailPercent   Float?    @map("trail_percent")
   paper          Boolean   @default(false)
+  /// Started by the user's own tap (a trade idea's card): it's theirs, so
+  /// the agent's trading rules (which limit what it does alone) don't apply.
+  byUser         Boolean   @default(false) @map("by_user")
   /// active (waiting for its trigger) | firing | open (filled, managed: a
   /// trailing stop or paper) | done | failed | cancelled | expired
   status         String    @default("active")
@@ -1051,8 +1057,8 @@ model PerpsStrategy {
 
 /// A position in a prediction market outcome (Polymarket): shares of one
 /// outcome ("Yes" on "Will the Fed cut in March?"), each paying $1 if it
-/// happens and $0 if not. Paper only for now: filled at the order book's
-/// prices, nothing placed.
+/// happens and $0 if not. Paper: filled at the order book's prices,
+/// nothing placed. Live: bought on the venue from the user's account there.
 model PredictionPosition {
   id             String    @id @default(uuid()) @db.Uuid
   organisationId String    @map("organisation_id") @db.Uuid
@@ -1094,4 +1100,61 @@ model PredictionPosition {
   @@index([userId, venue, status])
   @@index([agentId])
   @@map("prediction_positions")
+}
+
+/// A user's live Polymarket account: their own Builder API key (they make
+/// it on polymarket.com, Settings → Builders) and the Deposit Wallet
+/// makbots set up for them with it, owned by their Privy wallet. Bets are
+/// paid from the Deposit Wallet (pUSD on Polygon).
+model PolymarketAccount {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @unique @map("user_id") @db.Uuid
+  /// The Privy wallet that signs for it (lowercase).
+  signer           String
+  /// The Deposit Wallet: holds the money and the shares.
+  depositWallet    String?   @map("deposit_wallet")
+  /// The Builder API key, secret and passphrase, as JSON (SecretsService).
+  encryptedBuilder String    @map("encrypted_builder")
+  keyHint          String    @map("key_hint")
+  /// The trading (CLOB) credentials Polymarket gave the wallet (SecretsService).
+  encryptedClob    String?   @map("encrypted_clob")
+  /// When the exchange's allowances were set up (null: not yet).
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(3)
+  /// Polymarket's bridge address for deposits to it (any EVM network).
+  bridgeAddress    String?   @map("bridge_address")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("polymarket_accounts")
+}
+
+/// The rules a user set for one agent's live bets on a venue
+/// ("polymarket"). Until a row exists the agent can't bet real money.
+/// Checked in code when a bet is asked for and again when it's placed.
+model PredictionRules {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  agentId     String   @map("agent_id") @db.Uuid
+  venue       String
+  /// The most one bet may cost, in USD.
+  maxBetUsd   String   @map("max_bet_usd")
+  /// The most its bets may cost in a day (UTC), in USD.
+  maxDailyUsd String   @map("max_daily_usd")
+  /// The most its open live positions may have cost together, in USD.
+  maxOpenUsd  String   @map("max_open_usd")
+  /// autopilot: bets within the rules go through at once; ask: each waits for approval.
+  autonomy    String   @default("autopilot")
+  /// Paused: no new bets (selling still works).
+  paused      Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, agentId, venue])
+  @@index([agentId])
+  @@map("prediction_rules")
 }

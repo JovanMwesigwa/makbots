@@ -737,6 +737,26 @@ export interface PerpsRules {
   autonomy: "autopilot" | "ask"
 }
 
+/** What starting a trade idea live needs now (POST /integrations/hyperliquid/ideas/live-plan). */
+export type IdeaLivePlan =
+  | { wallet: false }
+  | {
+      wallet: true
+      /** The account has the margin: it can start. */
+      ready: boolean
+      marginUsd: number
+      freeUsd: number
+      /** Short of margin, and the wallet has the USDC: the deposit that covers it. */
+      deposit?: { amount: string; from: string; arrives: string; fees: string; receive: string }
+      /** Short, and the wallet hasn't it either: where to send USDC, and how much. */
+      receive?: {
+        address: string
+        amount: string
+        token: { symbol: string; address?: string }
+        chain: { key: string; name: string; family: string; mainnet: boolean }
+      }
+    }
+
 /** A rule-based strategy an agent set up: opens a position when the price crosses a level. */
 export interface PerpsStrategy {
   id: string
@@ -885,6 +905,17 @@ export interface PredictionMarket {
   endDate: string | null
   closed: boolean
   winner: string | null
+  /** A game's market: "moneyline" (who wins), "spreads", "totals"…; null (or missing on older cards) outside sports. */
+  kind?: string | null
+}
+
+/** A side in a game, as Polymarket shows it. */
+export interface PredictionTeam {
+  name: string
+  alias: string | null
+  /** "#1D428A"; null when Polymarket has none. */
+  color: string | null
+  logo: string | null
 }
 
 export interface PredictionEvent {
@@ -895,12 +926,18 @@ export interface PredictionEvent {
   endDate: string | null
   volumeUsd: number
   volume24hUsd: number
+  /** Every open market it has (a game: dozens); missing on older cards. */
+  marketCount?: number
+  /** A game's sides, with Polymarket's colour and logo for each; missing on older cards. */
+  teams?: PredictionTeam[]
   markets: PredictionMarket[]
 }
 
 /** A (paper) position on a prediction market, with its value now while open. */
 export interface PredictionPosition {
   id: string
+  /** The agent it's for: who placed it, or whose card it was placed from. */
+  agentId: string
   marketId: string
   question: string
   url: string
@@ -919,4 +956,38 @@ export interface PredictionPosition {
   proceedsUsd: number | null
   createdAt: string
   closedAt: string | null
+}
+
+/** The user's live Polymarket account (their own Builder key; a Deposit Wallet their Privy wallet owns). */
+export type PolymarketAccount =
+  | { connected: false }
+  | {
+      connected: true
+      keyHint: string
+      /** The Privy wallet that owns and signs for the Deposit Wallet. */
+      signer: string
+      depositWallet: string | null
+      /** Where USDC sent on Base, Arbitrum, Polygon or Optimism arrives as pUSD. */
+      bridgeAddress: string | null
+      /** Set up to trade (approvals done). */
+      ready: boolean
+      /** pUSD in the Deposit Wallet; null when Polymarket couldn't be reached. */
+      balanceUsd: number | null
+      link: string | null
+    }
+
+/** An agent's betting rules on a prediction market: checked in code before every live bet. */
+export interface PredictionRules {
+  maxBetUsd: number
+  maxDailyUsd: number
+  maxOpenUsd: number
+  autonomy: "autopilot" | "ask"
+  paused: boolean
+}
+
+export interface AgentPredictionRules {
+  agentId: string
+  /** Has the "trade" permission: may bet real money within its rules. */
+  canBet: boolean
+  rules: PredictionRules | null
 }

@@ -21,6 +21,7 @@ import {
   PerpsPauseDto,
   PerpsRulesDto,
   PositionTpslDto,
+  IdeaPickDto,
   StartIdeaDto,
 } from './dto/perps-rules.dto.js';
 import { HYPERLIQUID } from './hyperliquid.integration.js';
@@ -149,6 +150,20 @@ export class HyperliquidController {
   @HttpCode(200)
   startIdea(@CurrentUser() user: PublicUser, @Body() body: StartIdeaDto) {
     return this.words(() => this.strategies.startIdea(user.id, body));
+  }
+
+  /** What starting an idea live needs now: the wallet, the margin, and the deposit (or where to send USDC) that covers it. */
+  @Post('ideas/live-plan')
+  @HttpCode(200)
+  livePlan(@CurrentUser() user: PublicUser, @Body() body: IdeaPickDto) {
+    return this.words(() => this.strategies.livePlan(user.id, body));
+  }
+
+  /** Moves the USDC an idea's live start needs from the wallet to Hyperliquid (the tap is the approval). */
+  @Post('ideas/fund')
+  @HttpCode(200)
+  fundIdea(@CurrentUser() user: PublicUser, @Body() body: IdeaPickDto) {
+    return this.words(() => this.strategies.fundIdea(user.id, body));
   }
 
   /** Cancels a strategy (a paper position closes at the price now; a live one stops trailing). */

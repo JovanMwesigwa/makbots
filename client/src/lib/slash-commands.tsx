@@ -27,6 +27,14 @@ import {
   TrendingDownIcon,
   TrendingUpIcon,
   WalletIcon,
+  BitcoinIcon,
+  CloudSunIcon,
+  CpuIcon,
+  FlameIcon,
+  GemIcon,
+  LandmarkIcon,
+  TicketIcon,
+  TrophyIcon,
   ZapIcon,
 } from "lucide-react"
 
@@ -57,6 +65,7 @@ export interface SlashActions {
   showOrders: () => void
   showPositions: () => void
   showStrategies: () => void
+  showBets: () => void
   showPlaybooks: () => void
   showMemory: () => void
 }
@@ -81,7 +90,53 @@ const marketOptions: PromptCommand[] = MARKETS.map(([id, label]) => ({
 
 const WALLET = "Wallet"
 const TRADING = "Trading"
+const PREDICTIONS = "Prediction markets"
 const AGENT = "This agent"
+
+/** Polymarket's categories for /odds: the most traded today in each (the backend's PREDICTION_CATEGORIES). */
+const ODDS_CATEGORIES: PromptCommand[] = [
+  { id: "sports", label: "sports", description: "Games and matches", icon: <TrophyIcon /> },
+  { id: "crypto", label: "crypto", description: "Bitcoin, Ether and other coins' prices", icon: <BitcoinIcon /> },
+  { id: "politics", label: "politics", description: "Elections, leaders and policy", icon: <LandmarkIcon /> },
+  { id: "tech", label: "tech", description: "AI, companies and launches", icon: <CpuIcon /> },
+  { id: "commodities", label: "commodities", description: "Gold, oil and other commodities", icon: <GemIcon /> },
+  { id: "weather", label: "weather", description: "Temperatures in cities around the world", icon: <CloudSunIcon /> },
+].map((c) => ({ ...c, hint: "[1-10]", example: `/odds ${c.label} 10`, group: "Categories" }))
+
+/** What /trending can show: Hyperliquid's biggest movers, Polymarket's most traded, or both. */
+const TRENDING: PromptCommand[] = [
+  { id: "perps", label: "perps", description: "Hyperliquid's biggest movers today", icon: <ChartCandlestickIcon /> },
+  { id: "predictions", label: "predictions", description: "Polymarket's most traded today", icon: <VoteIcon /> },
+].map((c) => ({ ...c, hint: "[1-10]", example: `/trending ${c.label} 5`, group: "Trending" }))
+
+/**
+ * Which /opportunities brief: Hyperliquid's setups (the default), on
+ * markets picked next if any, or Polymarket's markets worth a look, in a
+ * category picked next (or about any topic typed).
+ */
+function opportunityOptions(markets: PromptCommand[]): PromptCommand[] {
+  return [
+    {
+      id: "perps",
+      label: "perps",
+      hint: "[market…] [1h|4h|1d]",
+      description: "Hyperliquid: the market's mood, the best setups",
+      example: "/opportunities perps BTC ETH 4h",
+      icon: <ChartCandlestickIcon />,
+      options: markets,
+      many: true,
+    },
+    {
+      id: "predictions",
+      label: "predictions",
+      hint: "[category|topic] [1-10]",
+      description: "Polymarket: big moves, closing soon, coin flips",
+      example: "/opportunities predictions crypto",
+      icon: <VoteIcon />,
+      options: ODDS_CATEGORIES.map((c) => ({ ...c, example: `/opportunities predictions ${c.label}` })),
+    },
+  ].map((c) => ({ ...c, group: "Brief" }))
+}
 
 const CATEGORIES: Record<string, string> = {
   crypto: "Crypto",
@@ -200,10 +255,11 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
     {
       id: "opportunities",
       label: "opportunities",
-      hint: "[1h|4h|1d]",
+      hint: "[perps|predictions] [market…|topic]",
       description: "A morning brief: the market's mood, the best setups, what to watch",
       example: "/opportunities",
       icon: <SunriseIcon />,
+      options: opportunityOptions(markets?.length ? markets : marketOptions),
       group: TRADING,
     },
     {
@@ -214,15 +270,6 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       example: "/ideas BTC ETH 4h",
       icon: <LightbulbIcon />,
       options: markets?.length ? markets : marketOptions,
-      group: TRADING,
-    },
-    {
-      id: "odds",
-      label: "odds",
-      hint: "[topic]",
-      description: "Prediction markets on Polymarket: what the market expects",
-      example: "/odds fed rates",
-      icon: <VoteIcon />,
       group: TRADING,
     },
     {
@@ -305,6 +352,45 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       group: TRADING,
     },
     {
+      // The same command as Trading's, listed here too: "/opportunities predictions".
+      id: "opportunities-predictions",
+      label: "opportunities",
+      hint: "predictions [category|topic] [1-10]",
+      description: "Prediction markets worth a look today, and why",
+      example: "/opportunities predictions sports",
+      icon: <SunriseIcon />,
+      options: opportunityOptions(markets?.length ? markets : marketOptions),
+      group: PREDICTIONS,
+    },
+    {
+      id: "trending",
+      label: "trending",
+      hint: "[perps|predictions] [1-10]",
+      description: "What's moving in trading and prediction markets today",
+      example: "/trending",
+      icon: <FlameIcon />,
+      options: TRENDING,
+      group: PREDICTIONS,
+    },
+    {
+      id: "odds",
+      label: "odds",
+      hint: "[category] [1-10] or [topic]",
+      description: "Prediction markets on Polymarket, to bet on from the card",
+      example: "/odds sports 5",
+      icon: <VoteIcon />,
+      options: ODDS_CATEGORIES,
+      group: PREDICTIONS,
+    },
+    {
+      id: "bets",
+      label: "bets",
+      description: "Show this agent's bets, paper and live",
+      icon: <TicketIcon />,
+      run: actions.showBets,
+      group: PREDICTIONS,
+    },
+    {
       id: "schedule",
       label: "schedule",
       hint: "<what> <when>",
@@ -340,7 +426,7 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
   ]
 }
 
-const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showStrategies() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
+const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showStrategies() {}, showBets() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
 
 /** How long the "/command" a sent message starts with is ("/balance" of "/balance base"); 0 if none. */
 export function slashPrefixLength(text: string): number {

@@ -60,6 +60,7 @@ import {
   COW_SETTLEMENT,
   COW_VAULT_RELAYER,
 } from '../src/integrations/cow/cow-network.js';
+import { POLYMARKET_EXCHANGES } from '../src/integrations/polymarket/polymarket-network.js';
 
 interface Part {
   type: string;
@@ -1025,6 +1026,32 @@ describe('Privy wallet (e2e)', () => {
             },
           ],
         },
+        // Polymarket: signing in to its order book (its fixed message, no
+        // contract), and orders to its three exchanges on Polygon. No
+        // Deposit Wallet yet, so no rule for its batches.
+        {
+          name: 'Polymarket sign-in',
+          method: 'eth_signTypedData_v4',
+          conditions: [
+            { field: 'chainId', value: '137' },
+            {
+              field_source: 'ethereum_typed_data_message',
+              typed_data: { primary_type: 'ClobAuth' },
+              field: 'message',
+              operator: 'eq',
+              value: 'This message attests that I control the given wallet',
+            },
+          ],
+        },
+        ...POLYMARKET_EXCHANGES.flatMap((exchange) =>
+          [exchange, exchange.toLowerCase()].map((contract) => ({
+            method: 'eth_signTypedData_v4',
+            conditions: [
+              { field: 'verifyingContract', value: contract },
+              { field: 'chainId', value: '137' },
+            ],
+          })),
+        ),
       ],
     });
     // Privy refuses rule names of 50 characters or more.
@@ -2738,8 +2765,8 @@ describe('Privy wallet (e2e)', () => {
     const row = await prisma.connection.findFirstOrThrow({
       where: { userId: me.userId, provider: 'privy' },
     });
-    expect(row.settings).toMatchObject({ policyVersion: 5 });
-    // Connected before Privy Bridge, CoW and Hyperliquid: its policy has none of their rules yet.
+    expect(row.settings).toMatchObject({ policyVersion: 6 });
+    // Connected before Privy Bridge, CoW, Hyperliquid and Polymarket: its policy has none of their rules yet.
     const { policyVersion: _version, ...older } = row.settings as Record<
       string,
       unknown
@@ -2772,6 +2799,11 @@ describe('Privy wallet (e2e)', () => {
         })),
         // Hyperliquid's account actions.
         { method: 'eth_signTypedData_v4', name: 'Hyperliquid account actions' },
+        // Polymarket: sign-in, and a rule per exchange and address spelling.
+        { name: 'Polymarket sign-in' },
+        ...Array.from({ length: 6 }, () => ({
+          method: 'eth_signTypedData_v4',
+        })),
       ],
     });
     // Its wallets are untouched, and it's noted as current.
@@ -2779,7 +2811,7 @@ describe('Privy wallet (e2e)', () => {
       where: { id: row.id },
     });
     expect(kept.settings).toMatchObject({
-      policyVersion: 5,
+      policyVersion: 6,
       solana: { id: 'sol-wallet-1' },
       sui: { id: 'sui-wallet-1' },
       tron: { id: 'tron-wallet-1' },
