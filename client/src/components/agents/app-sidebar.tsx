@@ -29,6 +29,7 @@ import { useTeamChat } from "@/components/team/use-team-chat"
 import { usePins } from "@/components/agents/use-pins"
 import { StatusDot } from "@/components/agents/status-pill"
 import { useAgentActivity } from "@/components/agents/use-agent-activity"
+import { useWarmAgent } from "@/components/agents/use-warm-agent"
 import { usePreferences } from "@/stores/preferences-store"
 import { useRestoredLayout, useSessionStore } from "@/stores/session-store"
 import { SPLIT_MEDIA, TEAM, chatOfPath, useSplitSide } from "@/components/agents/use-split"
@@ -137,6 +138,7 @@ export function AppSidebar() {
 function ConversationNav({ pathname }: { pathname: string }) {
   const { agents } = useWorkspace()
   const activity = useAgentActivity()
+  const warm = useWarmAgent()
   const [query, setQuery] = React.useState("")
   const fade = useAnimation("fade")
   const q = query.trim().toLowerCase()
@@ -174,6 +176,7 @@ function ConversationNav({ pathname }: { pathname: string }) {
           index={index}
           active={pathname === href || pathname.startsWith(`${href}/`) || agent.id === side}
           onOpen={openChat(agent.id)}
+          onWarm={() => warm(agent.id)}
           pinned={pinned}
           onTogglePin={() => toggle(agent.id)}
         />
@@ -591,6 +594,7 @@ function AgentRow({
   index,
   active,
   onOpen,
+  onWarm,
   pinned,
   onTogglePin,
 }: {
@@ -601,6 +605,8 @@ function AgentRow({
   active: boolean
   /** Before the link opens it: may open it in split view instead. */
   onOpen?: (event: React.MouseEvent) => void
+  /** Pointed at or focused: load its chat ahead of the click. */
+  onWarm?: () => void
   pinned: boolean
   onTogglePin: () => void
 }) {
@@ -612,8 +618,11 @@ function AgentRow({
         size="lg"
         data-conversation
         isActive={active}
-        render={<Link href={href} />}
+        // The page itself is fetched ahead, so opening it doesn't wait on the server.
+        render={<Link href={href} prefetch />}
         onClick={onOpen}
+        onPointerEnter={onWarm}
+        onFocus={onWarm}
         tooltip={displayName(agent.name)}
         {...motion}
       >
