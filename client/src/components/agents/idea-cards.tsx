@@ -2,12 +2,18 @@
 
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { FlaskConicalIcon, XIcon, ZapIcon } from "lucide-react"
+import Link from "next/link"
+import { CheckIcon, ChevronDownIcon, XIcon } from "lucide-react"
 
+import { AgentAvatar } from "@/components/agents/agent-avatar"
+import { useChatSender } from "@/components/agents/chat-sender"
+import { LiveButton, PracticeButton } from "@/components/agents/mode-buttons"
+import { WalletDeposit } from "@/components/agents/wallet-deposit"
 import { SideBadge } from "@/components/apps/perps"
 import { StrategyStatus } from "@/components/apps/strategies-center"
 import { MarketName, Panel, PanelLink, priceText } from "@/components/agents/market-cards"
-import { Button } from "@/components/ui/button"
+import { TextButton } from "@/components/agents/perps-cards"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { errorInfo } from "@/lib/api/errors"
 import type { CandleBar, PerpsStrategy } from "@/lib/api/types"
@@ -74,6 +80,8 @@ export interface Watch {
 }
 
 export type OpportunitiesAnswer = IdeasAnswer & {
+  /** The markets it's on, when the user named some; the whole market otherwise. */
+  focus?: string[]
   at: string
   mood: {
     up: number
@@ -207,6 +215,295 @@ function RiskReward({ idea }: { idea: Idea }) {
   )
 }
 
+type Tone = "good" | "bad" | "warn" | "plain"
+
+const TONE: Record<Tone, string> = {
+  good: "bg-(--g-st-done)",
+  bad: "bg-(--g-danger)",
+  warn: "bg-(--g-st-needs)",
+  plain: "bg-foreground/35",
+}
+
+/** What stands out about an idea, from its own numbers: the setup, reward vs risk, how far, leverage. */
+function ideaSignals(idea: Idea): { tone: Tone; text: string }[] {
+  const out: { tone: Tone; text: string }[] = []
+  if (typeof idea.score === "number") {
+    out.push({
+      tone: idea.score >= 70 ? "good" : idea.score < 45 ? "warn" : "plain",
+      text: `Setup scores ${idea.score} of 100${idea.scoreParts ? ` (trend ${idea.scoreParts.trend}, reward vs risk ${idea.scoreParts.rewardRisk}, near the price ${idea.scoreParts.nearness})` : ""}: it rates the setup, not the chance it wins`,
+    })
+  }
+  if (idea.rewardRisk >= 2) out.push({ tone: "good", text: `Could make ${idea.rewardRisk}x what it risks if the take profit is hit` })
+  else if (idea.rewardRisk < 1.5)
+    out.push({ tone: "warn", text: `Makes only ${idea.rewardRisk}x what it risks: it needs to win more often than it loses` })
+  else out.push({ tone: "plain", text: `Makes ${idea.rewardRisk}x what it risks if it works` })
+
+  const wait = waitText(idea.expiresInHours)
+  if (idea.distancePercent <= 1) out.push({ tone: "plain", text: `Close: a ${idea.distancePercent}% move opens it, so it may start soon` })
+  else if (idea.distancePercent >= 5)
+    out.push({ tone: "warn", text: `Needs a ${idea.distancePercent}% move first: it may never open in the ${wait} it waits` })
+  else out.push({ tone: "plain", text: `Opens after a ${idea.distancePercent}% move, if it comes within ${wait}` })
+
+  const entry = Number(idea.triggerPrice)
+  const stopPct = entry ? (Math.abs(entry - Number(idea.stopLoss)) / entry) * 100 : 0
+  const leverage = Math.max(idea.leverage, 1)
+  if (idea.leverage >= 10)
+    out.push({
+      tone: "warn",
+      text: `At ${idea.leverage}x, a ${Number((100 / leverage).toFixed(1))}% move against it takes the whole margin: the stop at ${Number(stopPct.toFixed(1))}% has to fill`,
+    })
+  else
+    out.push({
+      tone: "plain",
+      text: `${usd(Number(idea.sizeUsd) / leverage)} of margin at ${idea.leverage}x; the stop is ${Number(stopPct.toFixed(1))}% away`,
+    })
+  return out
+}
+
+/** An idea in words: what happens if it opens, what stands out, and asking the agent for a second look. */
+function IdeaCheck({ idea }: { idea: Idea }) {
+  const sender = useChatSender()
+  const [asked, setAsked] = React.useState(false)
+  const entry = Number(idea.triggerPrice)
+  const size = Number(idea.sizeUsd)
+  const risk = (size * Math.abs(entry - Number(idea.stopLoss))) / entry
+  const reward = (size * Math.abs(Number(idea.takeProfit) - entry)) / entry
+  const wait = waitText(idea.expiresInHours)
+  const ask = async () => {
+    if (!sender) return
+    const ok = await sender.send(
+      `Analyze this trade idea before I start it: ${idea.name}, a ${idea.side} on ${idea.market} (Hyperliquid) that opens ${idea.trigger} $${priceText(entry)}, with a stop loss at $${priceText(Number(idea.stopLoss))} and a take profit at $${priceText(Number(idea.takeProfit))}, ${usd(size)} at ${idea.leverage}x. The price is $${priceText(idea.price)} now. Look at the chart, funding and order book, then tell me the risks and what you make of it. Don't start it.`,
+    )
+    if (ok) setAsked(true)
+  }
+  return (
+    <div className="flex flex-col gap-3 rounded-(--g-r-lg) bg-background p-3 ring-1 ring-border/60">
+      <p className="text-[12.5px] leading-[18px] text-g-2">
+        If {idea.market} goes {idea.trigger} ${priceText(entry)} within {wait}, it opens a {idea.side} of {usd(size)} at{" "}
+        {idea.leverage}x. It closes at the take profit for about{" "}
+        <span className="text-(--g-st-done-text)">+{usd(reward)}</span> or at the stop loss for about{" "}
+        <span className="text-(--g-danger)">-{usd(risk)}</span>, before fees. If the price doesn&apos;t get there in time,
+        nothing opens and nothing is spent.
+      </p>
+      <ul className="flex flex-col gap-1">
+        {ideaSignals(idea).map((s) => (
+          <li key={s.text} className="flex items-start gap-2 text-[12.5px] leading-[18px] text-g-2">
+            <span className={cn("mt-[6px] size-1.5 shrink-0 rounded-full", TONE[s.tone])} aria-hidden />
+            {s.text}
+          </li>
+        ))}
+      </ul>
+      {sender && (
+        <div className="flex items-center gap-2 border-t border-border/60 pt-2.5">
+          {asked ? (
+            <span className="flex items-center gap-1.5 text-[12.5px] text-g-2">
+              <AgentAvatar name={sender.agentName} avatar={sender.agentAvatar} className="size-4" />
+              Asked {sender.agentName}: the analysis is coming in the chat
+            </span>
+          ) : (
+            <>
+              <span className="min-w-0 flex-1 text-[12px] text-g-3">
+                The levels come from the candles, not a forecast. Want a second look first?
+              </span>
+              <Button type="button" size="xs" variant="secondary" onClick={() => void ask()}>
+                <AgentAvatar name={sender.agentName} avatar={sender.agentAvatar} className="size-4" />
+                Ask {sender.agentName}
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Which idea on which card. */
+interface IdeaRef {
+  messageId: string
+  toolCallId: string
+  ideaId: string
+}
+
+const STEPS = ["Wallet", "Funds", "Start"] as const
+
+/** Where the live flow is: wallet, funds or start, as a row of three. */
+function Progress({ at }: { at: number }) {
+  return (
+    <ol className="flex items-center gap-1.5 t-meta">
+      {STEPS.map((label, i) => (
+        <li key={label} className="flex items-center gap-1.5">
+          {i > 0 && <span className={cn("h-px w-4", i <= at ? "bg-(--g-st-done)" : "bg-border")} aria-hidden />}
+          <span
+            className={cn(
+              "flex size-4 items-center justify-center rounded-full text-[10px] font-semibold",
+              i < at ? "bg-(--g-st-done) text-white" : i === at ? "bg-primary text-primary-foreground" : "bg-foreground/[0.07] text-g-3",
+            )}
+          >
+            {i < at ? <CheckIcon className="size-2.5" /> : i + 1}
+          </span>
+          <span className={i === at ? "font-medium text-g-1" : "text-g-3"}>{label}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/**
+ * Starting an idea live, one step at a time in the card, until it's
+ * running: a wallet if there's none, then the money it needs (moved from
+ * the wallet on a tap, or, with none there, the wallet's QR code to send
+ * USDC to, waiting until it lands), then the start itself. Each step reads
+ * the account again, so it moves on by itself once something arrives.
+ */
+function LiveFlow({
+  idea,
+  pick,
+  starting,
+  error,
+  onStart,
+  onPaper,
+  onBack,
+}: {
+  idea: Idea
+  pick: IdeaRef
+  starting: "paper" | "live" | null
+  error?: string
+  onStart: () => void
+  onPaper: () => void
+  onBack: () => void
+}) {
+  const trpc = useTRPC()
+  const [moving, setMoving] = React.useState(false)
+  const plan = useQuery({
+    ...trpc.hyperliquid.livePlan.queryOptions(pick),
+    // Waiting on something outside the card (a wallet, USDC sent, a deposit landing): look again every few seconds.
+    refetchInterval: (q) => {
+      const p = q.state.data
+      if (!p) return false
+      if (!p.wallet) return 5000
+      if (p.ready) return false
+      return moving ? 3000 : p.receive ? 5000 : false
+    },
+  })
+  const fund = useMutation(trpc.hyperliquid.fundIdea.mutationOptions({ onSuccess: () => setMoving(true) }))
+  const p = plan.data
+  const size = usd(Number(idea.sizeUsd))
+  const at = !p || !p.wallet ? 0 : p.ready ? 2 : 1
+
+  const body = (() => {
+    if (plan.isPending)
+      return (
+        <span className="flex items-center gap-2 t-meta text-g-3">
+          <Spinner /> Getting it ready…
+        </span>
+      )
+    if (plan.isError || !p) return <p className="t-meta text-(--g-danger)">{errorInfo(plan.error).message}</p>
+    if (!p.wallet)
+      return (
+        <div className="flex flex-col gap-2">
+          <p className="text-[13px] leading-5 font-medium text-g-1">First, a wallet of your own</p>
+          <p className="text-[12.5px] leading-[18px] text-g-2">
+            Live trades use your own Privy wallet: its Hyperliquid account holds the money, and only you can move it out.
+            Set it up, then come back here: this card carries on by itself.
+          </p>
+          <div className="flex items-center gap-2 pt-0.5">
+            <Link href="/apps/wallet" target="_blank" className={buttonVariants({ size: "sm" })}>
+              Set up wallet
+            </Link>
+            <span className="flex items-center gap-1.5 t-meta text-g-3">
+              <Spinner className="size-3" /> Waiting for it
+            </span>
+          </div>
+        </div>
+      )
+    if (p.ready)
+      return (
+        <div className="flex flex-col gap-2">
+          <p className="text-[13px] leading-5 font-medium text-g-1">Ready to start</p>
+          <p className="text-[12.5px] leading-[18px] text-g-2">
+            It waits for {idea.market} to go {idea.trigger} ${priceText(Number(idea.triggerPrice))}, then opens a {idea.side}{" "}
+            of {size} at {idea.leverage}x, with its stop loss at ${priceText(Number(idea.stopLoss))} and take profit at $
+            {priceText(Number(idea.takeProfit))}. It holds about {usd(p.marginUsd)} of your {usd(p.freeUsd)} as margin, and
+            can lose at most that. You can cancel it any time before it opens.
+          </p>
+          {error && <p className="t-meta text-(--g-danger)">{error}</p>}
+        </div>
+      )
+    const short = `This trade holds about ${usd(p.marginUsd)} as margin; your Hyperliquid account has ${usd(p.freeUsd)}.`
+    if (moving)
+      return (
+        <div className="flex flex-col gap-2">
+          <p className="flex items-center gap-2 text-[13px] leading-5 font-medium text-g-1">
+            <Spinner className="size-3.5" /> Moving it to Hyperliquid…
+          </p>
+          <p className="text-[12.5px] leading-[18px] text-g-2">It usually lands in under a minute. This card moves on when it does.</p>
+        </div>
+      )
+    if (p.deposit)
+      return (
+        <div className="flex flex-col gap-2">
+          <p className="text-[13px] leading-5 font-medium text-g-1">Move {usd(Number(p.deposit.amount))} to Hyperliquid</p>
+          <p className="text-[12.5px] leading-[18px] text-g-2">
+            {short} Your wallet has the USDC on {p.deposit.from}: move {p.deposit.amount} USDC over, and about{" "}
+            {p.deposit.receive} arrives {p.deposit.arrives}.
+          </p>
+          <p className="t-meta text-g-3">Fees: {p.deposit.fees}</p>
+          {fund.error && <p className="t-meta text-(--g-danger)">{errorInfo(fund.error).message}</p>}
+        </div>
+      )
+    if (p.receive)
+      return (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <p className="text-[13px] leading-5 font-medium text-g-1">
+              Add {usd(Number(p.receive.amount))} of USDC to your wallet
+            </p>
+            <p className="text-[12.5px] leading-[18px] text-g-2">
+              {short} Send at least {p.receive.amount} USDC on {p.receive.chain.name} to your wallet, from an exchange or
+              another wallet. Once it lands, the next step is one tap to move it to Hyperliquid.
+            </p>
+          </div>
+          <WalletDeposit deposit={{ walletApp: "wallet", address: p.receive.address, chain: p.receive.chain, token: p.receive.token }} />
+          <span className="flex items-center gap-1.5 t-meta text-g-3">
+            <Spinner className="size-3" /> Waiting for the USDC to arrive
+          </span>
+        </div>
+      )
+    return null
+  })()
+
+  return (
+    <div className="flex flex-col gap-3 rounded-(--g-r-lg) bg-background p-3 ring-1 ring-border/60">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="t-body-strong text-g-1">Place live trade · {size}</span>
+        <Progress at={at} />
+      </div>
+      {body}
+      <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-border/60 pt-2.5">
+        {at < 2 && <span className="mr-auto t-meta text-g-3">Not sure yet? A practice trade runs the same way with pretend money.</span>}
+        <Button size="sm" variant="ghost" disabled={starting !== null || fund.isPending} onClick={onBack}>
+          Back
+        </Button>
+        {at < 2 && (
+          <PracticeButton disabled={starting !== null} busy={starting === "paper"} onClick={onPaper}>
+            Practice instead
+          </PracticeButton>
+        )}
+        {p?.wallet && !p.ready && p.deposit && !moving && (
+          <LiveButton disabled={fund.isPending} busy={fund.isPending} onClick={() => fund.mutate(pick)}>
+            Move {usd(Number(p.deposit.amount))} to Hyperliquid
+          </LiveButton>
+        )}
+        {p?.wallet && p.ready && (
+          <LiveButton disabled={starting !== null} busy={starting === "live"} onClick={onStart}>
+            Place live trade, {size}
+          </LiveButton>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function Level({ label, value, className }: { label: string; value: string; className?: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
@@ -225,6 +522,7 @@ function IdeaRow({
   onStart,
   starting,
   error,
+  pick,
 }: {
   idea: Idea
   /** Where its dismissal is remembered (cardKey). */
@@ -238,6 +536,8 @@ function IdeaRow({
   /** Which way it's being started, while it is. */
   starting: "paper" | "live" | null
   error?: string
+  /** Which idea on which card, for starting it live. */
+  pick: IdeaRef
 }) {
   // Remembered in this browser: still dismissed after leaving the chat, a reload or a restart.
   const dismissed = useCardStore((s) => storeKey in s.dismissed)
@@ -245,6 +545,7 @@ function IdeaRow({
   const setDismissed = (value: boolean) => setStored(storeKey, value)
   // Live spends real money: a second tap confirms it.
   const [confirmLive, setConfirmLive] = React.useState(false)
+  const [open, setOpen] = React.useState(false)
   // A pending confirm doesn't wait across pages: closed when this one is hidden.
   React.useLayoutEffect(() => () => setConfirmLive(false), [])
   const isLong = idea.side === "long"
@@ -306,10 +607,30 @@ function IdeaRow({
 
       <RiskReward idea={idea} />
 
+      {open && <IdeaCheck idea={idea} />}
+
+      {confirmLive && !running && (
+        <LiveFlow
+          idea={idea}
+          pick={pick}
+          starting={starting}
+          error={error}
+          onBack={() => setConfirmLive(false)}
+          onPaper={() => onStart(true)}
+          onStart={() => onStart(false)}
+        />
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="t-meta text-g-3 tabular-nums">
-          Now ${priceText(idea.price)} · {usd(Number(idea.sizeUsd))} at {idea.leverage}x · waits{" "}
-          {waitText(idea.expiresInHours)}
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 t-meta text-g-3 tabular-nums">
+          <TextButton aria-expanded={open} onClick={() => setOpen((o) => !o)} className="-ml-1.5 inline-flex items-center gap-0.5 text-(--g-accent-text)">
+            Breakdown
+            <ChevronDownIcon className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+          </TextButton>
+          <span>
+            Now ${priceText(idea.price)} · {usd(Number(idea.sizeUsd))} at {idea.leverage}x · waits{" "}
+            {waitText(idea.expiresInHours)}
+          </span>
         </span>
         {running ? (
           <span className="ml-auto flex items-center gap-2">
@@ -323,41 +644,20 @@ function IdeaRow({
               <XIcon data-icon="inline-start" />
               Dismiss
             </Button>
-            {confirmLive ? (
+            {!confirmLive && (
               <>
-                <Button size="sm" variant="ghost" disabled={starting !== null} onClick={() => setConfirmLive(false)}>
-                  Back
-                </Button>
-                <Button size="sm" disabled={starting !== null} onClick={() => onStart(false)}>
-                  {starting === "live" ? <Spinner data-icon="inline-start" /> : <ZapIcon data-icon="inline-start" />}
-                  Start live, {usd(Number(idea.sizeUsd))}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={starting !== null || idea.allowed === false}
-                  title={idea.allowed === false ? "Not one of the markets in this agent's rules: paper only" : undefined}
-                  onClick={() => setConfirmLive(true)}
-                >
-                  <ZapIcon data-icon="inline-start" />
-                  Live
-                </Button>
-                <Button size="sm" disabled={starting !== null} onClick={() => onStart(true)}>
-                  {starting === "paper" ? <Spinner data-icon="inline-start" /> : <FlaskConicalIcon data-icon="inline-start" />}
-                  Paper
-                </Button>
+                <PracticeButton disabled={starting !== null} busy={starting === "paper"} onClick={() => onStart(true)}>
+                  Practice trade
+                </PracticeButton>
+                <LiveButton disabled={starting !== null} onClick={() => setConfirmLive(true)}>
+                  Place live trade
+                </LiveButton>
               </>
             )}
           </span>
         )}
       </div>
-      {idea.allowed === false && !running && (
-        <p className="t-meta text-g-3">Not in this agent&apos;s trading rules: paper only, unless you add {idea.market} to them.</p>
-      )}
-      {error && !running && <p className="t-meta text-(--g-danger)">{error}</p>}
+      {error && !running && !confirmLive && <p className="t-meta text-(--g-danger)">{error}</p>}
     </li>
   )
 }
@@ -391,7 +691,17 @@ function useIdeaStarts(messageId: string, toolCallId: string, enabled: boolean) 
 }
 
 /** Ideas as rows, best scored first: the first marked when there's a choice and it's a fair one at least. */
-function IdeaList({ ideas, messageId, toolCallId, ranked = false }: { ideas: Idea[]; messageId: string; toolCallId: string; ranked?: boolean }) {
+function IdeaList({
+  ideas,
+  messageId,
+  toolCallId,
+  ranked = false,
+}: {
+  ideas: Idea[]
+  messageId: string
+  toolCallId: string
+  ranked?: boolean
+}) {
   const starts = useIdeaStarts(messageId, toolCallId, ideas.length > 0)
   return (
     <ul className="flex flex-col divide-y divide-border/60">
@@ -406,6 +716,7 @@ function IdeaList({ ideas, messageId, toolCallId, ranked = false }: { ideas: Ide
           error={starts.errors[idea.id]}
           starting={starts.startingOf(idea.id)}
           onStart={(paper) => starts.start(idea.id, paper)}
+          pick={{ messageId, toolCallId, ideaId: idea.id }}
         />
       ))}
     </ul>
@@ -436,7 +747,15 @@ function ScannedList({ scanned }: { scanned: IdeasAnswer["scanned"] }) {
 const FOOTER = "Scores rate the setup, not the chance it wins · before fees"
 
 /** The ideas from one scan, best scored first; or, with none, what each market is doing. */
-export function IdeasCard({ ideas: answer, messageId, toolCallId }: { ideas: IdeasAnswer; messageId: string; toolCallId: string }) {
+export function IdeasCard({
+  ideas: answer,
+  messageId,
+  toolCallId,
+}: {
+  ideas: IdeasAnswer
+  messageId: string
+  toolCallId: string
+}) {
   const name = answer.venueName ?? answer.venue
   return (
     <Panel
@@ -545,13 +864,21 @@ function WatchList({ watch }: { watch: Watch[] }) {
 }
 
 /** The morning brief: the market's mood, the top opportunities to start, and markets worth watching. */
-export function OpportunitiesCard({ brief, messageId, toolCallId }: { brief: OpportunitiesAnswer; messageId: string; toolCallId: string }) {
+export function OpportunitiesCard({
+  brief,
+  messageId,
+  toolCallId,
+}: {
+  brief: OpportunitiesAnswer
+  messageId: string
+  toolCallId: string
+}) {
   const name = brief.venueName ?? brief.venue
   const when = new Date(brief.at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
   return (
     <Panel
       venue={brief.venue}
-      title={`Opportunities · ${name} · ${brief.interval} candles`}
+      title={`Opportunities · ${name}${brief.focus?.length ? ` · ${brief.focus.join(", ")}` : ""} · ${brief.interval} candles`}
       aside={<span>{when}</span>}
       footer={
         <>
@@ -560,8 +887,17 @@ export function OpportunitiesCard({ brief, messageId, toolCallId }: { brief: Opp
         </>
       }
     >
-      <Section title="Market mood" />
-      <Mood mood={brief.mood} />
+      {brief.focus?.length ? (
+        <>
+          <Section title={brief.focus.length > 1 ? "Their trends" : "Its trend"} />
+          <ScannedList scanned={brief.scanned} />
+        </>
+      ) : (
+        <>
+          <Section title="Market mood" />
+          <Mood mood={brief.mood} />
+        </>
+      )}
       <Section
         title="Top opportunities"
         aside={brief.ideas.length ? "best first" : undefined}

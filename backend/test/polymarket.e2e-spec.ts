@@ -326,6 +326,21 @@ describe('Polymarket read-only and paper (e2e)', () => {
     ];
     await c.send(id, '/odds fed');
     const [, reply] = await c.settled(id, 2);
+    // A shortcut uses its own app's tools alone.
+    const offered = model.lastCall?.tools ?? [];
+    expect(offered).toContain('polymarket_search');
+    expect(
+      offered.filter(
+        (t) => !t.startsWith('polymarket_') && !t.startsWith('request_'),
+      ),
+    ).toEqual([]);
+    // A trading shortcut next, in the same chat: no prediction tools.
+    answers = ['No Hyperliquid here yet.'];
+    await c.send(id, '/ideas SOL');
+    await c.settled(id, 4);
+    expect(
+      (model.lastCall?.tools ?? []).filter((t) => t.startsWith('polymarket_')),
+    ).toEqual([]);
     expect(output(reply, 'polymarket_search')).toMatchObject({
       venue: 'polymarket',
       query: 'fed',
@@ -375,6 +390,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
     ];
     await c.send(id, '/odds sports');
     const [, reply] = await c.settled(id, 2);
+
     expect(output(reply, 'polymarket_search')).toMatchObject({
       category: 'sports',
       query: null,
@@ -411,6 +427,29 @@ describe('Polymarket read-only and paper (e2e)', () => {
       .auth(me.token, { type: 'bearer' })
       .expect(200);
     expect(positions.open).toHaveLength(1);
+
+    // Decided as a split: each share paid 50¢, not left open.
+    market = fed({
+      closed: true,
+      outcomePrices: '["0.5", "0.5"]',
+      resolutionStatus: 'resolved',
+    });
+    expect(await app.get(Polymarket).settle(me.userId)).toBeNull();
+    const { body: after } = await http()
+      .get('/integrations/polymarket/positions')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    const split = after.closed[0];
+    expect(split).toMatchObject({ status: 'resolved', exitPrice: 0.5 });
+    expect(split.proceedsUsd).toBeCloseTo(split.shares * 0.5, 1);
+    const notices = (await c.settled(id, 3))
+      .flatMap((m) => m.parts)
+      .filter((p) => p.text?.startsWith('📝 Paper:'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0].text).toContain(
+      'was decided as a split (Yes 50¢, No 50¢ a share). Your Yes bet was paid 50¢ a share',
+    );
+    market = fed();
   });
 
   it('fills a paper bet through the real book, adds to it, and settles it once when decided', async () => {

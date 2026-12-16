@@ -101,6 +101,70 @@ export class PolymarketTools {
   }
 
   @AgentFunction({
+    name: 'polymarket_opportunities',
+    description:
+      'A brief of prediction markets worth a look today on Polymarket, picked in code from the most traded open ones (in a category, or about a topic, if given): odds that moved a lot today, markets decided within three days that are still open, near coin flips with real money on them, and the busiest today. Shown to the user as cards they can bet on from, each with why it was picked. The picks are what stands out, not advice or predictions of makbots.',
+    inputSchema: objectSchema<{
+      category?: PredictionCategory;
+      query?: string;
+      limit?: number;
+    }>(
+      {
+        category: {
+          type: 'string',
+          enum: [...PREDICTION_CATEGORIES],
+          description:
+            'Only this Polymarket category, when the user names one ("/opportunities predictions sports").',
+        },
+        query: {
+          type: 'string',
+          description:
+            'Only markets about this topic, in a few words, when the user names one that isn\'t a category ("/opportunities predictions fed rates").',
+          maxLength: 120,
+        },
+        limit: {
+          type: 'integer',
+          description: `How many events, 1 to ${MAX_EVENTS}. 5 if not given.`,
+        },
+      },
+      [],
+    ),
+  })
+  opportunities(
+    input: { category?: PredictionCategory; query?: string; limit?: number },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('polymarket_opportunities', ctx, async () => {
+      const limit = Math.min(
+        Math.max(Math.floor(input.limit ?? 5), 1),
+        MAX_EVENTS,
+      );
+      const category = PREDICTION_CATEGORIES.find((c) => c === input.category);
+      const query = input.query?.trim() || undefined;
+      const events = await this.polymarket.opportunities(
+        limit,
+        query ? undefined : category,
+        query,
+      );
+      return {
+        shown:
+          'The user sees these markets as cards, each with why it was picked. Don\'t repeat the list: in two or three sentences, say which stands out and why, with odds as "the market gives it 62%", never as facts.',
+        venue: VENUE,
+        venueName: 'Polymarket',
+        query: query ?? null,
+        category: query ? null : (category ?? null),
+        opportunities: true,
+        events: events.map((e) => ({
+          ...e,
+          url: e.slug
+            ? `https://polymarket.com/event/${e.slug}`
+            : 'https://polymarket.com',
+        })),
+      };
+    });
+  }
+
+  @AgentFunction({
     name: 'polymarket_market',
     description:
       "One Polymarket market in detail, shown to the user as a chart: its outcomes and prices, an outcome's price history over a range (how the market's odds moved), the best bid and ask now, volume, liquidity and when it's decided. Read it before suggesting a paper bet.",

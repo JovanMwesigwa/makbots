@@ -4,7 +4,10 @@ import {
   chance,
   eventOf,
   marketOf,
+  opportunitiesOf,
   outcomeNamed,
+  payoutOf,
+  resultWords,
   sellFill,
   type GammaMarket,
 } from './polymarket-markets.js';
@@ -53,6 +56,39 @@ describe('Polymarket markets', () => {
     ).toBe('No');
     // Closed but not yet paid out: no winner yet.
     expect(marketOf(gamma({ closed: true })).winner).toBeNull();
+  });
+
+  it('pays a split (50-50) result, and waits on a closed market not yet resolved', () => {
+    const split = marketOf(
+      gamma({
+        closed: true,
+        outcomePrices: '["0.5", "0.5"]',
+        resolutionStatus: 'resolved',
+      }),
+    );
+    expect(split.winner).toBeNull();
+    expect(payoutOf(split, 'yes')).toBe(0.5);
+    expect(payoutOf(split, 'No')).toBe(0.5);
+    expect(resultWords(split)).toBe('as a split (Yes 50¢, No 50¢ a share)');
+
+    // Closed, its result still to come: the last prices aren't payouts.
+    const waiting = marketOf(
+      gamma({ closed: true, outcomePrices: '["0.97", "0.03"]' }),
+    );
+    expect(payoutOf(waiting, 'Yes')).toBeNull();
+    const proposed = marketOf(
+      gamma({
+        closed: true,
+        outcomePrices: '["0.5", "0.5"]',
+        resolutionStatus: 'proposed',
+      }),
+    );
+    expect(payoutOf(proposed, 'Yes')).toBeNull();
+
+    // A plain win: 1 and 0.
+    const won = marketOf(gamma({ closed: true, outcomePrices: '["0", "1"]' }));
+    expect([payoutOf(won, 'Yes'), payoutOf(won, 'No')]).toEqual([0, 1]);
+    expect(resultWords(won)).toBe('No');
   });
 
   it("lists an event's open markets, likeliest first", () => {
@@ -146,5 +182,37 @@ describe('Polymarket markets', () => {
   it('says a price as a chance', () => {
     expect(chance(0.625)).toBe('62.5%');
     expect(chance(0.0065)).toBe('0.65%');
+  });
+
+  it('picks opportunities with why: a big move, closing soon, a coin flip, the busiest', () => {
+    const now = Date.parse('2027-03-01T00:00:00Z');
+    const ev = (id: string, over: Partial<GammaMarket>, volume24hr: number) =>
+      eventOf({
+        id,
+        title: `Event ${id}`,
+        volume24hr,
+        endDate: over.endDate ?? '2027-06-01T00:00:00Z',
+        markets: [gamma({ id, ...over, volume24hr })],
+      });
+    const events = [
+      ev('quiet', { outcomePrices: '["0.9","0.1"]' }, 100),
+      ev('moved', { oneDayPriceChange: 0.12 }, 500),
+      ev('soon', { endDate: '2027-03-02T12:00:00Z' }, 50),
+      ev('flip', { outcomePrices: '["0.5","0.5"]' }, 20_000),
+    ];
+    const picked = opportunitiesOf(events, 5, now);
+    expect(picked.map((e) => e.id)).toEqual(['moved', 'flip', 'soon', 'quiet']);
+    expect(picked[0].why[0]).toBe('Odds up 12 points today, to 62.5%');
+    expect(picked[2].why[0]).toBe(
+      'Decided in 36 hours, still open: Will the Fed cut in March? at 62.5%',
+    );
+    // A coin flip that's also among the busiest outranks closing soon.
+    expect(picked[1].why).toEqual([
+      'A near coin flip: Yes 50%, No 50%',
+      'Among the most traded today ($20,000)',
+    ]);
+    // In the top three by volume only, so it still comes, last.
+    expect(picked[3].why).toEqual(['Among the most traded today ($100)']);
+    expect(opportunitiesOf(events, 2, now)).toHaveLength(2);
   });
 });

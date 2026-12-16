@@ -76,10 +76,12 @@ export class PerpsWatcher {
       'organisationId' | 'userId' | 'conversationId'
     > & { agentId: string },
     approved: OpenPositionApproval,
+    /** The user started it themselves: the agent's rules don't apply. */
+    byUser = false,
   ) {
     const opened = await this.hyperliquid.open(
       target.userId,
-      target.agentId,
+      byUser ? null : target.agentId,
       approved,
     );
     const watched = await this.track({

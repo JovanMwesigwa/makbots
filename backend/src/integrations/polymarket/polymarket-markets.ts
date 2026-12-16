@@ -31,6 +31,9 @@ export interface GammaMarket {
   orderMinSize?: number;
   /** A game's market: "moneyline" (who wins), "spreads", "totals"… */
   sportsMarketType?: string | null;
+  /** "resolved" once decided and paid (outcomePrices are then the payouts). */
+  resolutionStatus?: string | null;
+  umaResolutionStatus?: string | null;
 }
 
 export interface GammaEvent {
@@ -88,8 +91,10 @@ export interface Market {
   acceptingOrders: boolean;
   /** The smallest order, in shares. */
   minShares: number;
-  /** The outcome that won, once decided (its price 1). */
+  /** The outcome that won, once decided (its price 1); null for a split (50-50) result. */
   winner: string | null;
+  /** Once decided: what a share of each outcome paid, in their order (1 and 0, or 0.5 and 0.5 for a 50-50); null until then. */
+  payouts: number[] | null;
   /** A game's market: "moneyline" (who wins the game), "spreads", "totals"…; null outside sports. */
   kind: string | null;
 }
@@ -138,8 +143,19 @@ export function marketOf(m: GammaMarket): Market {
     assetId: positions[i] ?? tokens[i] ?? '',
   }));
   const closed = m.closed === true;
-  // Decided when it's closed and one outcome is priced at 1 (paid in full).
+  // Decided when it's closed and one outcome is priced at 1 (paid in full),
+  // or Polymarket says it's resolved with prices that add up to 1: the
+  // payouts, a 50-50 split included. A closed market still waiting for its
+  // result shows its last prices (0.97 and 0.03), which aren't payouts.
   const won = closed ? outcomes.find((o) => o.price >= 0.999) : undefined;
+  const resolved =
+    closed &&
+    [m.resolutionStatus, m.umaResolutionStatus].includes('resolved') &&
+    Math.abs(outcomes.reduce((sum, o) => sum + o.price, 0) - 1) < 0.01;
+  const payouts =
+    won || resolved
+      ? outcomes.map((o) => (won ? (o === won ? 1 : 0) : o.price))
+      : null;
   return {
     id: String(m.id),
     question: m.question,
@@ -156,6 +172,7 @@ export function marketOf(m: GammaMarket): Market {
     acceptingOrders: !closed && m.acceptingOrders !== false,
     minShares: num(m.orderMinSize),
     winner: won?.name ?? null,
+    payouts,
     kind: m.sportsMarketType?.trim() || null,
   };
 }
@@ -204,6 +221,29 @@ export function eventOf(e: GammaEvent, most = 8): Event {
     ),
     markets,
   };
+}
+
+/** What a share of this outcome paid once the market was decided (1 won, 0 lost, 0.5 a split), or null until then. */
+export function payoutOf(market: Market, outcome: string): number | null {
+  if (!market.payouts) return null;
+  const i = market.outcomes.findIndex(
+    (o) => o.name.toLowerCase() === outcome.trim().toLowerCase(),
+  );
+  return i < 0 ? null : (market.payouts[i] ?? 0);
+}
+
+/** How a decided market came out, in words: "Yes", or "as a split (Yes 50¢, No 50¢ a share)". */
+export function resultWords(market: Market): string {
+  if (market.winner) return market.winner;
+  const parts = (market.payouts ?? []).map(
+    (p, i) => `${market.outcomes[i]?.name} ${Math.round(p * 100)}¢`,
+  );
+  return `as a split (${parts.join(', ')} a share)`;
+}
+
+/** What a decided bet did, in words: won, lost, or was paid part (a split). */
+export function betResult(pay: number): 'won' | 'lost' | 'split' {
+  return pay >= 0.999 ? 'won' : pay <= 0 ? 'lost' : 'split';
 }
 
 /** The outcome named, any case; null if there's none. */
@@ -291,3 +331,97 @@ export const chance = (price: number) =>
 /** Dollars, in words. */
 export const dollars = (n: number) =>
   `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** An event worth a look, and why, in words. */
+export type Opportunity = Event & { why: string[] };
+
+const HOUR = 3_600_000;
+
+/** Hours or days, in words: 5 → "5 hours", 50 → "2 days". */
+const timeLeft = (hours: number) =>
+  hours < 1
+    ? 'under an hour'
+    : hours < 48
+      ? `${Math.round(hours)} hour${Math.round(hours) === 1 ? '' : 's'}`
+      : `${Math.round(hours / 24)} days`;
+
+/** A market's name in an event: its own label, or the question. */
+const nameIn = (m: Market) => m.label ?? m.question;
+
+/**
+ * Prediction markets worth a look, picked in code from the most traded
+ * open events: odds that moved a lot today, a market decided within
+ * three days that's still open, a near coin flip with real money on it,
+ * and the busiest today. Each comes with why, in words; the likeliest
+ * reasons first, at most `limit`.
+ */
+export function opportunitiesOf(
+  events: Event[],
+  limit: number,
+  now = Date.now(),
+): Opportunity[] {
+  const busiest = new Set(
+    [...events]
+      .sort((a, b) => b.volume24hUsd - a.volume24hUsd)
+      .slice(0, 3)
+      .map((e) => e.id),
+  );
+  const scored = events.flatMap((e) => {
+    const why: string[] = [];
+    let score = 0;
+    const lead = e.markets[0];
+    if (!lead) return [];
+    const yes = lead.outcomes[0];
+    // The biggest move today among its markets.
+    const moved = [...e.markets]
+      .filter((m) => m.dayChange !== null)
+      .sort((a, b) => Math.abs(b.dayChange!) - Math.abs(a.dayChange!))[0];
+    if (moved && Math.abs(moved.dayChange!) >= 0.05) {
+      const points = Math.round(moved.dayChange! * 100);
+      why.push(
+        `${e.markets.length > 1 ? `${nameIn(moved)}: odds` : 'Odds'} ${points > 0 ? 'up' : 'down'} ${Math.abs(points)} points today, to ${chance(moved.outcomes[0]?.price ?? 0)}`,
+      );
+      score += Math.min(Math.abs(moved.dayChange!) * 10, 3);
+    }
+    const end = e.endDate ?? lead.endDate;
+    const hours = end ? (Date.parse(end) - now) / HOUR : NaN;
+    if (
+      hours > 0 &&
+      hours <= 72 &&
+      yes &&
+      yes.price >= 0.15 &&
+      yes.price <= 0.85
+    ) {
+      why.push(
+        `Decided in ${timeLeft(hours)}, still open: ${yes.name === 'Yes' ? nameIn(lead) : yes.name} at ${chance(yes.price)}`,
+      );
+      score += 1.2;
+    }
+    if (
+      lead.outcomes.length === 2 &&
+      yes &&
+      yes.price >= 0.4 &&
+      yes.price <= 0.6 &&
+      lead.volume24hUsd >= 10_000
+    ) {
+      why.push(
+        `A near coin flip: ${lead.outcomes.map((o) => `${o.name} ${chance(o.price)}`).join(', ')}`,
+      );
+      score += 0.8;
+    }
+    if (busiest.has(e.id)) {
+      why.push(
+        `Among the most traded today ($${Math.round(e.volume24hUsd).toLocaleString('en-US')})`,
+      );
+      score += 0.5;
+    }
+    return why.length ? [{ event: { ...e, why }, score }] : [];
+  });
+  return scored
+    .sort(
+      (a, b) =>
+        b.score - a.score || b.event.volume24hUsd - a.event.volume24hUsd,
+    )
+    .slice(0, limit)
+    .map((s) => s.event);
+}

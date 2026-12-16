@@ -30,6 +30,7 @@ import {
   BitcoinIcon,
   CloudSunIcon,
   CpuIcon,
+  FlameIcon,
   GemIcon,
   LandmarkIcon,
   TicketIcon,
@@ -101,6 +102,41 @@ const ODDS_CATEGORIES: PromptCommand[] = [
   { id: "commodities", label: "commodities", description: "Gold, oil and other commodities", icon: <GemIcon /> },
   { id: "weather", label: "weather", description: "Temperatures in cities around the world", icon: <CloudSunIcon /> },
 ].map((c) => ({ ...c, hint: "[1-10]", example: `/odds ${c.label} 10`, group: "Categories" }))
+
+/** What /trending can show: Hyperliquid's biggest movers, Polymarket's most traded, or both. */
+const TRENDING: PromptCommand[] = [
+  { id: "perps", label: "perps", description: "Hyperliquid's biggest movers today", icon: <ChartCandlestickIcon /> },
+  { id: "predictions", label: "predictions", description: "Polymarket's most traded today", icon: <VoteIcon /> },
+].map((c) => ({ ...c, hint: "[1-10]", example: `/trending ${c.label} 5`, group: "Trending" }))
+
+/**
+ * Which /opportunities brief: Hyperliquid's setups (the default), on
+ * markets picked next if any, or Polymarket's markets worth a look, in a
+ * category picked next (or about any topic typed).
+ */
+function opportunityOptions(markets: PromptCommand[]): PromptCommand[] {
+  return [
+    {
+      id: "perps",
+      label: "perps",
+      hint: "[market…] [1h|4h|1d]",
+      description: "Hyperliquid: the market's mood, the best setups",
+      example: "/opportunities perps BTC ETH 4h",
+      icon: <ChartCandlestickIcon />,
+      options: markets,
+      many: true,
+    },
+    {
+      id: "predictions",
+      label: "predictions",
+      hint: "[category|topic] [1-10]",
+      description: "Polymarket: big moves, closing soon, coin flips",
+      example: "/opportunities predictions crypto",
+      icon: <VoteIcon />,
+      options: ODDS_CATEGORIES.map((c) => ({ ...c, example: `/opportunities predictions ${c.label}` })),
+    },
+  ].map((c) => ({ ...c, group: "Brief" }))
+}
 
 const CATEGORIES: Record<string, string> = {
   crypto: "Crypto",
@@ -219,10 +255,11 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
     {
       id: "opportunities",
       label: "opportunities",
-      hint: "[1h|4h|1d]",
+      hint: "[perps|predictions] [market…|topic]",
       description: "A morning brief: the market's mood, the best setups, what to watch",
       example: "/opportunities",
       icon: <SunriseIcon />,
+      options: opportunityOptions(markets?.length ? markets : marketOptions),
       group: TRADING,
     },
     {
@@ -313,6 +350,27 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       icon: <ReceiptTextIcon />,
       run: actions.showOrders,
       group: TRADING,
+    },
+    {
+      // The same command as Trading's, listed here too: "/opportunities predictions".
+      id: "opportunities-predictions",
+      label: "opportunities",
+      hint: "predictions [category|topic] [1-10]",
+      description: "Prediction markets worth a look today, and why",
+      example: "/opportunities predictions sports",
+      icon: <SunriseIcon />,
+      options: opportunityOptions(markets?.length ? markets : marketOptions),
+      group: PREDICTIONS,
+    },
+    {
+      id: "trending",
+      label: "trending",
+      hint: "[perps|predictions] [1-10]",
+      description: "What's moving in trading and prediction markets today",
+      example: "/trending",
+      icon: <FlameIcon />,
+      options: TRENDING,
+      group: PREDICTIONS,
     },
     {
       id: "odds",

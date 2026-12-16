@@ -259,7 +259,10 @@ export function ChatView({
   const run = useRun(conversationId);
   const inProgress = isBusy(run) || run.waiting;
   // What a card sends in this chat as the user (a bet's "Ask the agent").
-  const sender = React.useMemo(() => ({ send: chat.send, agentName }), [chat.send, agentName]);
+  const sender = React.useMemo(
+    () => ({ send: chat.send, agentName, agentAvatar }),
+    [chat.send, agentName, agentAvatar],
+  );
 
   return (
     <ChatSenderProvider value={sender}>

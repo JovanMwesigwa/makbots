@@ -44,8 +44,12 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: 'scan for trade ideas (hyperliquid_find_ideas, on those markets if given, 4h unless another interval is given) and show them as cards. Then a line or two: which one to look at first, and why.',
   },
   {
-    usage: '/opportunities [1h|4h|1d]',
-    does: 'a morning brief of the best opportunities across Hyperliquid (hyperliquid_opportunities, 4h unless another interval is given), shown as a card. Then two or three sentences: what the market is doing, which opportunity stands out and why, and one market to watch.',
+    usage: '/opportunities predictions [category or topic] [how many]',
+    does: 'a brief of the prediction markets worth a look today on Polymarket (polymarket_opportunities: a category (sports, crypto, politics, tech, commodities or weather) is category, any other words are the topic (query); 5 unless a number from 1 to 10 is given), shown as cards with why each was picked. Then two or three sentences: which stands out and why, with odds as "the market gives it 62%", never as facts.',
+  },
+  {
+    usage: '/opportunities [perps] [market…] [1h|4h|1d]',
+    does: 'a morning brief of the best opportunities on Hyperliquid (hyperliquid_opportunities, 4h unless another interval is given; with markets named, e.g. "/opportunities perps BTC ETH", on just those: markets ["BTC","ETH"]), shown as a card. Then two or three sentences: what the market is doing, which opportunity stands out and why, and one market to watch.',
   },
   {
     usage: '/book <market>',
@@ -74,15 +78,57 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: 'show prediction markets on Polymarket as cards the user can bet on from (polymarket_search). A category (sports, crypto, politics, tech, commodities or weather) lists the most traded today in it (category), a number from 1 to 10 is how many (limit: 10 when a category is given without one), any other words are the topic (query); nothing: the most traded today. Then a line or two: what the market expects and what stands out, as "the market gives it 62%", never as a fact.',
   },
   {
+    usage: '/trending [perps|predictions] [how many]',
+    does: 'what is trending today, as cards. "perps": the Hyperliquid markets moving most in 24 hours (hyperliquid_markets with sortBy "change" and limit). "predictions": the most traded prediction markets on Polymarket today (polymarket_search with no query, and limit). Neither: both, perps first. A number from 1 to 10 is how many of each (5 if none). Then a line or two: what stands out across them, with prediction odds as "the market gives it 62%", never as a fact. Skip a side whose app isn\'t connected, and say which app would show it.',
+  },
+  {
     usage: '/schedule <what> <when>',
     does: 'put that job on a schedule, at that time.',
   },
 ];
 
+const HYPERLIQUID = ['hyperliquid_'];
+const POLYMARKET = ['polymarket_'];
+
+/**
+ * The tools a shortcut may use (by name prefix), so a "/ideas SOL" sent
+ * in a chat that was about prediction markets reads Hyperliquid alone,
+ * not Polymarket as well. Null: a shortcut that isn't narrowed (wallet
+ * ones, /schedule), or not a shortcut.
+ */
+export function slashToolPrefixes(text: string): string[] | null {
+  const [command, ...args] = text.trim().toLowerCase().split(/\s+/);
+  const has = (word: string) => args.includes(word);
+  switch (command) {
+    case '/odds':
+      return POLYMARKET;
+    case '/trending':
+      return has('perps') && !has('predictions')
+        ? HYPERLIQUID
+        : has('predictions') && !has('perps')
+          ? POLYMARKET
+          : [...HYPERLIQUID, ...POLYMARKET];
+    case '/opportunities':
+      return has('predictions') || has('prediction') ? POLYMARKET : HYPERLIQUID;
+    case '/price':
+    case '/chart':
+    case '/ideas':
+    case '/book':
+    case '/funding':
+    case '/long':
+    case '/short':
+    case '/when':
+    case '/withdraw':
+      return HYPERLIQUID;
+    default:
+      return null;
+  }
+}
+
 /** What the agent's instructions say about shortcuts. */
 export function slashCommandsSection(): string {
   return [
-    'A message that starts with "/" is a shortcut the user picked from a menu. Do it straight away with your tools, without asking first or explaining what you\'re about to do; ask only for something it needs that\'s missing (an address to send to, say). If you lack the tool it needs, say which app to connect or ask for access, as usual.',
+    'A message that starts with "/" is a shortcut the user picked from a menu. Do it straight away with your tools, without asking first or explaining what you\'re about to do; ask only for something it needs that\'s missing (an address to send to, say). A shortcut is about itself alone: do just what it says, not what the chat was about before it (a "/ideas SOL" after talk of prediction markets is about Hyperliquid only). If you lack the tool it needs, say which app to connect or ask for access, as usual.',
     ...SLASH_COMMANDS.map((c) => `- ${c.usage}: ${c.does}`),
   ].join('\n');
 }

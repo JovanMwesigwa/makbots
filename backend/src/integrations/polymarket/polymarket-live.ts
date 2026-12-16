@@ -17,8 +17,11 @@ import {
 import {
   buyFill,
   chance,
+  betResult,
   dollars,
   outcomeNamed,
+  payoutOf,
+  resultWords,
   sellFill,
   type Market,
 } from './polymarket-markets.js';
@@ -513,13 +516,14 @@ export class PolymarketLive {
           await this.polymarket.market(position.marketId).catch(() => null),
         );
       const market = markets.get(position.marketId);
-      if (!market?.winner) {
+      const pay = market ? payoutOf(market, position.outcome) : null;
+      if (!market || pay === null) {
         left++;
         continue;
       }
-      const won = market.winner === position.outcome;
-      if (won && !redeemed.has(market.id)) {
-        // Once per market: it redeems every winning share the wallet holds.
+      const result = betResult(pay);
+      if (pay > 0 && !redeemed.has(market.id)) {
+        // Once per market: it redeems every paying share the wallet holds (a split's too).
         const hash = await this.account(userId)
           .then((a) => a.redeem(market.id))
           .catch((error: unknown) => {
@@ -535,16 +539,17 @@ export class PolymarketLive {
         redeemed.set(market.id, hash);
       }
       const shares = Number(position.shares);
+      const cost = dollars(Number(position.costUsd));
       const closed = await this.close(position, {
         status: 'resolved',
-        exitPrice: won ? 1 : 0,
-        proceeds: won ? shares : 0,
+        exitPrice: pay,
+        proceeds: shares * pay,
       }).catch(() => null);
       if (!closed) continue;
       const pnl = Number(closed.pnlUsd);
       await this.orders.announce(
         position,
-        `🎯 Polymarket: "${position.question}" was decided ${market.winner}. Your ${position.outcome} bet ${won ? `won: ${dollars(shares)} of pUSD is back in your Polymarket account for ${dollars(Number(position.costUsd))} bet` : `lost: ${dollars(Number(position.costUsd))}`} (${pnl >= 0 ? '+' : ''}${dollars(pnl)}).`,
+        `🎯 Polymarket: "${position.question}" was decided ${resultWords(market)}. Your ${position.outcome} bet ${result === 'lost' ? `lost: ${cost}` : `${result === 'won' ? 'won' : `was paid ${Math.round(pay * 100)}¢ a share`}: ${dollars(shares * pay)} of pUSD is back in your Polymarket account for ${cost} bet`} (${pnl >= 0 ? '+' : ''}${dollars(pnl)}).`,
         { predictionPositionId: position.id },
       );
     }

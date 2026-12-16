@@ -4,6 +4,7 @@ import type {
   AgentPerpsRules,
   CandleBar,
   CandleSummary,
+  IdeaLivePlan,
   PerpAccount,
   PerpBook,
   PerpExchange,
@@ -17,6 +18,8 @@ import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 const USD = /^\d+(\.\d{1,2})?$/
 const MARKET = z.string().min(1).max(40)
 const PRICE = /^\d+(\.\d+)?$/
+/** An idea on a card in the chat. */
+const IDEA = z.object({ messageId: z.uuid(), toolCallId: z.string().min(1).max(200), ideaId: z.string().min(1).max(80) })
 
 const RULES = z.object({
   markets: z.array(MARKET).min(1).max(50),
@@ -134,6 +137,20 @@ export const hyperliquidRouter = createTRPCRouter({
         token: ctx.accessToken,
       }),
     ),
+
+  /** POST /integrations/hyperliquid/ideas/live-plan: what starting an idea live needs now (a wallet, margin, a deposit). */
+  livePlan: protectedProcedure.input(IDEA).query(({ ctx, input }) =>
+    backend<IdeaLivePlan>("/integrations/hyperliquid/ideas/live-plan", { method: "POST", body: input, token: ctx.accessToken }),
+  ),
+
+  /** POST /integrations/hyperliquid/ideas/fund: moves the USDC an idea's live start needs to Hyperliquid (the tap approves it). */
+  fundIdea: protectedProcedure.input(IDEA).mutation(({ ctx, input }) =>
+    backend<{ deposited?: string; arrives?: string; already?: boolean }>("/integrations/hyperliquid/ideas/fund", {
+      method: "POST",
+      body: input,
+      token: ctx.accessToken,
+    }),
+  ),
 
   /** POST /integrations/hyperliquid/pause: no new positions for any agent (or again allowed). */
   pause: protectedProcedure.input(z.object({ paused: z.boolean() })).mutation(({ ctx, input }) =>

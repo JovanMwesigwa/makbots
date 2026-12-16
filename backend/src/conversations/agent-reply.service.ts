@@ -1,3 +1,4 @@
+import { slashToolPrefixes } from './slash-commands.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { AiService } from '@nestjs/ai';
 import { convertToModelMessages, readUIMessageStream } from 'ai';
@@ -286,10 +287,28 @@ export class AgentReplyService {
         !requestable.some((r) => r.integration === key) &&
         !connectable.some((c) => c.integration === key),
     );
+    // A "/" shortcut the user just sent uses its own tools alone, not
+    // those of what the chat was about before (slashToolPrefixes).
+    const last = ctx.history.at(-1);
+    const shortcut =
+      last?.role === 'user' && !ctx.followUpOf && !ctx.handoff
+        ? slashToolPrefixes(
+            last.parts
+              .flatMap((p) => (p.type === 'text' ? [p.text] : []))
+              .join(' '),
+          )
+        : null;
     const usable = await this.approvals.usable(
       ctx.user,
       ctx.organisationId,
-      tools.names,
+      shortcut
+        ? tools.names.filter(
+            (name) =>
+              shortcut.some((prefix) => name.startsWith(prefix)) ||
+              name === 'request_access' ||
+              name === 'request_connect',
+          )
+        : tools.names,
     );
     // Replies a teammate wrote are marked as theirs, so the agent doesn't take them for its own.
     const names = new Map([

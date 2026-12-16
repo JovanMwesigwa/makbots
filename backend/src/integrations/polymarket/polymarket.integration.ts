@@ -22,7 +22,11 @@ export const POLYMARKET = {
     {
       key: 'read',
       label: 'See prediction markets, their odds and history',
-      tools: ['polymarket_search', 'polymarket_market'],
+      tools: [
+        'polymarket_search',
+        'polymarket_opportunities',
+        'polymarket_market',
+      ],
     },
     {
       key: 'paper',

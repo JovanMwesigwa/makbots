@@ -1021,6 +1021,9 @@ model PerpsStrategy {
   /// Trailing stop: the stop follows the best price by this percent.
   trailPercent   Float?    @map("trail_percent")
   paper          Boolean   @default(false)
+  /// Started by the user's own tap (a trade idea's card): it's theirs, so
+  /// the agent's trading rules (which limit what it does alone) don't apply.
+  byUser         Boolean   @default(false) @map("by_user")
   /// active (waiting for its trigger) | firing | open (filled, managed: a
   /// trailing stop or paper) | done | failed | cancelled | expired
   status         String    @default("active")

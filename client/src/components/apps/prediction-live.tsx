@@ -429,7 +429,7 @@ function AgentBettingRules({ agent, rules, canBet }: { agent: Agent; rules: Pred
     ? rulesSummary(rules)
     : canBet
       ? "No rules yet: it can't bet real money"
-      : "Odds and paper bets only"
+      : "Odds and practice bets only"
   return (
     <li className="flex flex-col gap-3 px-2 py-3.5">
       <div className="flex items-center gap-3">

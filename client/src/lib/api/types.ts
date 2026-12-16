@@ -737,6 +737,26 @@ export interface PerpsRules {
   autonomy: "autopilot" | "ask"
 }
 
+/** What starting a trade idea live needs now (POST /integrations/hyperliquid/ideas/live-plan). */
+export type IdeaLivePlan =
+  | { wallet: false }
+  | {
+      wallet: true
+      /** The account has the margin: it can start. */
+      ready: boolean
+      marginUsd: number
+      freeUsd: number
+      /** Short of margin, and the wallet has the USDC: the deposit that covers it. */
+      deposit?: { amount: string; from: string; arrives: string; fees: string; receive: string }
+      /** Short, and the wallet hasn't it either: where to send USDC, and how much. */
+      receive?: {
+        address: string
+        amount: string
+        token: { symbol: string; address?: string }
+        chain: { key: string; name: string; family: string; mainnet: boolean }
+      }
+    }
+
 /** A rule-based strategy an agent set up: opens a position when the price crosses a level. */
 export interface PerpsStrategy {
   id: string

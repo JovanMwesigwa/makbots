@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { ShieldCheckIcon } from "lucide-react"
 
 import { Frame, TextButton, type Decide } from "@/components/agents/perps-cards"
+import { LiveButton } from "@/components/agents/mode-buttons"
 import { BetCard, betOf, chanceText, ModeBadge } from "@/components/agents/prediction-cards"
 import {
   PredictionRulesFields,
@@ -102,10 +103,9 @@ export function BetApproval({
             Not now
           </TextButton>
         </span>
-        <Button disabled={placing} onClick={() => void decide(true)}>
-          {placing && <Spinner data-icon="inline-start" />}
-          Bet {money(b.amountUsd)}
-        </Button>
+        <LiveButton disabled={placing} busy={placing} onClick={() => void decide(true)}>
+          Place live bet {money(b.amountUsd)}
+        </LiveButton>
       </>
     )
 
@@ -113,7 +113,7 @@ export function BetApproval({
     <Frame
       state={approval.status}
       venue={b.venue}
-      title={`Live bet · ${b.venueName}`}
+      title={`Live bet with real money · ${b.venueName}`}
       aside={<ModeBadge paper={false} />}
       footer={footer}
     >

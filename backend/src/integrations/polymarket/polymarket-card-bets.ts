@@ -5,7 +5,11 @@ import { PolymarketLive } from './polymarket-live.js';
 import { Polymarket, VENUE } from './polymarket.service.js';
 
 /** The tools whose cards show markets to bet on. */
-const CARD_TOOLS = ['tool-polymarket_search', 'tool-polymarket_market'];
+const CARD_TOOLS = [
+  'tool-polymarket_search',
+  'tool-polymarket_opportunities',
+  'tool-polymarket_market',
+];
 
 interface CardMarket {
   id?: string;

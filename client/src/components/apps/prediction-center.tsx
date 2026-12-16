@@ -32,7 +32,7 @@ export function BetsCenter() {
           Bets
         </h2>
         <p className="t-side text-g-3">
-          Paper bets fill at Polymarket&apos;s real order book with pretend dollars: no money moves. Live bets use the
+          Practice bets fill at Polymarket&apos;s real order book with pretend dollars: no money moves. Live bets use the
           pUSD in your Polymarket account. Decided markets settle on their own, and the agent posts the result in its
           chat.
         </p>
