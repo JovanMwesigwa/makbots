@@ -11,12 +11,12 @@ import "./globals.css"
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] })
 const bricolage = Bricolage_Grotesque({ variable: "--font-bricolage", subsets: ["latin"] })
 
-const TITLE = "Makbots · AI agents for Web3 teams"
+const TITLE = "Makbots · AI agents that trade with you"
 const DESCRIPTION =
-  "AI agents for Web3 companies: they run your ops and work onchain, paying, swapping, lending and bridging across dApps like Uniswap, Aave and Relay, from wallets you control, each move approved by you."
+  "AI agents that trade with you: perps, stocks, gold and spot on Hyperliquid, Uniswap, CoW Protocol and Jupiter. Tell an agent what you want; it sets up the order and opens it when you approve, from wallets you control, within rules you set."
 /** Shorter, for link cards (X cuts long ones). */
 const SHARE_DESCRIPTION =
-  "They run your ops and work onchain: pay, swap, lend and bridge across dApps, from wallets you control. You approve what matters."
+  "Tell an agent what you want. It reads the markets, sets up the trade, and opens it when you approve, from wallets you control."
 
 /** The site's own address, for links and the shared card's image (Vercel's production domain, or local). */
 const SITE = process.env.VERCEL_PROJECT_PRODUCTION_URL

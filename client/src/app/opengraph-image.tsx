@@ -4,16 +4,15 @@ import { ImageResponse } from "next/og"
 
 /**
  * The card a shared link shows (X, Slack, WhatsApp, LinkedIn…): the front
- * page's look, its headline, and a swap waiting for approval, so it reads
- * as onchain at a glance. Made at build time. Literal colours: the image
+ * page's look, its headline, and a trade waiting for approval, so it reads
+ * as trading at a glance. Made at build time. Literal colours: the image
  * renderer has no CSS variables (they're the light theme's, globals.css).
  */
 
-export const alt = "Makbots: AI agents for Web3 teams. A swap on Uniswap waits for approval."
+export const alt = "Makbots: trade at the speed of a message. A BTC long on Hyperliquid waits for approval."
 export const size = { width: 1200, height: 630 }
 export const contentType = "image/png"
 
-const PRIMARY = "#8639ac"
 const TEXT = "#191e27"
 const TEXT_2 = "#3f4550"
 const TEXT_3 = "#535963"
@@ -25,13 +24,11 @@ async function asset(path: string, type: string) {
 }
 
 export default async function Image() {
-  const [mak, koko, boki, tiko, uniswap, usdc, eth, base, solana, arbitrum, polygon, celo] = await Promise.all([
+  const [mak, koko, boki, tiko, eth, base, solana, arbitrum, polygon, celo] = await Promise.all([
     asset("avators/mak.png", "image/png"),
     asset("avators/koko.png", "image/png"),
     asset("avators/boki.png", "image/png"),
     asset("avators/tiko.png", "image/png"),
-    asset("assets/uniswap.svg", "image/svg+xml"),
-    asset("assets/tokens/usdc.svg", "image/svg+xml"),
     asset("assets/chains/ethereum.svg", "image/svg+xml"),
     asset("assets/chains/base.svg", "image/svg+xml"),
     asset("assets/chains/solana.svg", "image/svg+xml"),
@@ -63,7 +60,8 @@ export default async function Image() {
             <span style={{ fontSize: 30, fontWeight: 700, letterSpacing: "-0.02em" }}>Makbots</span>
           </div>
           <div style={{ display: "flex", flexDirection: "column", marginTop: 34, fontSize: 74, fontWeight: 700, lineHeight: 1.04, letterSpacing: "-0.035em" }}>
-            <span>AI agents for</span>
+            <span>Trade at the</span>
+            <span>speed of</span>
             <span
               style={{
                 backgroundImage: "linear-gradient(90deg, #4371d0, #7c64d8)",
@@ -71,11 +69,11 @@ export default async function Image() {
                 color: "transparent",
               }}
             >
-              Web3 teams.
+              a message.
             </span>
           </div>
           <div style={{ display: "flex", marginTop: 26, fontSize: 27, lineHeight: 1.4, color: TEXT_2 }}>
-            Pay, swap, lend and bridge across dApps from wallets you control. You approve what matters.
+            Agents set up the trade on Hyperliquid, Uniswap, CoW or Jupiter. It opens when you approve.
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 34 }}>
             {[base, eth, solana, arbitrum, polygon, celo].map((src, i) => (
@@ -85,7 +83,7 @@ export default async function Image() {
           </div>
         </div>
 
-        {/* Right: an agent asking to approve a swap, as in the app. */}
+        {/* Right: an agent asking to approve a trade, as in the app. */}
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 18 }}>
           <div style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
             {[koko, boki, tiko].map((src, i) => (
@@ -112,61 +110,53 @@ export default async function Image() {
             </div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 22, fontWeight: 600 }}>
-                <img src={uniswap} width={28} height={28} alt="" />
-                Swap on Uniswap
+                <div
+                  style={{
+                    display: "flex",
+                    width: 28,
+                    height: 28,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    borderRadius: 8,
+                    backgroundColor: "#0F1A1F",
+                    color: "#97FCE4",
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  HL
+                </div>
+                BTC · Hyperliquid
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 18, color: TEXT_3 }}>
-                <img src={base} width={22} height={22} alt="" style={{ borderRadius: 999 }} />
-                Base
-              </div>
+              <span style={{ fontSize: 18, fontWeight: 600, color: "#186b45" }}>Long 5x</span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: 18, borderRadius: 16, backgroundColor: "#f2f5fa" }}>
               {[
-                { label: "You pay", amount: "500 USDC", logo: usdc },
-                { label: "You get at least", amount: "0.1987 WETH", logo: eth },
+                { label: "Size", value: "$500" },
+                { label: "Entry", value: "~$96,140" },
+                { label: "Stop-loss", value: "$95,000" },
+                { label: "Take-profit", value: "$110,000" },
               ].map((row) => (
                 <div key={row.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                   <span style={{ fontSize: 19, color: TEXT_3 }}>{row.label}</span>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 21, fontWeight: 600 }}>
-                    <img src={row.logo} width={24} height={24} alt="" style={{ borderRadius: 999 }} />
-                    {row.amount}
-                  </div>
+                  <span style={{ fontSize: 21, fontWeight: 600 }}>{row.value}</span>
                 </div>
               ))}
             </div>
-            <div style={{ display: "flex", gap: 12 }}>
-              <div
-                style={{
-                  display: "flex",
-                  flex: 1,
-                  height: 50,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: 12,
-                  backgroundColor: PRIMARY,
-                  color: "#ffffff",
-                  fontSize: 20,
-                  fontWeight: 600,
-                }}
-              >
-                Approve
-              </div>
-              <div
-                style={{
-                  display: "flex",
-                  flex: 1,
-                  height: 50,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderRadius: 12,
-                  border: "1px solid #16224024",
-                  color: TEXT,
-                  fontSize: 20,
-                  fontWeight: 600,
-                }}
-              >
-                Decline
-              </div>
+            <div
+              style={{
+                display: "flex",
+                height: 50,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 12,
+                backgroundColor: "#1f8959",
+                color: "#ffffff",
+                fontSize: 20,
+                fontWeight: 600,
+              }}
+            >
+              Buy / Long BTC
             </div>
           </div>
         </div>
