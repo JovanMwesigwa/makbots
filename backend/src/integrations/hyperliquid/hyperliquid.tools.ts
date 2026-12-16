@@ -11,7 +11,7 @@ import {
   VENUE,
   type OpenPositionInput,
 } from './hyperliquid.service.js';
-import { AUTONOMY, MARGIN_MODES, SIDES } from './perps-rules.js';
+import { allowedMarket, AUTONOMY, MARGIN_MODES, SIDES } from './perps-rules.js';
 import { PerpsRulesService } from './perps-rules.service.js';
 import {
   DEFAULT_CANDLES,
@@ -20,6 +20,12 @@ import {
   summarize,
   type Interval,
 } from './hyperliquid-candles.js';
+import {
+  moodOf,
+  TOP_OPPORTUNITIES,
+  universe,
+  watchList,
+} from './hyperliquid-opportunities.js';
 import {
   byScore,
   DEFAULT_IDEA_MARKETS,
@@ -256,6 +262,9 @@ const quoteOf = (m: PerpMarket) => ({
   ...(m.keywords && { knownAs: m.keywords }),
 });
 
+/** How many markets' candles a scan reads at once. */
+const SCAN_AT_ONCE = 4;
+
 const round = (n: number, decimals: number) =>
   Math.round(n * 10 ** decimals) / 10 ** decimals;
 
@@ -275,6 +284,80 @@ export class HyperliquidTools {
   private async autopilot(userId: string, agentId: string) {
     const rules = await this.rules.get(userId, agentId, VENUE);
     return rules?.autonomy !== 'ask';
+  }
+
+  /**
+   * Scans markets' candles for trade ideas (hyperliquid-ideas.ts), a few at
+   * a time: each market's trend and price, and its ideas within the rules'
+   * sides, sized for the user, those outside the rules' markets marked
+   * (paper only).
+   */
+  private async scan(
+    reply: { userId: string; agentId: string },
+    names: string[],
+    interval: Interval,
+    input: { sizeUsd?: string; leverage?: number },
+  ) {
+    const rules = await this.rules.get(reply.userId, reply.agentId, VENUE);
+    const sizeUsd =
+      input.sizeUsd ??
+      String(Math.min(100, Number(rules?.maxPositionUsd ?? 100)));
+    const one = async (name: string) => {
+      try {
+        const [found, market] = await Promise.all([
+          this.hyperliquid.candles(name, interval, 100),
+          this.hyperliquid.market(name),
+        ]);
+        const leverage = Math.max(
+          1,
+          Math.min(
+            input.leverage ?? 2,
+            market.maxLeverage,
+            rules?.maxLeverage ?? Infinity,
+          ),
+        );
+        const allowed = !rules || !!allowedMarket(rules, found.market);
+        return {
+          market: found.market,
+          trend: summarize(found.candles)?.trend ?? null,
+          price: found.candles.at(-1)?.c ?? null,
+          ideas: findIdeas(found.market, found.candles)
+            // Only the sides the rules allow.
+            .filter(
+              (idea) =>
+                !rules || rules.sides === 'both' || rules.sides === idea.side,
+            )
+            .map((idea) => ({
+              ...idea,
+              sizeUsd,
+              leverage,
+              expiresInHours: IDEA_HOURS[interval],
+              // Live is checked against the rules' markets: outside them, paper only.
+              ...(!allowed && { allowed: false }),
+              // The last candles, for the card's small chart.
+              candles: found.candles.slice(-48),
+            })),
+        };
+      } catch (error) {
+        return {
+          market: name,
+          trend: null,
+          price: null,
+          ideas: [],
+          error:
+            error instanceof ToolInputError
+              ? error.message
+              : "Couldn't read its candles.",
+        };
+      }
+    };
+    // A few at a time: Hyperliquid limits how fast candles are read.
+    const scans: Awaited<ReturnType<typeof one>>[] = [];
+    for (let i = 0; i < names.length; i += SCAN_AT_ONCE)
+      scans.push(
+        ...(await Promise.all(names.slice(i, i + SCAN_AT_ONCE).map(one))),
+      );
+    return scans;
   }
 
   @AgentFunction({
@@ -480,59 +563,7 @@ export class HyperliquidTools {
             ? rules.markets
             : DEFAULT_IDEA_MARKETS
       ).slice(0, MAX_IDEA_MARKETS);
-      const sizeUsd =
-        input.sizeUsd ??
-        String(Math.min(100, Number(rules?.maxPositionUsd ?? 100)));
-      const scans = await Promise.all(
-        names.map(async (name) => {
-          try {
-            const [found, market] = await Promise.all([
-              this.hyperliquid.candles(name, interval, 100),
-              this.hyperliquid.market(name),
-            ]);
-            const leverage = Math.max(
-              1,
-              Math.min(
-                input.leverage ?? 2,
-                market.maxLeverage,
-                rules?.maxLeverage ?? Infinity,
-              ),
-            );
-            return {
-              market: found.market,
-              trend: summarize(found.candles)?.trend ?? null,
-              price: found.candles.at(-1)?.c ?? null,
-              ideas: findIdeas(found.market, found.candles)
-                // Only the sides the rules allow.
-                .filter(
-                  (idea) =>
-                    !rules ||
-                    rules.sides === 'both' ||
-                    rules.sides === idea.side,
-                )
-                .map((idea) => ({
-                  ...idea,
-                  sizeUsd,
-                  leverage,
-                  expiresInHours: IDEA_HOURS[interval],
-                  // The last candles, for the card's small chart.
-                  candles: found.candles.slice(-48),
-                })),
-            };
-          } catch (error) {
-            return {
-              market: name,
-              trend: null,
-              price: null,
-              ideas: [],
-              error:
-                error instanceof ToolInputError
-                  ? error.message
-                  : "Couldn't read its candles.",
-            };
-          }
-        }),
-      );
+      const scans = await this.scan(reply, names, interval, input);
       const ideas = scans
         .flatMap((s) => s.ideas)
         .sort(byScore)
@@ -545,6 +576,88 @@ export class HyperliquidTools {
         venueName: 'Hyperliquid',
         interval,
         ideas,
+        scanned: scans.map(({ ideas: found, ...scan }) => ({
+          ...scan,
+          ideas: found.length,
+        })),
+      };
+    });
+  }
+
+  @AgentFunction({
+    name: 'hyperliquid_opportunities',
+    description:
+      'A morning brief of the best opportunities across Hyperliquid, found in code, shown to the user as a card: the market\'s mood (how many of the busiest markets trend up, down or sideways, and BTC\'s day), the top setups across the busiest markets (crypto, commodities, stocks) and the user\'s own, best scored first, each a trade idea the user can start on paper or live from the card, and markets worth watching (a big move in 24 hours, or crowded funding). Use it for /opportunities, "what\'s the best opportunity?", "morning brief", "what should I look at today?". Wider than hyperliquid_find_ideas (a few markets). Opportunities are setups, not predictions: never promise they\'ll work.',
+    inputSchema: objectSchema<{
+      interval?: Interval;
+      sizeUsd?: string;
+      leverage?: number;
+    }>(
+      {
+        interval: {
+          type: 'string',
+          enum: INTERVALS,
+          description:
+            'Candle length: 4h (default) for setups that play out over days; 1h for within a day or two; 1d for longer ones',
+        },
+        sizeUsd: {
+          type: 'string',
+          description:
+            'What each position would be worth in USD, e.g. "100". Leave out for $100, or less if the rules\' biggest position is smaller.',
+          maxLength: 20,
+        },
+        leverage: {
+          type: 'integer',
+          description:
+            "Each one's leverage. Leave out for 2x (or less, within the rules and the market).",
+        },
+      },
+      [],
+    ),
+  })
+  opportunities(
+    input: { interval?: Interval; sizeUsd?: string; leverage?: number },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('hyperliquid_opportunities', ctx, async () => {
+      const reply = currentReply();
+      const interval = input.interval ?? '4h';
+      const [markets, rules] = await Promise.all([
+        this.hyperliquid.allMarkets(),
+        this.rules.get(reply.userId, reply.agentId, VENUE),
+      ]);
+      const names = universe(markets, rules?.markets ?? []);
+      const scans = await this.scan(reply, names, interval, input);
+      // The best idea of each market, then the best of those.
+      const ideas = scans
+        .map((s) => [...s.ideas].sort(byScore)[0])
+        .filter((idea) => idea !== undefined)
+        .sort(byScore)
+        .slice(0, TOP_OPPORTUNITIES);
+      const trends = new Map(scans.map((s) => [s.market, s.trend]));
+      const btc = markets.find((m) => m.name === 'BTC');
+      return {
+        shown: ideas.length
+          ? "The user sees a morning brief card: the market's mood, the top opportunities as trade ideas (levels, why, setup score, the dollars at risk and to be made, buttons to start each on paper or live), and markets worth watching. Don't repeat what's on it: in two or three sentences, say what the market is doing, which opportunity stands out and why, and one market to keep an eye on. Suggest paper for a first try. Never promise any will work."
+          : "The user sees a brief card with the market's mood and markets worth watching, and no setups near the price now. Say so in a line or two, with what the market is doing, and offer another interval.",
+        venue: VENUE,
+        venueName: 'Hyperliquid',
+        interval,
+        at: new Date().toISOString(),
+        mood: {
+          ...moodOf(scans.map((s) => s.trend)),
+          ...(btc && {
+            btc: {
+              price: btc.markPx,
+              change24hPercent: btc.prevDayPx
+                ? round(((btc.markPx - btc.prevDayPx) / btc.prevDayPx) * 100, 2)
+                : null,
+              trend: trends.get('BTC') ?? null,
+            },
+          }),
+        },
+        ideas,
+        watch: watchList(markets, trends),
         scanned: scans.map(({ ideas: found, ...scan }) => ({
           ...scan,
           ideas: found.length,
