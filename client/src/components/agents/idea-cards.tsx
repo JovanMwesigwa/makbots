@@ -12,6 +12,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { errorInfo } from "@/lib/api/errors"
 import type { CandleBar, PerpsStrategy } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
+import { cardKey, useCardStore } from "@/stores/card-store"
 import { useTRPC } from "@/trpc/client"
 
 /*
@@ -217,6 +218,7 @@ function Level({ label, value, className }: { label: string; value: string; clas
 
 function IdeaRow({
   idea,
+  storeKey,
   rank,
   best,
   running,
@@ -225,6 +227,8 @@ function IdeaRow({
   error,
 }: {
   idea: Idea
+  /** Where its dismissal is remembered (cardKey). */
+  storeKey: string
   /** Its place in the brief, from 1. */
   rank?: number
   /** The best scored of several. */
@@ -235,9 +239,14 @@ function IdeaRow({
   starting: "paper" | "live" | null
   error?: string
 }) {
-  const [dismissed, setDismissed] = React.useState(false)
+  // Remembered in this browser: still dismissed after leaving the chat, a reload or a restart.
+  const dismissed = useCardStore((s) => storeKey in s.dismissed)
+  const setStored = useCardStore((s) => s.setDismissed)
+  const setDismissed = (value: boolean) => setStored(storeKey, value)
   // Live spends real money: a second tap confirms it.
   const [confirmLive, setConfirmLive] = React.useState(false)
+  // A pending confirm doesn't wait across pages: closed when this one is hidden.
+  React.useLayoutEffect(() => () => setConfirmLive(false), [])
   const isLong = idea.side === "long"
   const level = Number(idea.triggerPrice)
 
@@ -390,6 +399,7 @@ function IdeaList({ ideas, messageId, toolCallId, ranked = false }: { ideas: Ide
         <IdeaRow
           key={idea.id}
           idea={idea}
+          storeKey={cardKey(messageId, toolCallId, idea.id)}
           rank={ranked ? i + 1 : undefined}
           best={i === 0 && ideas.length > 1 && (idea.score ?? 0) >= 45}
           running={runningFrom(idea, starts.strategies)}

@@ -23,6 +23,10 @@ export function makeQueryClient() {
       queries: {
         // With SSR, don't refetch immediately on the client after hydration.
         staleTime: 30 * 1000,
+        // Kept for the session once loaded, unused or not: coming back to
+        // a page shows it at once (refreshed behind it when stale) instead
+        // of loading again.
+        gcTime: 24 * 60 * 60 * 1000,
         retry: shouldRetry,
       },
       mutations: {
