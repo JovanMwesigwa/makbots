@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import type { NextFunction, Request, Response } from 'express';
 import { serve } from 'inngest/express';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { AgentReplyFunction } from './conversations/agent-reply.function.js';
@@ -18,6 +19,22 @@ async function bootstrap() {
   });
   // Inngest sends step results back in request bodies: allow up to 10 MB.
   app.useBodyParser('json', { limit: '10mb' });
+  // A sync (PUT) registers this endpoint's address with Inngest Cloud. Behind
+  // Cloudflare requests arrive as http://, so in production it must come from
+  // INNGEST_SERVE_ORIGIN: refuse to register a wrong one without it.
+  app.use('/api/inngest', (req: Request, res: Response, next: NextFunction) => {
+    if (
+      req.method === 'PUT' &&
+      !process.env.INNGEST_DEV &&
+      !process.env.INNGEST_SERVE_ORIGIN
+    ) {
+      res.status(409).json({
+        message: "INNGEST_SERVE_ORIGIN isn't set: not syncing with Inngest.",
+      });
+      return;
+    }
+    next();
+  });
   // The Inngest endpoint. Plain Express middleware, so it sits outside Nest's
   // auth guards; Inngest Cloud requests are verified with INNGEST_SIGNING_KEY.
   // Functions that need Nest's services are built by providers: add them here.
