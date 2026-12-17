@@ -25,6 +25,9 @@ export interface StepApp {
   tools: boolean;
 }
 
+/** An app a step could use: set up for the user (ready), or still to set up in Apps. */
+export type StepAppChoice = StepApp & { ready: boolean };
+
 export const MAX_STEPS = 5;
 
 /** As stored: tidied, in order. */

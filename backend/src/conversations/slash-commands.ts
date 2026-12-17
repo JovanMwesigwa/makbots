@@ -100,6 +100,10 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: `what is trending today, as cards. "perps": the Hyperliquid markets moving most in 24 hours (hyperliquid_markets with sortBy "change" and limit). "predictions": the most traded prediction markets today (prediction_search with no query, and limit; a platform after "predictions" (${PLATFORM_WORDS}) is venue). Neither: both, perps first. A number from 1 to 10 is how many of each (5 if none). Then a line or two: what stands out across them, with prediction odds as "the market gives it 62%", never as a fact. Skip a side whose app isn't connected, and say which app would show it.`,
   },
   {
+    usage: '/automate [what]',
+    does: 'turn a trading idea into a playbook that runs on its own: read playbook_catalog, pick the trading playbook (category "trade") that fits what was said, or what this chat just traded, bet on or looked at, and offer it filled in with playbook_offer. Nothing said and nothing to go on: ask in one line what to automate (a market to trade, a topic to bet on), naming two or three of the trading playbooks.',
+  },
+  {
     usage: '/schedule <what> <when>',
     does: 'put that job on a schedule, at that time.',
   },
@@ -141,6 +145,8 @@ export function slashToolPrefixes(text: string): string[] | null {
     case '/when':
     case '/withdraw':
       return HYPERLIQUID;
+    case '/automate':
+      return ['playbook_'];
     default:
       return null;
   }

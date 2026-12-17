@@ -17,7 +17,29 @@ export interface PlaybookField {
   key: string;
   label: string;
   kind:
-    'usd' | 'percent' | 'token' | 'tokens' | 'weekday' | 'time' | 'interval';
+    | 'usd'
+    | 'percent'
+    | 'token'
+    | 'tokens'
+    | 'weekday'
+    | 'time'
+    | 'interval'
+    /** A Hyperliquid market's name, e.g. "BTC" or "xyz:GOLD". */
+    | 'market'
+    /** A few words, e.g. a topic or a list of markets; may be empty. */
+    | 'text'
+    /** One of its options. */
+    | 'choice'
+    /** Some of its options (at least one). */
+    | 'choices'
+    /** Tags the user types, its options suggested (none: its blank words). */
+    | 'tags';
+  /** text: the most characters. */
+  maxLength?: number;
+  /** text: the words the sentence says when it's left empty, e.g. "the busiest markets". */
+  blank?: string;
+  /** choice(s): each option in words, e.g. { both: "perps and prediction markets" }. */
+  optionLabels?: Record<string, string>;
   min?: number;
   max?: number;
   /** For tokens: the most that can be picked. */
@@ -31,7 +53,7 @@ export interface PlaybookField {
 export interface PlaybookInfo {
   key: string;
   name: string;
-  category: 'invest' | 'protect' | 'informed';
+  category: 'invest' | 'protect' | 'informed' | 'trade';
   risk: 'low' | 'medium';
   /** One line for the gallery. */
   summary: string;
@@ -125,7 +147,7 @@ export const units = (n: number) =>
   n.toLocaleString('en-US', { maximumSignificantDigits: 4 });
 export const pct = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(1)}%`;
 
-function num(v: unknown, f: PlaybookField): number {
+export function num(v: unknown, f: PlaybookField): number {
   const n = v === undefined ? (f.default as number) : Number(v);
   if (!Number.isFinite(n)) throw new SettingsProblem(`Enter ${f.label}.`);
   if (f.min !== undefined && n < f.min)
@@ -140,7 +162,7 @@ function token(v: unknown, f: PlaybookField): FeedToken {
     throw new SettingsProblem(`Pick ${f.label}: ${FEED_TOKENS.join(', ')}.`);
   return t as FeedToken;
 }
-function time(v: unknown, f: PlaybookField): string {
+export function time(v: unknown, f: PlaybookField): string {
   const t = v === undefined ? f.default : v;
   if (typeof t !== 'string' || !TIME.test(t))
     throw new SettingsProblem('Pick a time like 08:00.');
@@ -151,7 +173,7 @@ export function zone(v: unknown): string {
     throw new SettingsProblem("That time zone isn't one we know.");
   return v;
 }
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+export const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const field = (t: PlaybookInfo, key: string) =>
   t.fields.find((f) => f.key === key)!;
 
@@ -656,25 +678,6 @@ export const PLAYBOOK_TEMPLATES: readonly PlaybookTemplate[] = [
   priceCheck,
 ];
 
-export const templateNamed = (key: string) =>
-  PLAYBOOK_TEMPLATES.find((t) => t.key === key);
-
-/** The catalog as the app shows it. */
-export const catalog = (): PlaybookInfo[] =>
-  PLAYBOOK_TEMPLATES.map((t) => ({
-    key: t.key,
-    name: t.name,
-    category: t.category,
-    risk: t.risk,
-    summary: t.summary,
-    sentence: t.sentence,
-    fields: t.fields,
-    flow: t.flow,
-    limits: t.limits,
-    practice: t.practice,
-    trades: t.trades,
-  }));
-
 /** The sentence with the settings in it, e.g. "Every Monday at 09:00, buy $25 of ETH…". */
 export function describe(
   t: PlaybookInfo,
@@ -695,6 +698,16 @@ export function describe(
         return everyWords(v as number);
       case 'tokens':
         return (v as string[]).join(' and ');
+      case 'text':
+        return (v as string) || (f.blank ?? '');
+      case 'choice':
+        return f.optionLabels?.[v as string] ?? String(v);
+      case 'tags':
+        return (v as string[]).length
+          ? andList(v as string[])
+          : (f.blank ?? '');
+      case 'choices':
+        return andList((v as string[]).map((o) => f.optionLabels?.[o] ?? o));
       default:
         return String(v);
     }

@@ -46,6 +46,6 @@ import {
     PerpsStrategies,
     PerpsStrategiesFunction,
   ],
-  exports: [PerpsWatchFunction, PerpsStrategiesFunction],
+  exports: [PerpsWatchFunction, PerpsStrategiesFunction, Hyperliquid],
 })
 export class HyperliquidModule {}

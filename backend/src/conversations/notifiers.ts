@@ -25,6 +25,11 @@ export class Notifiers {
   }
 
   /** The apps the user can be told on, in this organisation, with their names. */
+  /** Every app that can pass things on, set up or not. */
+  all(): { key: string; name: string }[] {
+    return [...this.apps].map(([key, n]) => ({ key, name: n.name }));
+  }
+
   async ready(
     userId: string,
     organisationId: string,

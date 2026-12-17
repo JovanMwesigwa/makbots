@@ -3,6 +3,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsIn,
   MaxLength,
   IsObject,
   IsOptional,
@@ -53,6 +54,10 @@ export class StartPlaybookDto {
   @IsString()
   @MaxLength(80)
   name?: string;
+  /** Trading playbooks: "inform" (tells you, never trades), "practice" (paper) or "live". Others: practice. */
+  @IsOptional()
+  @IsIn(['inform', 'practice', 'live'])
+  mode?: 'inform' | 'practice' | 'live';
 }
 
 /** PATCH /organisations/:organisationId/playbooks/:id */
@@ -79,6 +84,10 @@ export class UpdatePlaybookDto {
   @IsString()
   @MaxLength(80)
   name?: string;
+  /** Trading playbooks: "inform" (tells you, never trades), "practice" (paper) or "live". Others: practice. */
+  @IsOptional()
+  @IsIn(['inform', 'practice', 'live'])
+  mode?: 'inform' | 'practice' | 'live';
 }
 
 /** POST /organisations/:organisationId/playbooks/custom: a playbook of the user's own. */

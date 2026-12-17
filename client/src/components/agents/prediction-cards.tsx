@@ -9,6 +9,7 @@ import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useChatSender } from "@/components/agents/chat-sender"
 import { LiveButton, PracticeButton } from "@/components/agents/mode-buttons"
 import { Panel, PanelLink } from "@/components/agents/market-cards"
+import { AutomateButton } from "@/components/agents/playbook-offer"
 import { AppMark } from "@/components/apps/apps-catalog"
 import { DrawnCheck } from "@/components/kokonutui/ai-schedule"
 import { useAnimation } from "@/hooks/use-animation"
@@ -1159,6 +1160,7 @@ export function BetCard({ bet }: { bet: BetAnswer }) {
       footer={
         <>
           <span>{bet.paper ? "No money moved" : `Paid from your ${bet.venueName ?? "Polymarket"} account`}</span>
+          <AutomateButton what={`this ${bet.paper ? "paper " : ""}bet on “${p.question}”`} />
           <PanelLink kind="bets" href="/apps/prediction_bets">
             All bets
           </PanelLink>

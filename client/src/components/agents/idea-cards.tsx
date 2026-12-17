@@ -8,6 +8,7 @@ import { CheckIcon, ChevronDownIcon, XIcon } from "lucide-react"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useChatSender } from "@/components/agents/chat-sender"
 import { LiveButton, PracticeButton } from "@/components/agents/mode-buttons"
+import { AutomateButton } from "@/components/agents/playbook-offer"
 import { WalletDeposit } from "@/components/agents/wallet-deposit"
 import { SideBadge } from "@/components/apps/perps"
 import { StrategyStatus } from "@/components/apps/strategies-center"
@@ -636,6 +637,7 @@ function IdeaRow({
           <span className="ml-auto flex items-center gap-2">
             <StrategyStatus status={running.status} />
             <span className="t-meta text-g-3">{running.paper ? "On paper" : "Live"}</span>
+            <AutomateButton what={`this ${idea.side} idea on ${idea.market}`} />
             <PanelLink kind="strategies" href="/apps/trading_strategies">View</PanelLink>
           </span>
         ) : (
@@ -765,6 +767,9 @@ export function IdeasCard({
       footer={
         <>
           <span>{FOOTER}</span>
+          {answer.ideas.length > 0 && (
+            <AutomateButton what={`finding ideas like these on ${[...new Set(answer.ideas.map((i) => i.market))].join(", ")}`} />
+          )}
           <PanelLink kind="strategies" href="/apps/trading_strategies">Strategies</PanelLink>
         </>
       }
@@ -883,6 +888,7 @@ export function OpportunitiesCard({
       footer={
         <>
           <span>{FOOTER}</span>
+          <AutomateButton what="this opportunities brief, every morning" />
           <PanelLink kind="strategies" href="/apps/trading_strategies">Strategies</PanelLink>
         </>
       }
