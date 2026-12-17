@@ -3,7 +3,7 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import Link from "next/link"
-import { ArrowUpRightIcon, CircleDollarSignIcon, FlaskConicalIcon, XIcon } from "lucide-react"
+import { ArrowUpRightIcon, CircleDollarSignIcon, FlaskConicalIcon, TicketIcon, XIcon } from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useChatSender } from "@/components/agents/chat-sender"
@@ -1138,6 +1138,117 @@ export function PredictionPositionRow({ position: p }: { position: PredictionPos
         </div>
       )}
       {error && <p className="text-[12px] text-(--g-danger)">{error}</p>}
+    </li>
+  )
+}
+
+/** A bet's state as a pill, in the strategies' tones: open, won, lost, a split, or sold. */
+function BetStatus({ p }: { p: PredictionPosition }) {
+  const pay = p.exitPrice ?? 0
+  const [label, tone] =
+    p.status === "open"
+      ? ["Open", "ready"]
+      : p.status !== "resolved"
+        ? ["Sold", "paused"]
+        : pay >= 0.999
+          ? ["Won", "done"]
+          : pay <= 0
+            ? ["Lost", "needs"]
+            : ["Split", "working"]
+  return (
+    <span
+      className="inline-flex h-5.5 shrink-0 items-center gap-1.5 rounded-full px-2 t-caption"
+      style={{ background: `var(--g-st-${tone}-soft)`, color: `var(--g-st-${tone}-text)` }}
+    >
+      <span className="size-1.5 rounded-full" style={{ background: `var(--g-st-${tone})` }} />
+      {label}
+    </span>
+  )
+}
+
+/**
+ * A bet as a flat row, like a strategy's (the side panel, Apps → Bets):
+ * the question, paper or live, its state; the outcome and its price in and
+ * now; the result; and selling it while open (a second tap sells, in red).
+ */
+export function BetRow({ position: p, agentName }: { position: PredictionPosition; agentName?: string }) {
+  const sell = useSell()
+  const [confirm, setConfirm] = React.useState(false)
+  const error = sell.error ? errorInfo(sell.error).message : null
+  const shown = sell.data?.position ?? p
+  const open = shown.status === "open"
+  const now = open ? shown.price : shown.exitPrice
+  const pct = shown.pnlUsd === null || !shown.costUsd ? null : (shown.pnlUsd / shown.costUsd) * 100
+  const { color } = lookOf(shown.outcome, [...shown.outcome].reduce((n, c) => n + c.charCodeAt(0), 0))
+  const after = open
+    ? [shown.valueUsd !== null ? `worth ${money(shown.valueUsd)}` : null, `to win ${money(shown.shares)}`]
+    : [
+        `${shown.status === "sold" ? "sold for" : "paid out"} ${money(
+          shown.proceedsUsd ?? (shown.status === "sold" ? 0 : shown.shares * (shown.exitPrice ?? 0)),
+        )}`,
+      ]
+  return (
+    <li className="flex flex-col gap-2 px-2 py-3">
+      <div className="flex items-center gap-3">
+        <span
+          className="flex size-8 shrink-0 items-center justify-center rounded-(--g-r-ctl) bg-foreground/[0.05]"
+          style={{ color }}
+        >
+          <TicketIcon className="size-4" />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-2">
+            <a
+              href={shown.url}
+              target="_blank"
+              rel="noreferrer"
+              title={shown.question}
+              className="truncate t-label text-g-1 hover:underline"
+            >
+              {shown.question}
+            </a>
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-1.5 t-caption",
+                shown.paper ? "bg-foreground/[0.06] text-g-3" : "bg-(--g-accent-soft) text-(--g-accent-text)",
+              )}
+            >
+              {shown.paper ? "Paper" : "Live"}
+            </span>
+            <BetStatus p={shown} />
+          </span>
+          <span className="truncate t-meta text-g-2 tabular-nums">
+            <span className="font-semibold" style={{ color }}>
+              {shown.outcome}
+            </span>
+            {` · ${cents(shown.avgPrice)} → ${now === null ? "—" : cents(now)} · ${money(shown.costUsd)} in`}
+          </span>
+          <span className="truncate t-meta text-g-3 tabular-nums">
+            <Pnl value={shown.pnlUsd} />
+            {pct !== null && ` (${pct > 0 ? "+" : ""}${Number(pct.toFixed(1))}%)`}
+            {[...after, agentName, shown.venueName].filter(Boolean).map((part) => ` · ${part}`)}
+          </span>
+        </span>
+        {open && !confirm && (
+          <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
+            Sell
+          </Button>
+        )}
+      </div>
+      {open && confirm && (
+        <div className="flex items-center justify-end gap-1.5">
+          {!sell.isPending && (
+            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+              Keep
+            </Button>
+          )}
+          <Button size="sm" variant="destructive" disabled={sell.isPending} onClick={() => sell.mutate({ id: p.id })}>
+            {sell.isPending && <Spinner className="size-3.5" />}
+            {`Sell${shown.valueUsd !== null ? ` for about ${money(shown.valueUsd)}` : ""}`}
+          </Button>
+        </div>
+      )}
+      {error && <p className="pl-11 text-[12px] text-(--g-danger)">{error}</p>}
     </li>
   )
 }

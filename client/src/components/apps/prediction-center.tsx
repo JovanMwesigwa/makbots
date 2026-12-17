@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query"
 
-import { PredictionPositionRow } from "@/components/agents/prediction-cards"
+import { BetRow } from "@/components/agents/prediction-cards"
 import { LimitlessAccountSection } from "@/components/apps/limitless-live"
 import { LIMITLESS_ON } from "@/lib/prediction-platforms"
 import { PolymarketAccountSection, PredictionRulesSection } from "@/components/apps/prediction-live"
@@ -68,28 +68,32 @@ export function BetsList({ agentId, venue, empty }: { agentId?: string; venue?: 
   if (positions.isPending)
     return (
       <div className="flex flex-col gap-2">
-        <Skeleton className="h-16 rounded-(--g-r-xl)" />
-        <Skeleton className="h-16 rounded-(--g-r-xl)" />
+        <Skeleton className="h-16 rounded-lg" />
+        <Skeleton className="h-16 rounded-lg" />
       </div>
     )
   if (positions.isError) return <p className="t-side text-g-3">{errorInfo(positions.error).message}</p>
   if (open.length + closed.length === 0)
     return (
-      <p className="rounded-(--g-r-xl) bg-foreground/[0.03] px-4 py-5 t-side text-g-3 ring-1 ring-border/50">
+      <p className="t-side text-g-3">
         {empty ??
           "No bets yet. Ask an agent for the odds (/odds sports, /odds crypto…), then tap an outcome on the card to bet on it."}
       </p>
     )
+  // Flat, as strategies are: a heading, then rows between hairlines.
+  const rows = (items: typeof open) => (
+    <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+      {items.map((p) => (
+        <BetRow key={p.id} position={p} />
+      ))}
+    </ul>
+  )
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {open.length > 0 && (
-        <div className="overflow-hidden rounded-(--g-r-xl) bg-background shadow-xs ring-1 ring-border/70">
-          <div className="px-4 pt-3 text-[12px] text-g-3">Open · {open.length}</div>
-          <ul className="divide-y divide-border/60">
-            {open.map((p) => (
-              <PredictionPositionRow key={p.id} position={p} />
-            ))}
-          </ul>
+        <div className="flex flex-col gap-1">
+          <h3 className="t-caption text-g-4">Open · {open.length}</h3>
+          {rows(open)}
         </div>
       )}
       {closed.length > 0 && (
@@ -97,14 +101,9 @@ export function BetsList({ agentId, venue, empty }: { agentId?: string; venue?: 
           title={`Closed · latest ${closed.length}`}
           aside={signedMoney(Math.round(result * 100) / 100)}
           active={open.length}
-          className="overflow-hidden rounded-(--g-r-xl) bg-background shadow-xs ring-1 ring-border/70"
-          headerClassName="px-4 py-3 text-[12px] text-g-3"
+          headerClassName="rounded-md py-1 t-caption text-g-4"
         >
-          <ul className="divide-y divide-border/60 border-t border-border/60">
-            {closed.map((p) => (
-              <PredictionPositionRow key={p.id} position={p} />
-            ))}
-          </ul>
+          <div className="flex flex-col gap-1 pt-1">{rows(closed)}</div>
         </FinishedGroup>
       )}
     </div>

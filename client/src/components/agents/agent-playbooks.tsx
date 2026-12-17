@@ -12,6 +12,7 @@ import { EditPlaybookDialog } from "@/components/apps/playbook-edit"
 import { useRunPlaybookNow } from "@/components/apps/playbooks-center"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { FinishedGroup } from "@/components/apps/finished-group"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { toast } from "@/components/ui/toast"
@@ -63,6 +64,22 @@ export function AgentPlaybooks({ agentId, pane, onClose }: { agentId: string; pa
 
   const mine = (list.data ?? []).filter((p) => p.agent.id === agentId)
   const active = mine.filter((p) => p.status === "active")
+  const stopped = mine.filter((p) => p.status !== "active")
+  // Flat, as strategies are: a heading, then rows between hairlines.
+  const rows = (items: Playbook[]) => (
+    <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+      {items.map((playbook) => (
+        <PlaybookItem
+          key={playbook.id}
+          playbook={playbook}
+          pane={pane}
+          organisationId={organisationId}
+          busy={update.isPending}
+          onPause={(paused) => update.mutate({ organisationId, id: playbook.id, paused })}
+        />
+      ))}
+    </ul>
+  )
   const title = `${displayName(agent.name)}'s playbooks`
 
   const pauseAll = async () => {
@@ -91,17 +108,16 @@ export function AgentPlaybooks({ agentId, pane, onClose }: { agentId: string; pa
         )}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4 [scrollbar-width:thin]">
         {list.isPending ? (
-          <div className="flex flex-col gap-3 p-4">
-            {[0, 1].map((i) => (
-              <Skeleton key={i} className="h-20 rounded-lg" />
-            ))}
-          </div>
+          <>
+            <Skeleton className="h-16 rounded-lg" />
+            <Skeleton className="h-16 rounded-lg" />
+          </>
         ) : list.isError ? (
-          <p className="p-4 t-side text-g-3">Playbooks couldn&apos;t be loaded. Try again in a moment.</p>
+          <p className="t-side text-g-3">Playbooks couldn&apos;t be loaded. Try again in a moment.</p>
         ) : mine.length === 0 ? (
-          <div className="flex flex-col items-start gap-3 p-4">
+          <div className="flex flex-col items-start gap-3">
             <p className="t-side text-g-3">
               {displayName(agent.name)} isn&apos;t running any playbooks. Give it one: a weekly buy, a safety net, a
               morning brief, or one you build.
@@ -112,18 +128,23 @@ export function AgentPlaybooks({ agentId, pane, onClose }: { agentId: string; pa
             </Button>
           </div>
         ) : (
-          <ul className="flex flex-col divide-y divide-border/60">
-            {mine.map((playbook) => (
-              <PlaybookItem
-                key={playbook.id}
-                playbook={playbook}
-                pane={pane}
-                organisationId={organisationId}
-                busy={update.isPending}
-                onPause={(paused) => update.mutate({ organisationId, id: playbook.id, paused })}
-              />
-            ))}
-          </ul>
+          <>
+            {active.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <h3 className="t-caption text-g-4">Running · {active.length}</h3>
+                {rows(active)}
+              </div>
+            )}
+            {stopped.length > 0 && (
+              <FinishedGroup
+                title={`Paused or done · ${stopped.length}`}
+                active={active.length}
+                headerClassName="rounded-md py-1 t-caption text-g-4"
+              >
+                <div className="flex flex-col gap-1 pt-1">{rows(stopped)}</div>
+              </FinishedGroup>
+            )}
+          </>
         )}
       </div>
 
@@ -170,7 +191,7 @@ function PlaybookItem({
   const [editingAfter, setEditingAfter] = React.useState(false)
   const running = playbook.status === "active"
   return (
-    <li className="flex flex-col gap-2 px-4 py-3.5">
+    <li className="flex flex-col gap-2 px-2 py-3">
       <div className="flex items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex items-center gap-1.5">
