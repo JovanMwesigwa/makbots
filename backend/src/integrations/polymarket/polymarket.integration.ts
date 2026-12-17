@@ -1,4 +1,5 @@
 import type { Integration } from '../integration.js';
+import { PREDICTION_PERMISSIONS } from '../predictions/prediction-permissions.js';
 
 /**
  * Polymarket: prediction markets (elections, rates, sports, launches…).
@@ -7,7 +8,8 @@ import type { Integration } from '../integration.js';
  * decided. Live bets go from the user's own Polymarket account (their
  * Builder API key, a Deposit Wallet their Privy wallet signs for), within
  * the betting rules they set for the agent: on autopilot (the default) or
- * with their approval each time. Selling never waits.
+ * with their approval each time. Selling never waits. Its tools are the
+ * shared prediction_* ones (../predictions), with venue "polymarket".
  */
 export const POLYMARKET = {
   key: 'polymarket',
@@ -22,39 +24,26 @@ export const POLYMARKET = {
     {
       key: 'read',
       label: 'See prediction markets, their odds and history',
-      tools: [
-        'polymarket_search',
-        'polymarket_opportunities',
-        'polymarket_market',
-      ],
+      tools: [...PREDICTION_PERMISSIONS.read],
     },
     {
       key: 'paper',
       label:
         'Place and sell paper bets when you ask (no money moves), and see them',
-      tools: [
-        'polymarket_paper_buy',
-        'polymarket_paper_sell',
-        'polymarket_positions',
-      ],
+      tools: [...PREDICTION_PERMISSIONS.paper],
       requires: ['read'],
     },
     {
       key: 'trade',
       label:
         'Place real bets within your rules (on autopilot, or with your approval each time), and sell them',
-      tools: [
-        'polymarket_account',
-        'polymarket_bet',
-        'polymarket_sell',
-        'polymarket_set_rules',
-      ],
+      tools: [...PREDICTION_PERMISSIONS.trade],
       requires: ['read'],
     },
     {
       key: 'funds',
       label: 'Add USDC from your wallet with your approval each time',
-      tools: ['polymarket_deposit'],
+      tools: [...PREDICTION_PERMISSIONS.funds],
       requires: ['read'],
     },
   ],

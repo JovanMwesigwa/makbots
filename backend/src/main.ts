@@ -11,7 +11,7 @@ import { ScheduleRunFunction } from './schedules/schedule-run.function.js';
 import { TradeOrderCheckFunction } from './trading/trade-order-check.function.js';
 import { PerpsWatchFunction } from './integrations/hyperliquid/perps-watch.js';
 import { PerpsStrategiesFunction } from './integrations/hyperliquid/perps-strategies.js';
-import { PolymarketSettleFunction } from './integrations/polymarket/polymarket-settle.js';
+import { PredictionSettleFunction } from './integrations/predictions/prediction-settle.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -51,8 +51,8 @@ async function bootstrap() {
         app.get(PerpsWatchFunction).fn,
         app.get(PerpsWatchFunction).sweep,
         app.get(PerpsStrategiesFunction).fn,
-        app.get(PolymarketSettleFunction).fn,
-        app.get(PolymarketSettleFunction).sweep,
+        app.get(PredictionSettleFunction).fn,
+        app.get(PredictionSettleFunction).sweep,
       ],
     }),
   );

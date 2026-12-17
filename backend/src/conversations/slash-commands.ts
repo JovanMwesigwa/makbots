@@ -1,3 +1,8 @@
+import {
+  PREDICTION_VENUE_KEYS,
+  PREDICTION_VENUE_NAMES,
+} from '../integrations/predictions/prediction-permissions.js';
+
 /**
  * Shortcuts the user picks from the chat's "/" menu (the client's
  * lib/slash-commands.tsx lists the same ones): a message starting with one
@@ -6,6 +11,9 @@
  * that only open something in the app (/orders, /positions, /strategies, /bets, /playbooks) never reach
  * the agent.
  */
+/** The platforms a prediction shortcut can name first: "polymarket or limitless". */
+const PLATFORM_WORDS = PREDICTION_VENUE_KEYS.join(' or ');
+
 export const SLASH_COMMANDS: { usage: string; does: string }[] = [
   {
     usage: '/deposit [network] [token]',
@@ -44,8 +52,9 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: 'scan for trade ideas (hyperliquid_find_ideas, on those markets if given, 4h unless another interval is given) and show them as cards. Then a line or two: which one to look at first, and why.',
   },
   {
-    usage: '/opportunities predictions [category or topic] [how many]',
-    does: 'a brief of the prediction markets worth a look today on Polymarket (polymarket_opportunities: a category (sports, crypto, politics, tech, commodities or weather) is category, any other words are the topic (query); 5 unless a number from 1 to 10 is given), shown as cards with why each was picked. Then two or three sentences: which stands out and why, with odds as "the market gives it 62%", never as facts.',
+    usage:
+      '/opportunities predictions [platform] [category or topic] [how many]',
+    does: `a brief of the prediction markets worth a look today on every prediction venue the agent has (${PREDICTION_VENUE_NAMES}), or the one named (venue) (prediction_opportunities: a category (sports, crypto, politics, finance, tech, commodities or weather) is category, any other words are the topic (query); 5 unless a number from 1 to 10 is given), shown as cards with why each was picked. A platform named first (${PLATFORM_WORDS}) is venue: that platform only, even if the agent has others. Then two or three sentences: which stands out and why, with odds as "the market gives it 62%", never as facts.`,
   },
   {
     usage: '/opportunities [perps] [market…] [1h|4h|1d]',
@@ -74,12 +83,21 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
     does: 'set up a strategy on Hyperliquid (hyperliquid_create_strategy): when the price gets there, open that position. "trail 2%" is trailPercent; "paper" fills it on paper. Read your trading rules first (hyperliquid_account) unless it\'s paper; anything they require that is missing, ask for in one line.',
   },
   {
-    usage: '/odds [category] [how many] [topic]',
-    does: 'show prediction markets on Polymarket as cards the user can bet on from (polymarket_search). A category (sports, crypto, politics, tech, commodities or weather) lists the most traded today in it (category), a number from 1 to 10 is how many (limit: 10 when a category is given without one), any other words are the topic (query); nothing: the most traded today. Then a line or two: what the market expects and what stands out, as "the market gives it 62%", never as a fact.',
+    usage: '/odds [platform] [category] [how many] [topic]',
+    does: `show prediction markets on every prediction venue the agent has (${PREDICTION_VENUE_NAMES}), or the one named (venue), as cards the user can bet on from (prediction_search). A category (sports, crypto, politics, finance, tech, commodities or weather) lists the most traded today in it (category), a number from 1 to 10 is how many (limit: 10 when a category is given without one), any other words are the topic (query); nothing: the most traded today. A platform named first (${PLATFORM_WORDS}) is venue: that platform only, even if the agent has others. Then a line or two: what the market expects and what stands out, as "the market gives it 62%", never as a fact.`,
   },
+  // Comparing needs two platforms: off while there's one (LIMITLESS_ON).
+  ...(PREDICTION_VENUE_KEYS.length > 1
+    ? [
+        {
+          usage: '/compare <topic or category>',
+          does: "compare the same prediction markets across the platforms the agent has (prediction_compare: a category (sports, crypto, politics, finance, tech, commodities or weather) is category, any other words are the topic (query)), shown on a card the user can bet from at the best price. Then a line or two: where the odds differ most, and whether the markets' rules match (another price source or cutoff makes them different bets).",
+        },
+      ]
+    : []),
   {
-    usage: '/trending [perps|predictions] [how many]',
-    does: 'what is trending today, as cards. "perps": the Hyperliquid markets moving most in 24 hours (hyperliquid_markets with sortBy "change" and limit). "predictions": the most traded prediction markets on Polymarket today (polymarket_search with no query, and limit). Neither: both, perps first. A number from 1 to 10 is how many of each (5 if none). Then a line or two: what stands out across them, with prediction odds as "the market gives it 62%", never as a fact. Skip a side whose app isn\'t connected, and say which app would show it.',
+    usage: '/trending [perps|predictions [platform]] [how many]',
+    does: `what is trending today, as cards. "perps": the Hyperliquid markets moving most in 24 hours (hyperliquid_markets with sortBy "change" and limit). "predictions": the most traded prediction markets today (prediction_search with no query, and limit; a platform after "predictions" (${PLATFORM_WORDS}) is venue). Neither: both, perps first. A number from 1 to 10 is how many of each (5 if none). Then a line or two: what stands out across them, with prediction odds as "the market gives it 62%", never as a fact. Skip a side whose app isn't connected, and say which app would show it.`,
   },
   {
     usage: '/schedule <what> <when>',
@@ -88,12 +106,12 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
 ];
 
 const HYPERLIQUID = ['hyperliquid_'];
-const POLYMARKET = ['polymarket_'];
+const PREDICTIONS = ['prediction_'];
 
 /**
  * The tools a shortcut may use (by name prefix), so a "/ideas SOL" sent
  * in a chat that was about prediction markets reads Hyperliquid alone,
- * not Polymarket as well. Null: a shortcut that isn't narrowed (wallet
+ * not the prediction markets as well. Null: a shortcut that isn't narrowed (wallet
  * ones, /schedule), or not a shortcut.
  */
 export function slashToolPrefixes(text: string): string[] | null {
@@ -101,15 +119,18 @@ export function slashToolPrefixes(text: string): string[] | null {
   const has = (word: string) => args.includes(word);
   switch (command) {
     case '/odds':
-      return POLYMARKET;
+    case '/compare':
+      return PREDICTIONS;
     case '/trending':
       return has('perps') && !has('predictions')
         ? HYPERLIQUID
         : has('predictions') && !has('perps')
-          ? POLYMARKET
-          : [...HYPERLIQUID, ...POLYMARKET];
+          ? PREDICTIONS
+          : [...HYPERLIQUID, ...PREDICTIONS];
     case '/opportunities':
-      return has('predictions') || has('prediction') ? POLYMARKET : HYPERLIQUID;
+      return has('predictions') || has('prediction')
+        ? PREDICTIONS
+        : HYPERLIQUID;
     case '/price':
     case '/chart':
     case '/ideas':

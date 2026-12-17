@@ -51,13 +51,14 @@ export function PolymarketAccountSection() {
       ) : account.data.connected ? (
         <ConnectedAccount account={account.data} />
       ) : (
-        <ConnectForm />
+        <PolymarketConnectForm />
       )}
     </section>
   )
 }
 
-function ConnectForm() {
+/** The Builder key form: on the Polymarket page, and in a chat's setup card (which carries on once it's connected). */
+export function PolymarketConnectForm({ onConnected }: { onConnected?: () => void }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const id = React.useId()
@@ -69,6 +70,7 @@ function ConnectForm() {
       onSuccess: async () => {
         await queryClient.invalidateQueries(trpc.polymarket.account.queryFilter())
         toast.add({ title: "Polymarket connected", type: "success" })
+        onConnected?.()
       },
     }),
   )
@@ -376,11 +378,11 @@ export const rulesSummary = (r: PredictionRules) =>
     `${money(r.maxOpenUsd)} open`,
   ].join(" · ")
 
-/** Each agent with Polymarket, and the rules it bets real money by. */
-export function PredictionRulesSection() {
+/** Each agent with the venue (Polymarket…), and the rules it bets real money by there. */
+export function PredictionRulesSection({ venue, venueName }: { venue: string; venueName: string }) {
   const trpc = useTRPC()
   const { agents } = useWorkspace()
-  const list = useQuery(trpc.polymarket.rules.queryOptions())
+  const list = useQuery(trpc.predictions.rules.queryOptions({ venue }))
   const rows = (list.data ?? []).flatMap((row) => {
     const agent = agents.find((a) => a.id === row.agentId)
     return agent ? [{ agent, row }] : []
@@ -400,11 +402,11 @@ export function PredictionRulesSection() {
       {list.isPending ? (
         <Skeleton className="h-20 w-full rounded-(--g-r-xl)" />
       ) : rows.length === 0 ? (
-        <p className="t-side text-g-3">Give an agent access to Polymarket below to set its rules.</p>
+        <p className="t-side text-g-3">Give an agent access to {venueName} below to set its rules.</p>
       ) : (
         <ul className="-mx-2 flex flex-col divide-y divide-border/60">
           {rows.map(({ agent, row }) => (
-            <AgentBettingRules key={agent.id} agent={agent} rules={row.rules} canBet={row.canBet} />
+            <AgentBettingRules key={agent.id} venue={venue} agent={agent} rules={row.rules} canBet={row.canBet} />
           ))}
         </ul>
       )}
@@ -412,14 +414,24 @@ export function PredictionRulesSection() {
   )
 }
 
-function AgentBettingRules({ agent, rules, canBet }: { agent: Agent; rules: PredictionRules | null; canBet: boolean }) {
+function AgentBettingRules({
+  venue,
+  agent,
+  rules,
+  canBet,
+}: {
+  venue: string
+  agent: Agent
+  rules: PredictionRules | null
+  canBet: boolean
+}) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const [editing, setEditing] = React.useState(false)
   const pause = useMutation(
-    trpc.polymarket.pause.mutationOptions({
+    trpc.predictions.pause.mutationOptions({
       onSuccess: async (r) => {
-        await queryClient.invalidateQueries(trpc.polymarket.rules.queryFilter())
+        await queryClient.invalidateQueries(trpc.predictions.rules.queryFilter({ venue }))
         toast.add({ title: r.paused ? "Live bets paused" : "It may bet again", type: "success" })
       },
       onError: (error) => toast.add({ title: "Couldn't change it", description: errorInfo(error).message, type: "error" }),
@@ -444,7 +456,7 @@ function AgentBettingRules({ agent, rules, canBet }: { agent: Agent; rules: Pred
             variant="ghost"
             disabled={pause.isPending}
             aria-label={rules.paused ? "Resume live bets" : "Pause live bets"}
-            onClick={() => pause.mutate({ agentId: agent.id, paused: !rules.paused })}
+            onClick={() => pause.mutate({ venue, agentId: agent.id, paused: !rules.paused })}
           >
             {pause.isPending ? (
               <Spinner data-icon="inline-start" />
@@ -462,16 +474,18 @@ function AgentBettingRules({ agent, rules, canBet }: { agent: Agent; rules: Pred
           </Button>
         )}
       </div>
-      {editing && <BettingRulesForm agentId={agent.id} rules={rules} onSaved={() => setEditing(false)} />}
+      {editing && <BettingRulesForm venue={venue} agentId={agent.id} rules={rules} onSaved={() => setEditing(false)} />}
     </li>
   )
 }
 
 function BettingRulesForm({
+  venue,
   agentId,
   rules,
   onSaved,
 }: {
+  venue: string
   agentId: string
   rules: PredictionRules | null
   onSaved: () => void
@@ -479,9 +493,9 @@ function BettingRulesForm({
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const [d, setD] = React.useState<PredictionRulesDraft>(() => predictionDraftOf(rules))
-  const invalidate = () => queryClient.invalidateQueries(trpc.polymarket.rules.queryFilter())
+  const invalidate = () => queryClient.invalidateQueries(trpc.predictions.rules.queryFilter({ venue }))
   const save = useMutation(
-    trpc.polymarket.setRules.mutationOptions({
+    trpc.predictions.setRules.mutationOptions({
       onSuccess: async () => {
         await invalidate()
         toast.add({ title: "Rules saved", type: "success" })
@@ -491,7 +505,7 @@ function BettingRulesForm({
     }),
   )
   const clear = useMutation(
-    trpc.polymarket.clearRules.mutationOptions({
+    trpc.predictions.clearRules.mutationOptions({
       onSuccess: async () => {
         await invalidate()
         toast.add({ title: "Rules removed: it can't bet real money", type: "success" })
@@ -507,7 +521,7 @@ function BettingRulesForm({
       className="flex flex-col gap-4 rounded-(--g-r-xl) bg-foreground/[0.025] p-4 sm:ml-12"
       onSubmit={(e) => {
         e.preventDefault()
-        if ("rules" in checked) save.mutate({ agentId, rules: checked.rules })
+        if ("rules" in checked) save.mutate({ venue, agentId, rules: checked.rules })
       }}
     >
       <PredictionRulesFields draft={d} onChange={setD} />
@@ -517,7 +531,7 @@ function BettingRulesForm({
           Save rules
         </Button>
         {rules && (
-          <Button type="button" variant="ghost" disabled={clear.isPending} onClick={() => clear.mutate({ agentId })}>
+          <Button type="button" variant="ghost" disabled={clear.isPending} onClick={() => clear.mutate({ venue, agentId })}>
             Remove rules
           </Button>
         )}

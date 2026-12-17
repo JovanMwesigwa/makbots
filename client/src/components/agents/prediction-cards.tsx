@@ -9,6 +9,7 @@ import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useChatSender } from "@/components/agents/chat-sender"
 import { LiveButton, PracticeButton } from "@/components/agents/mode-buttons"
 import { Panel, PanelLink } from "@/components/agents/market-cards"
+import { AppMark } from "@/components/apps/apps-catalog"
 import { DrawnCheck } from "@/components/kokonutui/ai-schedule"
 import { useAnimation } from "@/hooks/use-animation"
 import { Button } from "@/components/ui/button"
@@ -32,15 +33,17 @@ import { useTRPC } from "@/trpc/client"
  * so an old card stays as it was when asked (positions' sell buttons act now).
  */
 
+/** One venue's answer (venue, venueName), or several venues' (venues: each event names its own). */
 interface Venue {
-  venue: string
+  venue?: string
   venueName?: string
+  venues?: string[]
 }
 
 export type OddsAnswer = Venue & {
   query: string | null
   category?: string | null
-  /** A brief of markets worth a look (polymarket_opportunities): each event says why. */
+  /** A brief of markets worth a look (prediction_opportunities): each event says why. */
   opportunities?: boolean
   events: (PredictionEvent & { why?: string[] })[]
 }
@@ -56,7 +59,8 @@ export type PredictionMarketAnswer = Venue & {
 }
 
 export type BetAnswer = Venue & {
-  /** Paper (pretend dollars) or live (the user's pUSD on Polymarket). */
+  venue: string
+  /** Paper (pretend dollars) or live (from the user's own account on the venue). */
   paper: boolean
   position: PredictionPosition
   fill?: { usd: number; shares: number; avgPrice: number; partial: boolean }
@@ -67,9 +71,28 @@ export type PositionsAnswer = Venue & { open: PredictionPosition[]; closed: Pred
 
 type Answer = Record<string, unknown> | null | undefined
 
+
+/** Whether a venue takes live bets, and whether the user's own account there is ready for them. */
+export function useLiveVenue(venue: string) {
+  const trpc = useTRPC()
+  const venues = useQuery({ ...trpc.predictions.venues.queryOptions(), staleTime: 60_000 })
+  const takesLive = venues.data?.some((v) => v.key === venue && v.live) ?? false
+  const polymarket = useQuery({ ...trpc.polymarket.account.queryOptions(), enabled: takesLive && venue === "polymarket" })
+  const limitless = useQuery({ ...trpc.limitless.account.queryOptions(), enabled: takesLive && venue === "limitless" })
+  const ready =
+    venue === "polymarket"
+      ? polymarket.data?.connected === true && polymarket.data.ready
+      : venue === "limitless"
+        ? limitless.data?.connected === true
+        : false
+  return { takesLive, ready }
+}
+
 export function oddsOf(output: unknown): OddsAnswer | null {
   const o = output as Answer
-  return o?.shown && typeof o.venue === "string" && Array.isArray(o.events) ? (o as unknown as OddsAnswer) : null
+  return o?.shown && (typeof o.venue === "string" || Array.isArray(o.venues)) && Array.isArray(o.events)
+    ? (o as unknown as OddsAnswer)
+    : null
 }
 
 export function predictionMarketOf(output: unknown): PredictionMarketAnswer | null {
@@ -93,7 +116,7 @@ export function betOf(output: unknown): BetAnswer | null {
 
 export function positionsOf(output: unknown): PositionsAnswer | null {
   const o = output as Answer
-  return typeof o?.venue === "string" && Array.isArray(o.open) && Array.isArray(o.closed)
+  return (typeof o?.venue === "string" || Array.isArray(o?.venues)) && Array.isArray(o?.open) && Array.isArray(o?.closed)
     ? (o as unknown as PositionsAnswer)
     : null
 }
@@ -108,13 +131,13 @@ export function chanceText(price: number) {
   return `${Number(pct.toFixed(pct >= 10 ? 0 : 1))}%`
 }
 const usdFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
-const money = (n: number) => usdFormat.format(n)
+export const money = (n: number) => usdFormat.format(n)
 const signedMoney = (n: number) => `${n > 0 ? "+" : ""}${money(n)}`
 const compactUsd = (n: number) =>
   `$${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n)}`
-const dateText = (iso: string | null) =>
+export const dateText = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : null
-const cents = (price: number) => `${Number((price * 100).toFixed(1))}¢`
+export const cents = (price: number) => `${Number((price * 100).toFixed(1))}¢`
 
 function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -230,7 +253,7 @@ function Mark({ look, size = "size-6" }: { look: Look; size?: string }) {
   )
 }
 
-const PRESS =
+export const PRESS =
   "outline-hidden transition-[filter,transform,box-shadow] duration-150 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-[0.97]"
 
 /**
@@ -375,8 +398,8 @@ function MarketOutcomes({
 
 // ---- The bet: amount, what it risks and could pay, the signals, and paper or live ----
 
-const AMOUNTS = [5, 10, 25, 50]
-const AMOUNT = /^\d{1,5}(\.\d{1,2})?$/
+export const AMOUNTS = [5, 10, 25, 50]
+export const AMOUNT = /^\d{1,5}(\.\d{1,2})?$/
 
 type Tone = "good" | "bad" | "warn" | "plain"
 
@@ -431,12 +454,14 @@ function BetCheck({
   price,
   usd,
   endDate,
+  venueName,
 }: {
   market: PredictionMarket
   outcome: string
   price: number
   usd: number
   endDate: string | null
+  venueName: string
 }) {
   const sender = useChatSender()
   const [asked, setAsked] = React.useState(false)
@@ -448,7 +473,7 @@ function BetCheck({
   const ask = async () => {
     if (!sender) return
     const ok = await sender.send(
-      `Analyze this bet before I place it: ${money(usd)} on "${outcome}" in "${market.question}" (Polymarket market ${market.id}), at about ${chanceText(price)}. Look at how its odds have moved and its order book, then tell me the risks and what you make of the price. Don't place it.`,
+      `Analyze this bet before I place it: ${money(usd)} on "${outcome}" in "${market.question}" (${venueName} market ${market.id}), at about ${chanceText(price)}. Look at how its odds have moved and its order book, then tell me the risks and what you make of the price. Don't place it.`,
     )
     if (ok) setAsked(true)
   }
@@ -510,10 +535,13 @@ function BetCheck({
  * A bet on the outcome picked, inside the card: the outcome (switchable),
  * how much, the bet check, and Paper or Live. Placing it is the approval;
  * it fills at the real order book, so the numbers are estimates at the
- * price shown. Live needs the user's Polymarket account, and a second tap.
+ * price shown. Live needs a venue that takes live bets, the user's own
+ * account on it (Polymarket's), and a second tap.
  */
 function BetTicket({
   card,
+  venue,
+  venueName,
   market,
   outcome,
   teams,
@@ -522,6 +550,8 @@ function BetTicket({
   onClose,
 }: {
   card: CardRef
+  venue: string
+  venueName: string
   market: PredictionMarket
   outcome: string
   teams?: PredictionTeam[]
@@ -535,13 +565,14 @@ function BetTicket({
   const [amount, setAmount] = React.useState("10")
   const [confirmLive, setConfirmLive] = React.useState(false)
   const [needsAccount, setNeedsAccount] = React.useState(false)
-  const account = useQuery(trpc.polymarket.account.queryOptions())
-  const canLive = account.data?.connected === true && account.data.ready
+  // Live bets: where the venue takes them, from the user's own account there.
+  const { takesLive, ready: canLive } = useLiveVenue(venue)
   const place = useMutation(
-    trpc.polymarket.bet.mutationOptions({
+    trpc.predictions.bet.mutationOptions({
       onSuccess: async () => {
-        await queryClient.invalidateQueries(trpc.polymarket.positions.queryFilter())
+        await queryClient.invalidateQueries(trpc.predictions.positions.queryFilter())
         await queryClient.invalidateQueries(trpc.polymarket.account.queryFilter())
+        await queryClient.invalidateQueries(trpc.limitless.account.queryFilter())
       },
     }),
   )
@@ -672,15 +703,16 @@ function BetTicket({
         ))}
       </div>
       {valid && price > 0 && price < 1 ? (
-        <BetCheck market={market} outcome={outcome} price={price} usd={usd} endDate={endDate} />
+        <BetCheck market={market} outcome={outcome} price={price} usd={usd} endDate={endDate} venueName={venueName} />
       ) : (
         <p className="text-[12.5px] text-g-3">From $1 to $10,000.</p>
       )}
-      {needsAccount && !canLive && (
+      {!takesLive && <p className="text-[12.5px] text-g-3">Live bets on {venueName} are coming; practice bets work now.</p>}
+      {takesLive && needsAccount && !canLive && (
         <p className="text-[12.5px] text-g-2">
-          Live bets use your own Polymarket account.{" "}
-          <Link href="/apps/polymarket" className="text-primary hover:underline">
-            Connect it in Apps → Polymarket
+          Live bets use your own {venueName} account.{" "}
+          <Link href={`/apps/${venue}`} className="text-primary hover:underline">
+            Set it up in Apps → {venueName}
           </Link>
           ; practice bets work now.
         </p>
@@ -694,14 +726,16 @@ function BetTicket({
         <PracticeButton type="submit" disabled={!valid || place.isPending} busy={place.isPending && place.variables?.paper}>
           Practice bet{valid ? ` ${money(usd)}` : ""}
         </PracticeButton>
-        <LiveButton
-          type="button"
-          disabled={!valid || place.isPending}
-          onClick={live}
-          busy={place.isPending && !!place.variables && !place.variables.paper}
-        >
-          {confirmLive ? `Confirm live bet ${money(usd)}` : `Place live bet${valid ? ` ${money(usd)}` : ""}`}
-        </LiveButton>
+        {takesLive && (
+          <LiveButton
+            type="button"
+            disabled={!valid || place.isPending}
+            onClick={live}
+            busy={place.isPending && !!place.variables && !place.variables.paper}
+          >
+            {confirmLive ? `Confirm live bet ${money(usd)}` : `Place live bet${valid ? ` ${money(usd)}` : ""}`}
+          </LiveButton>
+        )}
       </div>
       {place.error && (
         <p role="alert" className="text-[12px] text-(--g-danger)">
@@ -727,7 +761,8 @@ export function OddsCard({ odds, card }: { odds: OddsAnswer; card?: CardRef }) {
   const [picked, setPicked] = React.useState<Picked | null>(null)
   const pick = (p: Picked) =>
     setPicked((now) => (now?.marketId === p.marketId && now.outcome === p.outcome ? null : p))
-  const venueName = odds.venueName ?? "Polymarket"
+  const venueName = odds.venueName ?? (odds.venues ? "Prediction markets" : "Polymarket")
+  const several = !odds.venue && !!odds.venues
   const title = odds.opportunities
     ? `${venueName} · worth a look today${odds.category ? `, ${CATEGORY_WORDS[odds.category] ?? odds.category}` : ""}`
     : odds.query
@@ -737,7 +772,7 @@ export function OddsCard({ odds, card }: { odds: OddsAnswer; card?: CardRef }) {
       : `${venueName} · most traded today`
   return (
     <Panel
-      venue={odds.venue}
+      venue={odds.venue ?? "prediction_bets"}
       title={title}
       footer={
         <>
@@ -753,7 +788,9 @@ export function OddsCard({ odds, card }: { odds: OddsAnswer; card?: CardRef }) {
       ) : (
         <ul className="divide-y divide-border/60">
           {odds.events.map((event) => {
-            // A game: who wins it, both sides (its other markets on Polymarket).
+            const venue = event.venue ?? odds.venue ?? "polymarket"
+            const eventVenueName = event.venueName ?? odds.venueName ?? "Polymarket"
+            // A game: who wins it, both sides (its other markets on its venue).
             const game = event.markets[0]?.kind === "moneyline"
             const many = !game && event.markets.length > 1
             const shown = game ? event.markets.slice(0, 1) : event.markets.slice(0, MARKETS_SHOWN)
@@ -770,9 +807,15 @@ export function OddsCard({ odds, card }: { odds: OddsAnswer; card?: CardRef }) {
                   >
                     {event.title}
                   </a>
-                  <span className="flex flex-wrap gap-x-2 text-[12px] text-g-3 tabular-nums">
+                  <span className="flex flex-wrap items-center gap-x-2 text-[12px] text-g-3 tabular-nums">
+                    {several && (
+                      <span className="flex items-center gap-1">
+                        <AppMark appKey={venue} className="size-3 shrink-0" />
+                        {eventVenueName}
+                      </span>
+                    )}
                     {event.endDate && <span>Decided by {dateText(event.endDate)}</span>}
-                    <span>{compactUsd(event.volume24hUsd)} traded today</span>
+                    {event.volume24hUsd > 0 && <span>{compactUsd(event.volume24hUsd)} traded today</span>}
                     <span>{compactUsd(event.volumeUsd)} in all</span>
                   </span>
                   {event.why && event.why.length > 0 && (
@@ -802,6 +845,8 @@ export function OddsCard({ odds, card }: { odds: OddsAnswer; card?: CardRef }) {
                   <BetTicket
                     key={pickedMarket.id}
                     card={card}
+                    venue={venue}
+                    venueName={eventVenueName}
                     market={pickedMarket}
                     outcome={picked.outcome}
                     teams={event.teams}
@@ -864,7 +909,7 @@ export function PredictionMarketCard({ answer, card }: { answer: PredictionMarke
   const move = first !== undefined && last !== undefined ? last - first : null
   return (
     <Panel
-      venue={answer.venue}
+      venue={answer.venue ?? "polymarket"}
       title={answer.venueName ?? "Polymarket"}
       aside={market.closed ? <span>{market.winner ? `Decided: ${market.winner}` : "Trading stopped"}</span> : undefined}
       footer={
@@ -872,7 +917,7 @@ export function PredictionMarketCard({ answer, card }: { answer: PredictionMarke
           <span className="tabular-nums">
             {compactUsd(market.volumeUsd)} traded{market.endDate ? ` · decided by ${dateText(market.endDate)}` : ""}
           </span>
-          <ExternalLink href={answer.url}>Polymarket</ExternalLink>
+          <ExternalLink href={answer.url}>{answer.venueName ?? "Polymarket"}</ExternalLink>
         </>
       }
     >
@@ -891,6 +936,8 @@ export function PredictionMarketCard({ answer, card }: { answer: PredictionMarke
         {card && picked && (
           <BetTicket
             card={card}
+            venue={answer.venue ?? "polymarket"}
+            venueName={answer.venueName ?? "Polymarket"}
             market={market}
             outcome={picked.outcome}
             endDate={market.endDate}
@@ -1021,9 +1068,9 @@ function useSell() {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   return useMutation(
-    trpc.polymarket.sell.mutationOptions({
+    trpc.predictions.sell.mutationOptions({
       onSettled: async () => {
-        await queryClient.invalidateQueries(trpc.polymarket.positions.queryFilter())
+        await queryClient.invalidateQueries(trpc.predictions.positions.queryFilter())
         await queryClient.invalidateQueries(trpc.polymarket.account.queryFilter())
       },
     }),
@@ -1049,6 +1096,12 @@ export function PredictionPositionRow({ position: p }: { position: PredictionPos
             <OutcomeChip name={shown.outcome} price={open ? shown.price : undefined} />
             {!open && <EndChip p={shown} />}
             <ModeBadge paper={shown.paper} />
+            {shown.venueName && (
+              <span className="flex items-center gap-1 text-[12px] text-g-3">
+                <AppMark appKey={shown.venue} className="size-3 shrink-0" />
+                {shown.venueName}
+              </span>
+            )}
           </div>
           <a href={shown.url} target="_blank" rel="noreferrer" className="min-w-0 text-[14px] leading-5 font-medium text-g-1 hover:underline">
             {shown.question}
@@ -1105,7 +1158,7 @@ export function BetCard({ bet }: { bet: BetAnswer }) {
       aside={<ModeBadge paper={bet.paper} />}
       footer={
         <>
-          <span>{bet.paper ? "No money moved" : "Paid in pUSD from your Polymarket account"}</span>
+          <span>{bet.paper ? "No money moved" : `Paid from your ${bet.venueName ?? "Polymarket"} account`}</span>
           <PanelLink kind="bets" href="/apps/prediction_bets">
             All bets
           </PanelLink>
@@ -1144,8 +1197,8 @@ export function PositionsCard({ positions }: { positions: PositionsAnswer }) {
   const onlyPaper = all.length > 0 && all.every((p) => p.paper)
   return (
     <Panel
-      venue={positions.venue}
-      title={`${positions.venueName ?? "Polymarket"} · ${onlyPaper ? "practice bets" : "bets"}`}
+      venue={positions.venue ?? "prediction_bets"}
+      title={`${positions.venueName ?? (positions.venues ? "Prediction markets" : "Polymarket")} · ${onlyPaper ? "practice bets" : "bets"}`}
       aside={onlyPaper ? <ModeBadge paper /> : undefined}
       footer={
         <>

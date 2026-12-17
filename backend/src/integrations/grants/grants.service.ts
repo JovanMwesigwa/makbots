@@ -333,4 +333,33 @@ export class GrantsService {
   async allows(userId: string, agentId: string, tool: string) {
     return (await this.toolsFor(userId, agentId)).includes(tool);
   }
+
+  /**
+   * Of these integrations, the ones through which the agent may use a tool
+   * several integrations share (prediction_* across Polymarket, Limitless…):
+   * its grant for that integration includes the tool.
+   */
+  async integrationsAllowing(
+    userId: string,
+    agentId: string,
+    tool: string,
+    integrations: string[],
+  ): Promise<string[]> {
+    const rows = await this.prisma.connectionGrant.findMany({
+      where: {
+        agentId,
+        integration: { in: integrations },
+        connection: { userId },
+      },
+      select: { integration: true, tools: true },
+    });
+    return integrations.filter((key) => {
+      const integration = integrationNamed(key);
+      return (
+        integration &&
+        toolsOf(integration).includes(tool) &&
+        rows.some((r) => r.integration === key && r.tools.includes(tool))
+      );
+    });
+  }
 }

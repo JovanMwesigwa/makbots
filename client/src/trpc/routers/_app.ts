@@ -6,7 +6,9 @@ import { aiRouter } from "@/trpc/routers/ai"
 import { authRouter } from "@/trpc/routers/auth"
 import { conversationsRouter } from "@/trpc/routers/conversations"
 import { hyperliquidRouter } from "@/trpc/routers/hyperliquid"
+import { limitlessRouter } from "@/trpc/routers/limitless"
 import { polymarketRouter } from "@/trpc/routers/polymarket"
+import { predictionsRouter } from "@/trpc/routers/predictions"
 import { integrationsRouter } from "@/trpc/routers/integrations"
 import { organisationsRouter } from "@/trpc/routers/organisations"
 import { ordersRouter } from "@/trpc/routers/orders"
@@ -36,6 +38,8 @@ export const appRouter = createTRPCRouter({
   orders: ordersRouter,
   hyperliquid: hyperliquidRouter,
   polymarket: polymarketRouter,
+  limitless: limitlessRouter,
+  predictions: predictionsRouter,
   playbooks: playbooksRouter,
   slack: slackRouter,
   telegram: telegramRouter,

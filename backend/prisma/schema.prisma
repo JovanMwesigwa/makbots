@@ -56,6 +56,7 @@ model User {
   perpsStrategies      PerpsStrategy[]
   predictionPositions  PredictionPosition[]
   polymarketAccount    PolymarketAccount?
+  limitlessAccount     LimitlessAccount?
   predictionRules      PredictionRules[]
 
   @@map("users")
@@ -1138,6 +1139,26 @@ model PolymarketAccount {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("polymarket_accounts")
+}
+
+/// The user's Limitless account for live bets: a profile makbots made as a
+/// Limitless partner, owned by their Privy wallet (which signs every order
+/// and holds the USDC and the shares, on Base).
+model LimitlessAccount {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @map("user_id") @db.Uuid
+  /// Limitless's profile id: orders are placed on its behalf.
+  profileId Int      @map("profile_id")
+  /// The Privy wallet that owns it (lowercase).
+  account   String
+  /// The contracts the wallet has approved to move its USDC and shares (lowercase).
+  approved  String[] @default([])
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("limitless_accounts")
 }
 
 /// The rules a user set for one agent's live bets on a venue

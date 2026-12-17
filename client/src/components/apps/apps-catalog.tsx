@@ -1,4 +1,5 @@
 import Image from "next/image"
+import { LIMITLESS_ON } from "@/lib/prediction-platforms"
 import type { IconType } from "react-icons"
 import { LuCalendarClock, LuTicket, LuZap } from "react-icons/lu"
 import { FaSlack } from "react-icons/fa"
@@ -81,7 +82,7 @@ export interface AppPermission {
   walletKey?: boolean
 }
 
-export const APPS: AppInfo[] = [
+const ALL_APPS: AppInfo[] = [
   {
     key: "google_calendar",
     name: "Google Calendar",
@@ -407,6 +408,34 @@ export const APPS: AppInfo[] = [
     ],
   },
   {
+    key: "limitless",
+    runsOn: "wallet",
+    dapp: true,
+    name: "Limitless",
+    description:
+      "Prediction markets on Base about crypto prices, football and other sports, politics and finance: see what the market expects and how its odds moved, practise with pretend money, and place live bets from your own Limitless account.",
+    category: "trading",
+    capabilities: [
+      "Find markets about any topic, or what's trending, with each outcome's odds",
+      "An outcome's price history and the best bid and ask",
+      "Practice bets with pretend money, filled at the real order book and settled when the market is decided",
+      "Live bets from your own Limitless account, made in a click for your Privy wallet, within the betting rules you set",
+    ],
+    safeguard:
+      "Practice bets move no money. Live bets come from your own Privy wallet on Base, which signs each one, only within the betting rules you set for each agent (on autopilot, or with your approval each time).",
+    connectReason: "so agents can read prediction markets",
+    permissions: [
+      { key: "read", label: "See markets and odds", description: "Markets, their odds and history" },
+      { key: "paper", label: "Practice bets", description: "Placed and sold when you ask; no money moves", requires: ["read"] },
+      {
+        key: "trade",
+        label: "Live bets",
+        description: "Real bets within your rules (on autopilot, or with your approval each time), and selling them",
+        requires: ["read"],
+      },
+    ],
+  },
+  {
     key: "slack",
     name: "Slack",
     description: "Your own Slack app, made in a few minutes: agents read channels and post updates, and you message an agent right from Slack.",
@@ -471,9 +500,12 @@ export const APPS: AppInfo[] = [
       "Bet from an odds card in the chat (/odds), or ask an agent",
       "Sell an open bet here; decided ones settle on their own, and the agent posts the result",
     ],
-    safeguard: "Practice bets move no money. Live bets need your Polymarket account and the agent's betting rules.",
+    safeguard: "Practice bets move no money. Live bets need the venue's account (Polymarket) and the agent's betting rules.",
   },
 ]
+
+/** Every app there is (Limitless only when it's on: LIMITLESS_ON). */
+export const APPS: AppInfo[] = ALL_APPS.filter((a) => LIMITLESS_ON || a.key !== "limitless")
 
 /**
  * The apps that really connect: the account each goes through
@@ -512,6 +544,8 @@ export const LIVE_APPS: Record<string, { provider: ConnectionProvider; alsoVia?:
   hyperliquid: { provider: "privy" },
   // Comes with the Privy wallet (Polygon, for live bets later): nothing of its own to connect.
   polymarket: { provider: "privy" },
+  // Comes with the Privy wallet (Base, for live bets later): nothing of its own to connect.
+  limitless: { provider: "privy" },
 }
 
 /** What each account is called ("your Google account"). */
@@ -549,6 +583,7 @@ const ICONS: Record<string, { color: string } & ({ Icon: IconType; className: st
   aave: { src: "/assets/aave.svg", color: "#9391F7" },
   textile: { src: "/assets/textile.svg", color: "#5272FF" },
   polymarket: { src: "/assets/polymarket.svg", color: "#1652F0" },
+  limitless: { src: "/assets/limitless.svg", color: "#C3FF00" },
   telegram: { Icon: SiTelegram, className: "text-[#26A5E4]", color: "#26A5E4" },
   schedules: { Icon: LuCalendarClock, className: "text-primary", color: "#8639AC" },
   trading_strategies: { Icon: LuZap, className: "text-[#D97706]", color: "#D97706" },
@@ -574,6 +609,9 @@ export function walletBrand(walletApp?: string): { appKey: string; name: string 
 }
 
 /** An app's brand colour (for a tile or button in it), if it has one. */
+/** An app's name by its key ("limitless" → "Limitless"), else the key. */
+export const appName = (appKey: string) => APPS.find((a) => a.key === appKey)?.name ?? appKey
+
 export function appColor(appKey: string): string | undefined {
   return ICONS[appKey]?.color
 }

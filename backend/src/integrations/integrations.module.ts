@@ -4,6 +4,7 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ToolPermissions } from '../tools/tool-permissions.js';
 import { ToolsModule } from '../tools/tools.module.js';
 import { AccessTools } from './grants/access.tools.js';
+import { SetupChecks } from './grants/setup-checks.js';
 import { IntegrationTools } from './integration-tools.js';
 import { ConnectionsService } from './connections/connections.service.js';
 import { GrantsService } from './grants/grants.service.js';
@@ -38,6 +39,7 @@ import { SwapSources } from './swaps/swap-sources.js';
     GitHubOAuth,
     LinearOAuth,
     AccessTools,
+    SetupChecks,
     IntegrationTools,
     SpendingService,
     // Every swap app, compared by find_best_swap.
@@ -50,6 +52,7 @@ import { SwapSources } from './swaps/swap-sources.js';
     ConnectionsService,
     GrantsService,
     AccessTools,
+    SetupChecks,
     IntegrationTools,
     SpendingService,
     SwapSources,

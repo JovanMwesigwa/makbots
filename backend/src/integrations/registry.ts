@@ -1,3 +1,4 @@
+import { LIMITLESS_ON } from './predictions/prediction-permissions.js';
 import { GITHUB } from './github/github.integration.js';
 import { GMAIL } from './gmail/gmail.integration.js';
 import { LINEAR } from './linear/linear.integration.js';
@@ -13,6 +14,7 @@ import { JUPITER } from './jupiter/jupiter.integration.js';
 import { ZEROX } from './zerox/zerox.integration.js';
 import { COW } from './cow/cow.integration.js';
 import { HYPERLIQUID } from './hyperliquid/hyperliquid.integration.js';
+import { LIMITLESS } from './limitless/limitless.integration.js';
 import { POLYMARKET } from './polymarket/polymarket.integration.js';
 import { GOOGLE_CALENDAR } from './google-calendar/google-calendar.integration.js';
 import { toolsOf, type Integration } from './integration.js';
@@ -44,6 +46,8 @@ export const INTEGRATIONS: readonly Integration[] = [
   HYPERLIQUID,
   // Prediction markets, read-only and on paper.
   POLYMARKET,
+  // Off for now (LIMITLESS_ON).
+  ...(LIMITLESS_ON ? [LIMITLESS] : []),
 ];
 
 export const INTEGRATION_KEYS = INTEGRATIONS.map((i) => i.key);

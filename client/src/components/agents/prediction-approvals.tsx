@@ -15,6 +15,7 @@ import {
   rulesSummary,
   type PredictionRulesDraft,
 } from "@/components/apps/prediction-live"
+import { appName } from "@/components/apps/apps-catalog"
 import { DrawnCheck } from "@/components/kokonutui/ai-schedule"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -150,8 +151,10 @@ export function BetApproval({
   )
 }
 
-/** Betting rules an agent proposed (polymarket_set_rules): what it has, for the user to complete. */
+/** Betting rules an agent proposed (prediction_set_rules) for a venue: what it has, for the user to complete. */
 export interface PredictionRulesProposalInput {
+  /** The venue's key; Polymarket's older proposals have none. */
+  venue?: string
   predictionRules: Partial<PredictionRules>
   missing?: string[]
 }
@@ -165,14 +168,13 @@ export function predictionRulesProposalOf(input: unknown): PredictionRulesPropos
 export function PredictionRulesProposal({
   approval,
   proposal,
-  venue = "polymarket",
   onDecide,
 }: {
   approval: ApprovalOutput
   proposal: PredictionRulesProposalInput
-  venue?: string
   onDecide: Decide
 }) {
+  const venue = proposal.venue ?? "polymarket"
   const fade = useAnimation("fade")
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -185,8 +187,8 @@ export function PredictionRulesProposal({
   const checked = predictionRulesFrom(draft)
 
   React.useEffect(() => {
-    if (saved) void queryClient.invalidateQueries(trpc.polymarket.rules.queryFilter())
-  }, [saved, queryClient, trpc])
+    if (saved) void queryClient.invalidateQueries(trpc.predictions.rules.queryFilter({ venue }))
+  }, [saved, queryClient, trpc, venue])
 
   const save = async () => {
     if (!("rules" in checked)) return
@@ -244,7 +246,7 @@ export function PredictionRulesProposal({
 
   const shown = predictionRulesFrom(predictionDraftOf(proposal.predictionRules))
   return (
-    <Frame state={approval.status} venue={venue} title="Betting rules · Polymarket" footer={footer}>
+    <Frame state={approval.status} venue={venue} title={`Betting rules · ${appName(venue)}`} footer={footer}>
       {pending ? (
         <>
           <p className="mb-4 t-side text-g-2">

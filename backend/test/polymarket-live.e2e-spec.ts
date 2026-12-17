@@ -17,8 +17,8 @@ import {
   ReplyRunner,
   type ReplySteps,
 } from '../src/conversations/reply-runner.js';
+import type { BookLevel } from '../src/integrations/predictions/prediction-markets.js';
 import type {
-  BookLevel,
   GammaEvent,
   GammaMarket,
 } from '../src/integrations/polymarket/polymarket-markets.js';
@@ -28,12 +28,13 @@ import {
   type BuilderCreds,
   type TypedDataSigner,
 } from '../src/integrations/polymarket/polymarket-clob.js';
-import { PolymarketLive } from '../src/integrations/polymarket/polymarket-live.js';
+import { PolymarketTrading } from '../src/integrations/polymarket/polymarket-trading.js';
+import { PredictionLive } from '../src/integrations/predictions/prediction-live.js';
 import { ToolInputError } from '../src/integrations/integration-tools.js';
 import {
-  PolymarketSettleQueue,
+  PredictionSettleQueue,
   type SettleCheck,
-} from '../src/integrations/polymarket/polymarket.service.js';
+} from '../src/integrations/predictions/prediction-settle-queue.js';
 import { EvmChains } from '../src/integrations/wallet/evm-chains.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
@@ -391,7 +392,7 @@ describe('Polymarket live bets (e2e)', () => {
       })
       .overrideProvider(PolymarketClob)
       .useValue(clob)
-      .overrideProvider(PolymarketSettleQueue)
+      .overrideProvider(PredictionSettleQueue)
       .useValue({ plan: async (c: SettleCheck) => void settles.push(c) })
       .overrideProvider(ChatRealtime)
       .useValue({
@@ -520,28 +521,28 @@ describe('Polymarket live bets (e2e)', () => {
     const id = randomUUID();
     const bet = { marketId: '101', outcome: 'Yes', amountUsd: 20 };
     answers = [
-      { toolCalls: [{ id: 'b-0', name: 'polymarket_bet', input: bet }] },
+      { toolCalls: [{ id: 'b-0', name: 'prediction_bet', input: bet }] },
       'Set your rules first.',
     ];
     await c.send(id, 'Bet $20 on a March cut');
     const [, first] = await c.settled(id, 2);
-    expect(output(first, 'polymarket_bet')).toMatchObject({
+    expect(output(first, 'prediction_bet')).toMatchObject({
       error: expect.stringMatching(/no betting rules/),
     });
     expect(clob.buys).toEqual([]);
 
     await http()
-      .put(`/integrations/polymarket/rules/${me.agentId}`)
+      .put(`/integrations/predictions/polymarket/rules/${me.agentId}`)
       .auth(me.token, { type: 'bearer' })
       .send(RULES)
       .expect(200);
     answers = [
-      { toolCalls: [{ id: 'b-1', name: 'polymarket_bet', input: bet }] },
+      { toolCalls: [{ id: 'b-1', name: 'prediction_bet', input: bet }] },
       'Placed.',
     ];
     await c.send(id, 'Now bet it');
     const [, , , placed] = await c.settled(id, 4);
-    expect(output(placed, 'polymarket_bet')).toMatchObject({
+    expect(output(placed, 'prediction_bet')).toMatchObject({
       paper: false,
       autopilot: expect.any(String),
       fill: { usd: 20, partial: false },
@@ -553,7 +554,7 @@ describe('Polymarket live bets (e2e)', () => {
     ]);
     expect(settles).toHaveLength(1);
 
-    const live = app.get(PolymarketLive);
+    const live = app.get(PredictionLive);
     const reply = {
       organisationId: me.orgId,
       userId: me.userId,
@@ -561,11 +562,17 @@ describe('Polymarket live bets (e2e)', () => {
     };
     // Past the day's rule: $20 bet today, $40 a day.
     await expect(
-      live.bet(reply, { marketId: '101', outcome: 'Yes', amountUsd: 25 }),
+      live.bet(reply, {
+        venue: 'polymarket',
+        marketId: '101',
+        outcome: 'Yes',
+        amountUsd: 25,
+      }),
     ).rejects.toThrow(/\$20 is already bet today, so at most \$20 more/);
     // Past one bet's rule.
     await expect(
       live.reviewBet(me.userId, me.agentId, {
+        venue: 'polymarket',
         marketId: '101',
         outcome: 'Yes',
         amountUsd: 30,
@@ -574,7 +581,12 @@ describe('Polymarket live bets (e2e)', () => {
     // Where Polymarket refuses orders, nothing is placed.
     clob.blocked = true;
     await expect(
-      live.bet(reply, { marketId: '101', outcome: 'Yes', amountUsd: 5 }),
+      live.bet(reply, {
+        venue: 'polymarket',
+        marketId: '101',
+        outcome: 'Yes',
+        amountUsd: 5,
+      }),
     ).rejects.toThrow(
       /doesn't take orders from where makbots' server is \(US\)/,
     );
@@ -582,17 +594,27 @@ describe('Polymarket live bets (e2e)', () => {
     // More than the account holds.
     clob.balance = 3;
     await expect(
-      live.bet(reply, { marketId: '101', outcome: 'Yes', amountUsd: 5 }),
+      live.bet(reply, {
+        venue: 'polymarket',
+        marketId: '101',
+        outcome: 'Yes',
+        amountUsd: 5,
+      }),
     ).rejects.toThrow(/holds \$3.00 of pUSD/);
     // Paused by the user: no new bets.
     clob.balance = 100;
     await http()
-      .post(`/integrations/polymarket/rules/${me.agentId}/pause`)
+      .post(`/integrations/predictions/polymarket/rules/${me.agentId}/pause`)
       .auth(me.token, { type: 'bearer' })
       .send({ paused: true })
       .expect(200);
     await expect(
-      live.bet(reply, { marketId: '101', outcome: 'Yes', amountUsd: 5 }),
+      live.bet(reply, {
+        venue: 'polymarket',
+        marketId: '101',
+        outcome: 'Yes',
+        amountUsd: 5,
+      }),
     ).rejects.toThrow(/paused/);
     expect(clob.buys).toHaveLength(1);
   });
@@ -600,7 +622,7 @@ describe('Polymarket live bets (e2e)', () => {
   it('asks first when the user chose "ask", then sells from the app and settles a win once', async () => {
     const me = await connected('pm-ask');
     await http()
-      .put(`/integrations/polymarket/rules/${me.agentId}`)
+      .put(`/integrations/predictions/polymarket/rules/${me.agentId}`)
       .auth(me.token, { type: 'bearer' })
       .send({ ...RULES, autonomy: 'ask' })
       .expect(200);
@@ -608,12 +630,12 @@ describe('Polymarket live bets (e2e)', () => {
     const id = randomUUID();
     const bet = { marketId: '101', outcome: 'Yes', amountUsd: 10 };
     answers = [
-      { toolCalls: [{ id: 'b-1', name: 'polymarket_bet', input: bet }] },
+      { toolCalls: [{ id: 'b-1', name: 'prediction_bet', input: bet }] },
       'Approve it above.',
     ];
     await c.send(id, 'Bet $10 on a cut');
     const [, reply] = await c.settled(id, 2);
-    const card = output(reply, 'polymarket_bet')!;
+    const card = output(reply, 'prediction_bet')!;
     expect(card).toMatchObject({
       status: 'pending',
       input: {
@@ -640,12 +662,12 @@ describe('Polymarket live bets (e2e)', () => {
 
     // Sold from the app: at the bids, at most 2 cents under the worst it walks.
     const { body: positions } = await http()
-      .get('/integrations/polymarket/positions')
+      .get('/integrations/predictions/positions')
       .auth(me.token, { type: 'bearer' })
       .expect(200);
     const live = positions.open.find((p: { paper: boolean }) => !p.paper);
     const { body: sold } = await http()
-      .post(`/integrations/polymarket/positions/${live.id}/sell`)
+      .post(`/integrations/predictions/positions/${live.id}/sell`)
       .auth(me.token, { type: 'bearer' })
       .expect(200);
     expect(sold.position).toMatchObject({ status: 'sold', paper: false });
@@ -654,7 +676,7 @@ describe('Polymarket live bets (e2e)', () => {
     ]);
 
     // Another live bet, decided Yes: redeemed and announced once.
-    const svc = app.get(PolymarketLive);
+    const svc = app.get(PredictionLive);
     await svc.bet(
       {
         organisationId: me.orgId,
@@ -662,7 +684,7 @@ describe('Polymarket live bets (e2e)', () => {
         agentId: me.agentId,
         conversationId: id,
       },
-      bet,
+      { venue: 'polymarket', ...bet },
     );
     expect(await svc.settle(me.userId)).toBe(1);
     market = fed({ closed: true, outcomePrices: '["1", "0"]' });
@@ -681,7 +703,7 @@ describe('Polymarket live bets (e2e)', () => {
     const me = await connected('pm-fund');
     const c = chat(me.token, me.orgId, me.agentId);
     const id = randomUUID();
-    const live = app.get(PolymarketLive);
+    const live = app.get(PolymarketTrading);
     await expect(
       live.reviewDeposit(me.userId, me.agentId, '50'),
     ).rejects.toThrow(/no network holds enough/);
@@ -691,14 +713,14 @@ describe('Polymarket live bets (e2e)', () => {
     answers = [
       {
         toolCalls: [
-          { id: 'd-1', name: 'polymarket_deposit', input: { amount: '10' } },
+          { id: 'd-1', name: 'prediction_deposit', input: { amount: '10' } },
         ],
       },
       'Approve it above.',
     ];
     await c.send(id, 'Add 10 USDC to Polymarket');
     const [, reply] = await c.settled(id, 2);
-    const card = output(reply, 'polymarket_deposit')!;
+    const card = output(reply, 'prediction_deposit')!;
     expect(card).toMatchObject({
       status: 'pending',
       title: 'Add 10 USDC to Polymarket from Base',
@@ -718,7 +740,7 @@ describe('Polymarket live bets (e2e)', () => {
     answers = ['Sent.'];
     await c.approve(id, card.approvalId as string);
     const thread = await c.settled(id, 3);
-    expect(output(thread[1], 'polymarket_deposit')).toMatchObject({
+    expect(output(thread[1], 'prediction_deposit')).toMatchObject({
       status: 'approved',
       result: { deposited: '10 USDC from Base' },
     });

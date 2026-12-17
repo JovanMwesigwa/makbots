@@ -1,79 +1,61 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { PredictionPosition } from '../../generated/prisma/client.js';
-import { inngest } from '../../inngest/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { TradeOrdersService } from '../../trading/trade-orders.service.js';
 import { ToolInputError } from '../integration-tools.js';
 import {
+  betResult,
   buyFill,
   chance,
-  betResult,
   dollars,
-  eventOf,
   opportunitiesOf,
-  marketOf,
   outcomeNamed,
   payoutOf,
   resultWords,
   sellFill,
+  type Event,
   type Market,
-} from './polymarket-markets.js';
-import { PolymarketApi, type HistoryRange } from './polymarket.api.js';
+} from './prediction-markets.js';
+import {
+  nextSettle,
+  PredictionSettleQueue,
+} from './prediction-settle-queue.js';
+import type {
+  HistoryRange,
+  PredictionCategory,
+  PredictionVenue,
+} from './prediction-venue.js';
+import { PredictionVenues } from './prediction-venues.js';
 
-export const VENUE = 'polymarket';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const POLYMARKET_SETTLE = 'polymarket/settle.check';
 
 /** The smallest and largest paper bet, in USD. */
 export const MIN_BET_USD = 1;
-/** Polymarket's categories (tag slugs) /odds and polymarket_search can list. */
-export const PREDICTION_CATEGORIES = [
-  'sports',
-  'crypto',
-  'politics',
-  'tech',
-  'commodities',
-  'weather',
-] as const;
-export type PredictionCategory = (typeof PREDICTION_CATEGORIES)[number];
 export const MAX_BET_USD = 10_000;
-/** How often open paper positions are checked for a decided market. */
-const SETTLE_EVERY_MS = 15 * 60_000;
 
-export const marketLink = (slug: string | null) =>
-  slug ? `https://polymarket.com/market/${slug}` : 'https://polymarket.com';
-
-/** The next check on a SETTLE_EVERY_MS grid, so two plans (two bets) land on one check (one event id). */
-export const nextSettle = (now = Date.now()) =>
-  (Math.floor(now / SETTLE_EVERY_MS) + 1) * SETTLE_EVERY_MS;
-
-const round = (n: number, decimals: number) =>
+export const round = (n: number, decimals: number) =>
   Math.round(n * 10 ** decimals) / 10 ** decimals;
 
-export interface SettleCheck {
+/** Who a bet is for: the agent, its user, and the chat its results go to. */
+export interface BetFor {
+  organisationId: string;
   userId: string;
-  /** Epoch ms. */
-  at: number;
+  agentId: string;
+  conversationId?: string | null;
 }
 
-/**
- * Hands settle checks to Inngest (`polymarket-settle`): each check plans
- * the next while the user has open paper positions. Tests replace it.
- */
-@Injectable()
-export class PolymarketSettleQueue {
-  async plan(check: SettleCheck): Promise<void> {
-    await inngest.send({
-      id: `polymarket-settle-${check.userId}-${check.at}`,
-      name: POLYMARKET_SETTLE,
-      data: check,
-    });
-  }
-}
+/** An event as agents and the cards see it: its venue and a link to it there. */
+export type VenueEvent = Event & {
+  venue: string;
+  venueName: string;
+  url: string;
+};
 
 /** A position as agents and the app see it, with its value now. */
 export interface PositionView {
   id: string;
+  venue: string;
+  venueName: string;
   /** The agent it's for: who placed it, or whose card it was placed from. */
   agentId: string;
   marketId: string;
@@ -98,68 +80,72 @@ export interface PositionView {
 }
 
 /**
- * Polymarket, read-only and on paper: events and their odds, an
- * outcome's price history, and paper bets filled through the real order
- * book (no money moves), settled when the market is decided. Each paper
- * result is announced in the agent's chat in words written here.
+ * Prediction markets on any venue, read-only and on paper: events and
+ * their odds, an outcome's price history, and paper bets filled through the
+ * venue's real order book (no money moves), settled when the market is
+ * decided. Each paper result is announced in the agent's chat in words
+ * written here. Live bets: prediction-live.ts.
  */
 @Injectable()
-export class Polymarket {
-  private readonly logger = new Logger(Polymarket.name);
+export class Predictions {
+  private readonly logger = new Logger(Predictions.name);
 
   constructor(
-    private readonly api: PolymarketApi,
+    private readonly venues: PredictionVenues,
     private readonly prisma: PrismaService,
     private readonly orders: TradeOrdersService,
-    private readonly queue: PolymarketSettleQueue,
+    private readonly queue: PredictionSettleQueue,
   ) {}
 
-  /** Open events about a topic (or the most traded today, with no topic), with their markets' odds. */
-  /** Open events about a topic, or the most traded today (in a category, if given). */
+  /** Open events about a topic, or the most traded now (in a category, if given). */
   async search(
+    venueKey: string,
     query: string | undefined,
     limit: number,
     category?: PredictionCategory,
-  ) {
+  ): Promise<VenueEvent[]> {
+    const venue = this.venues.get(venueKey);
     const events = query?.trim()
-      ? await this.api.search(query.trim(), limit)
-      : // A few spare: some come back closed or without open markets.
-        await this.api.trending(limit + 5, category);
+      ? await venue.search(query.trim(), limit)
+      : await venue.trending(limit, this.categoryOn(venue, category));
     return events
-      .filter((e) => !e.closed)
-      .map((e) => eventOf(e))
       .filter((e) => e.markets.length)
-      .slice(0, limit);
+      .slice(0, limit)
+      .map((e) => this.onVenue(venue, e));
   }
 
-  /** Open events worth a look today, with why (opportunitiesOf), from the most traded (in a category, if given). */
+  /** Open events worth a look now, with why (opportunitiesOf), from the most traded (in a category, or about a topic, if given). */
   async opportunities(
+    venueKey: string,
     limit: number,
     category?: PredictionCategory,
     query?: string,
-  ) {
+  ): Promise<VenueEvent[]> {
+    const venue = this.venues.get(venueKey);
     const events = (
       query?.trim()
-        ? await this.api.search(query.trim(), 30)
-        : await this.api.trending(40, category)
-    )
-      .filter((e) => !e.closed)
-      .map((e) => eventOf(e))
-      .filter((e) => e.markets.length);
-    return opportunitiesOf(events, limit);
+        ? await venue.search(query.trim(), 30)
+        : await venue.trending(40, this.categoryOn(venue, category))
+    ).filter((e) => e.markets.length);
+    return opportunitiesOf(events, limit).map((e) => ({
+      ...this.onVenue(venue, e),
+      why: e.why,
+    }));
   }
 
-  async market(id: string): Promise<Market> {
-    return marketOf(await this.api.market(id));
+  market(venueKey: string, id: string): Promise<Market> {
+    return this.venues.get(venueKey).market(id);
   }
 
   /** A market with an outcome's price history and the book's best prices now. */
   async marketDetail(
+    venueKey: string,
     id: string,
     outcome: string | undefined,
     range: HistoryRange,
   ) {
-    const market = await this.market(id);
+    const venue = this.venues.get(venueKey);
+    const market = await venue.market(id);
     const held = outcome
       ? outcomeNamed(market, outcome)
       : (market.outcomes[0] ?? null);
@@ -167,15 +153,21 @@ export class Polymarket {
       throw new ToolInputError(
         `This market's outcomes are ${market.outcomes.map((o) => o.name).join(', ')}.`,
       );
+    const ref = {
+      marketId: market.id,
+      outcome: held.name,
+      tokenId: held.tokenId,
+    };
     const [history, book] = await Promise.all([
-      held.tokenId ? this.api.history(held.tokenId, range) : [],
-      held.tokenId && !market.closed
-        ? this.api.book(held.tokenId)
-        : { bids: [], asks: [] },
+      held.tokenId ? venue.history(ref, range) : [],
+      held.tokenId && !market.closed ? venue.book(ref) : { bids: [], asks: [] },
     ]);
     const best = (levels: { price: string }[], pick: 'min' | 'max') =>
       levels.length ? Math[pick](...levels.map((l) => Number(l.price))) : null;
     return {
+      venue: venue.key,
+      venueName: venue.name,
+      url: venue.marketLink(market),
       market,
       outcome: held.name,
       range,
@@ -191,20 +183,21 @@ export class Polymarket {
    * the same outcome.
    */
   async paperBuy(
-    reply: {
-      organisationId: string;
-      userId: string;
-      agentId: string;
-      conversationId?: string | null;
+    reply: BetFor,
+    input: {
+      venue: string;
+      marketId: string;
+      outcome: string;
+      amountUsd: number;
     },
-    input: { marketId: string; outcome: string; amountUsd: number },
   ) {
+    const venue = this.venues.get(input.venue);
     const amount = Number(input.amountUsd);
     if (!(amount >= MIN_BET_USD && amount <= MAX_BET_USD))
       throw new ToolInputError(
         `A paper bet is ${dollars(MIN_BET_USD)} to ${dollars(MAX_BET_USD)}.`,
       );
-    const market = await this.market(input.marketId);
+    const market = await venue.market(input.marketId);
     if (market.closed)
       throw new ToolInputError(
         'This market has stopped trading: it is decided or about to be.',
@@ -214,7 +207,12 @@ export class Polymarket {
       throw new ToolInputError(
         `This market's outcomes are ${market.outcomes.map((o) => o.name).join(', ')}.`,
       );
-    const fill = buyFill((await this.api.book(outcome.tokenId)).asks, amount);
+    const book = await venue.book({
+      marketId: market.id,
+      outcome: outcome.name,
+      tokenId: outcome.tokenId,
+    });
+    const fill = buyFill(book.asks, amount);
     if (!fill.shares)
       throw new ToolInputError(
         'Nobody is selling this outcome right now (the order book is empty), so a bet would not fill.',
@@ -224,7 +222,7 @@ export class Polymarket {
       where: {
         userId: reply.userId,
         agentId: reply.agentId,
-        venue: VENUE,
+        venue: venue.key,
         tokenId: outcome.tokenId,
         paper: true,
         status: 'open',
@@ -249,7 +247,7 @@ export class Polymarket {
             userId: reply.userId,
             agentId: reply.agentId,
             conversationId: reply.conversationId ?? null,
-            venue: VENUE,
+            venue: venue.key,
             marketId: market.id,
             question: market.question,
             slug: market.slug,
@@ -259,11 +257,10 @@ export class Polymarket {
             endDate: market.endDate ? new Date(market.endDate) : null,
           },
         });
-    await this.queue.plan({
-      userId: reply.userId,
-      at: nextSettle(),
-    });
+    await this.queue.plan({ userId: reply.userId, at: nextSettle() });
     return {
+      venue: venue.key,
+      venueName: venue.name,
       position: this.view(position, outcome.price),
       fill: {
         shares: round(fill.shares, 4),
@@ -277,9 +274,10 @@ export class Polymarket {
 
   /** Sells a whole open paper position through the book's bids. */
   async paperSell(userId: string, positionId: string) {
-    const position = await this.openPosition(userId, positionId);
+    const position = await this.openPaper(userId, positionId);
+    const venue = this.venues.get(position.venue);
     const fill = sellFill(
-      (await this.api.book(position.tokenId)).bids,
+      (await venue.book(position)).bids,
       Number(position.shares),
     );
     if (!fill.shares || fill.partial)
@@ -293,12 +291,20 @@ export class Polymarket {
       exitPrice: fill.avgPrice,
       proceeds: fill.usd,
     });
-    return { position: this.view(closed, null) };
+    return {
+      venue: venue.key,
+      venueName: venue.name,
+      position: this.view(closed, null),
+    };
   }
 
-  /** The user's positions, paper and live (an agent's, when given): open first, then the latest closed. */
+  /** The user's positions on every venue, paper and live (an agent's, when given): open first, then the latest closed. */
   async positions(userId: string, agentId?: string) {
-    const where = { userId, venue: VENUE, ...(agentId ? { agentId } : {}) };
+    const where = {
+      userId,
+      venue: { in: this.venues.keys() },
+      ...(agentId ? { agentId } : {}),
+    };
     const [open, closed] = await Promise.all([
       this.prisma.predictionPosition.findMany({
         where: { ...where, status: 'open' },
@@ -318,29 +324,38 @@ export class Polymarket {
   }
 
   /**
-   * Settles the user's open paper positions whose market is decided
-   * (paid what Polymarket paid a share: 1 on the winner and 0 on the
-   * rest, or each side's part of a split), announcing each.
+   * Settles the user's open paper positions whose market is decided, on
+   * every venue (paid what the venue paid a share: 1 on the winner and 0
+   * on the rest, or each side's part of a split), announcing each.
    * Returns when to check again, or null with none left open.
    */
   async settle(userId: string): Promise<number | null> {
     const open = await this.prisma.predictionPosition.findMany({
-      where: { userId, venue: VENUE, status: 'open', paper: true },
+      where: {
+        userId,
+        venue: { in: this.venues.keys() },
+        status: 'open',
+        paper: true,
+      },
     });
     const markets = new Map<string, Market | null>();
     let left = 0;
     for (const position of open) {
-      if (!markets.has(position.marketId))
+      const key = `${position.venue}:${position.marketId}`;
+      if (!markets.has(key))
         markets.set(
-          position.marketId,
-          await this.market(position.marketId).catch((error: unknown) => {
-            this.logger.warn(
-              `Couldn't read Polymarket market ${position.marketId}: ${String(error)}`,
-            );
-            return null;
-          }),
+          key,
+          await this.venues
+            .get(position.venue)
+            .market(position.marketId)
+            .catch((error: unknown) => {
+              this.logger.warn(
+                `Couldn't read ${position.venue} market ${position.marketId}: ${String(error)}`,
+              );
+              return null;
+            }),
         );
-      const market = markets.get(position.marketId);
+      const market = markets.get(key);
       const pay = market ? payoutOf(market, position.outcome) : null;
       if (!market || pay === null) {
         left++;
@@ -353,7 +368,9 @@ export class Polymarket {
         status: 'resolved',
         exitPrice: pay,
         proceeds: shares * pay,
-      });
+      }).catch(() => null);
+      // Settled meanwhile (a sale, or another settle).
+      if (!closed) continue;
       const pnl = Number(closed.pnlUsd);
       await this.orders.announce(
         position,
@@ -364,22 +381,8 @@ export class Polymarket {
     return left ? nextSettle() : null;
   }
 
-  private async openPosition(userId: string, id: string) {
-    if (!UUID.test(id))
-      throw new ToolInputError(
-        'A position id is a UUID, as polymarket_positions gives it.',
-      );
-    const position = await this.prisma.predictionPosition.findFirst({
-      where: { id, userId, venue: VENUE, paper: true },
-    });
-    if (!position) throw new NotFoundException('No such paper position');
-    if (position.status !== 'open')
-      throw new ToolInputError('That position is already closed.');
-    return position;
-  }
-
   /** Closes a position, once: a second close (a settle racing a sale) changes nothing. */
-  private async close(
+  async close(
     position: PredictionPosition,
     exit: { status: 'sold' | 'resolved'; exitPrice: number; proceeds: number },
   ) {
@@ -400,33 +403,19 @@ export class Polymarket {
     });
   }
 
-  /** Each open position's outcome price now, from its market (one read per market). */
-  private async pricesOf(positions: PredictionPosition[]) {
-    const prices = new Map<string, number>();
-    const ids = [...new Set(positions.map((p) => p.marketId))];
-    const markets = await Promise.all(
-      ids.map((id) => this.market(id).catch(() => null)),
-    );
-    const byId = new Map(ids.map((id, i) => [id, markets[i]]));
-    for (const p of positions) {
-      const price = byId
-        .get(p.marketId)
-        ?.outcomes.find((o) => o.tokenId === p.tokenId)?.price;
-      if (price !== undefined) prices.set(p.id, price);
-    }
-    return prices;
-  }
-
   view(p: PredictionPosition, price: number | null): PositionView {
+    const venue = this.venues.has(p.venue) ? this.venues.get(p.venue) : null;
     const shares = Number(p.shares);
     const cost = Number(p.costUsd);
     const value = price === null ? null : round(shares * price, 2);
     return {
       id: p.id,
+      venue: p.venue,
+      venueName: venue?.name ?? p.venue,
       agentId: p.agentId,
       marketId: p.marketId,
       question: p.question,
-      url: marketLink(p.slug),
+      url: venue?.marketLink({ id: p.marketId, slug: p.slug }) ?? '',
       outcome: p.outcome,
       paper: p.paper,
       shares: round(shares, 4),
@@ -456,5 +445,59 @@ export class Polymarket {
     f: { usd: number; shares: number; avgPrice: number },
   ) {
     return `${dollars(f.usd)} on ${outcome}: ${round(f.shares, 2)} shares at ${chance(f.avgPrice)} each (pays ${dollars(f.shares)} if ${outcome} wins)`;
+  }
+
+  private onVenue(venue: PredictionVenue, e: Event): VenueEvent {
+    return {
+      ...e,
+      venue: venue.key,
+      venueName: venue.name,
+      url: venue.eventLink(e),
+    };
+  }
+
+  /** The category if the venue lists one like it; a refusal in words if not. */
+  private categoryOn(venue: PredictionVenue, category?: PredictionCategory) {
+    if (!category || venue.categories.includes(category)) return category;
+    throw new ToolInputError(
+      `${venue.name} has no ${category} category: it lists ${venue.categories.join(', ')}. Search by topic instead.`,
+    );
+  }
+
+  private async openPaper(userId: string, id: string) {
+    if (!UUID.test(id))
+      throw new ToolInputError(
+        'A position id is a UUID, as prediction_positions gives it.',
+      );
+    const position = await this.prisma.predictionPosition.findFirst({
+      where: { id, userId, paper: true },
+    });
+    if (!position) throw new NotFoundException('No such paper position');
+    if (position.status !== 'open')
+      throw new ToolInputError('That position is already closed.');
+    return position;
+  }
+
+  /** Each open position's outcome price now, from its market (one read per market). */
+  private async pricesOf(positions: PredictionPosition[]) {
+    const prices = new Map<string, number>();
+    const keys = [...new Set(positions.map((p) => `${p.venue}:${p.marketId}`))];
+    const markets = await Promise.all(
+      keys.map((key) => {
+        const [venue, ...id] = key.split(':');
+        return this.venues
+          .get(venue)
+          .market(id.join(':'))
+          .catch(() => null);
+      }),
+    );
+    const byKey = new Map(keys.map((k, i) => [k, markets[i]]));
+    for (const p of positions) {
+      const price = byKey
+        .get(`${p.venue}:${p.marketId}`)
+        ?.outcomes.find((o) => o.tokenId === p.tokenId)?.price;
+      if (price !== undefined) prices.set(p.id, price);
+    }
+    return prices;
   }
 }

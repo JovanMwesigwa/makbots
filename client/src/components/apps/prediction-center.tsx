@@ -3,6 +3,8 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { PredictionPositionRow } from "@/components/agents/prediction-cards"
+import { LimitlessAccountSection } from "@/components/apps/limitless-live"
+import { LIMITLESS_ON } from "@/lib/prediction-platforms"
 import { PolymarketAccountSection, PredictionRulesSection } from "@/components/apps/prediction-live"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorInfo } from "@/lib/api/errors"
@@ -12,19 +14,26 @@ import { useTRPC } from "@/trpc/client"
 const signedMoney = (n: number) =>
   `${n > 0 ? "+" : ""}${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n)}`
 
-/** Polymarket's page: the user's live account and agents' betting rules, then every bet. */
-export function PredictionCenter({ connected }: { connected: boolean }) {
+/** The prediction venues' apps (each with a page like this). */
+export const PREDICTION_VENUES = new Set(LIMITLESS_ON ? ["polymarket", "limitless"] : ["polymarket"])
+
+/**
+ * A prediction venue's page: the user's account there for live bets and
+ * agents' betting rules; then its bets.
+ */
+export function PredictionCenter({ venue, venueName, connected }: { venue: string; venueName: string; connected: boolean }) {
   return (
     <>
-      {connected && <PolymarketAccountSection />}
-      {connected && <PredictionRulesSection />}
-      <BetsCenter />
+      {connected && venue === "polymarket" && <PolymarketAccountSection />}
+      {connected && venue === "limitless" && <LimitlessAccountSection />}
+      {connected && <PredictionRulesSection venue={venue} venueName={venueName} />}
+      <BetsCenter venue={venue} />
     </>
   )
 }
 
-/** Every agent's bets (Apps → Bets, and Polymarket's page). */
-export function BetsCenter() {
+/** Every agent's bets (Apps → Bets), or one venue's (its page). */
+export function BetsCenter({ venue }: { venue?: string }) {
   return (
     <section className="flex flex-col gap-3" aria-labelledby="prediction-bets">
       <div className="flex flex-col gap-1">
@@ -32,12 +41,11 @@ export function BetsCenter() {
           Bets
         </h2>
         <p className="t-side text-g-3">
-          Practice bets fill at Polymarket&apos;s real order book with pretend dollars: no money moves. Live bets use the
-          pUSD in your Polymarket account. Decided markets settle on their own, and the agent posts the result in its
-          chat.
+          Practice bets fill at the venue&apos;s real order book with pretend dollars: no money moves. Live bets use your
+          own account on the venue. Decided markets settle on their own, and the agent posts the result in its chat.
         </p>
       </div>
-      <BetsList />
+      <BetsList venue={venue} />
     </section>
   )
 }
@@ -47,10 +55,11 @@ export function BetsCenter() {
  * then the latest decided or sold with the total result. One agent's only,
  * if given (the panel beside its chat).
  */
-export function BetsList({ agentId, empty }: { agentId?: string; empty?: React.ReactNode }) {
+export function BetsList({ agentId, venue, empty }: { agentId?: string; venue?: string; empty?: React.ReactNode }) {
   const trpc = useTRPC()
-  const positions = useQuery({ ...trpc.polymarket.positions.queryOptions(), refetchInterval: 30_000 })
-  const mine = <T extends { agentId: string }>(list: T[] = []) => (agentId ? list.filter((p) => p.agentId === agentId) : list)
+  const positions = useQuery({ ...trpc.predictions.positions.queryOptions(), refetchInterval: 30_000 })
+  const mine = <T extends { agentId: string; venue: string }>(list: T[] = []) =>
+    list.filter((p) => (!agentId || p.agentId === agentId) && (!venue || p.venue === venue))
   const open = mine(positions.data?.open)
   const closed = mine(positions.data?.closed)
   const result = closed.reduce((sum, p) => sum + (p.pnlUsd ?? 0), 0)

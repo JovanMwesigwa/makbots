@@ -2,15 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   buyFill,
   chance,
-  eventOf,
-  marketOf,
   opportunitiesOf,
   outcomeNamed,
   payoutOf,
   resultWords,
   sellFill,
-  type GammaMarket,
-} from './polymarket-markets.js';
+} from '../predictions/prediction-markets.js';
+import { eventOf, marketOf, type GammaMarket } from './polymarket-markets.js';
 
 const gamma = (over: Partial<GammaMarket> = {}): GammaMarket => ({
   id: '1',

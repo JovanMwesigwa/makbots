@@ -17,16 +17,19 @@ import {
   type ReplySteps,
 } from '../src/conversations/reply-runner.js';
 import type {
-  BookLevel,
   GammaEvent,
   GammaMarket,
 } from '../src/integrations/polymarket/polymarket-markets.js';
+import type { BookLevel } from '../src/integrations/predictions/prediction-markets.js';
+import type { LimitlessMarket } from '../src/integrations/limitless/limitless-markets.js';
+import { LimitlessApi } from '../src/integrations/limitless/limitless.api.js';
 import { PolymarketApi } from '../src/integrations/polymarket/polymarket.api.js';
 import {
-  Polymarket,
-  PolymarketSettleQueue,
+  PredictionSettleQueue,
   type SettleCheck,
-} from '../src/integrations/polymarket/polymarket.service.js';
+} from '../src/integrations/predictions/prediction-settle-queue.js';
+import { Predictions } from '../src/integrations/predictions/predictions.service.js';
+import { LIMITLESS_ON } from '../src/integrations/predictions/prediction-permissions.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
 interface Part {
@@ -108,6 +111,69 @@ class FakePolymarketApi {
   }
 }
 const api = new FakePolymarketApi();
+
+/** Limitless, faked: one BTC market, its (Yes) order book in millionths of a share. */
+const btc: LimitlessMarket = {
+  id: 7,
+  slug: 'btc-above-120k',
+  title: 'Will BTC be above $120k on March 1?',
+  status: 'FUNDED',
+  expired: false,
+  expirationTimestamp: Date.parse('2027-03-01T00:00:00Z'),
+  marketType: 'single',
+  tradeType: 'clob',
+  prices: [0.6, 0.4],
+  tokens: { yes: 'lm-yes', no: 'lm-no' },
+  volumeFormatted: '900',
+};
+/** The Fed's March decision on Limitless too: its "Cut" market, a cent cheaper than Polymarket's. */
+const fedCut: LimitlessMarket = {
+  ...btc,
+  id: 8,
+  slug: 'fed-cut-lm',
+  title: 'Cut',
+  marketType: 'group',
+  groupSlug: 'fed-march-lm',
+  expirationTimestamp: Date.parse('2027-03-20T00:00:00Z'),
+  prices: [0.59, 0.41],
+  tokens: { yes: 'lm-cut-yes', no: 'lm-cut-no' },
+};
+const fedGroup: LimitlessMarket = {
+  ...fedCut,
+  id: 9,
+  slug: 'fed-march-lm',
+  title: 'Fed decision in March?',
+  tradeType: 'group',
+  groupSlug: null,
+  markets: [fedCut],
+};
+class FakeLimitlessApi {
+  async search(query: string) {
+    return query.includes('fed') ? [fedGroup] : [btc];
+  }
+  async trending() {
+    return [btc];
+  }
+  async market(slug: string) {
+    const found = [btc, fedCut, fedGroup].find((m) => m.slug === slug);
+    if (found) return found;
+    throw new Error('no such market');
+  }
+  async book(slug: string) {
+    return slug === fedCut.slug
+      ? {
+          bids: [{ price: 0.57, size: 500_000_000 }],
+          asks: [{ price: 0.6, size: 500_000_000 }],
+        }
+      : {
+          bids: [{ price: 0.58, size: 20_000_000 }],
+          asks: [{ price: 0.61, size: 10_000_000 }],
+        };
+  }
+  async history() {
+    return [];
+  }
+}
 
 describe('Polymarket read-only and paper (e2e)', () => {
   let app: INestApplication<App>;
@@ -261,7 +327,9 @@ describe('Polymarket read-only and paper (e2e)', () => {
       })
       .overrideProvider(PolymarketApi)
       .useValue(api)
-      .overrideProvider(PolymarketSettleQueue)
+      .overrideProvider(LimitlessApi)
+      .useValue(new FakeLimitlessApi())
+      .overrideProvider(PredictionSettleQueue)
       .useValue({ plan: async (c: SettleCheck) => void settles.push(c) })
       .overrideProvider(ChatRealtime)
       .useValue({
@@ -314,10 +382,10 @@ describe('Polymarket read-only and paper (e2e)', () => {
     answers = [
       {
         toolCalls: [
-          { id: 's-1', name: 'polymarket_search', input: { query: 'fed' } },
+          { id: 's-1', name: 'prediction_search', input: { query: 'fed' } },
           {
             id: 'm-1',
-            name: 'polymarket_market',
+            name: 'prediction_market',
             input: { marketId: '101' },
           },
         ],
@@ -328,10 +396,10 @@ describe('Polymarket read-only and paper (e2e)', () => {
     const [, reply] = await c.settled(id, 2);
     // A shortcut uses its own app's tools alone.
     const offered = model.lastCall?.tools ?? [];
-    expect(offered).toContain('polymarket_search');
+    expect(offered).toContain('prediction_search');
     expect(
       offered.filter(
-        (t) => !t.startsWith('polymarket_') && !t.startsWith('request_'),
+        (t) => !t.startsWith('prediction_') && !t.startsWith('request_'),
       ),
     ).toEqual([]);
     // A trading shortcut next, in the same chat: no prediction tools.
@@ -339,9 +407,9 @@ describe('Polymarket read-only and paper (e2e)', () => {
     await c.send(id, '/ideas SOL');
     await c.settled(id, 4);
     expect(
-      (model.lastCall?.tools ?? []).filter((t) => t.startsWith('polymarket_')),
+      (model.lastCall?.tools ?? []).filter((t) => t.startsWith('prediction_')),
     ).toEqual([]);
-    expect(output(reply, 'polymarket_search')).toMatchObject({
+    expect(output(reply, 'prediction_search')).toMatchObject({
       venue: 'polymarket',
       query: 'fed',
       events: [
@@ -362,7 +430,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
         },
       ],
     });
-    expect(output(reply, 'polymarket_market')).toMatchObject({
+    expect(output(reply, 'prediction_market')).toMatchObject({
       url: 'https://polymarket.com/market/fed-cut-march',
       outcome: 'Yes',
       range: '1w',
@@ -381,7 +449,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
         toolCalls: [
           {
             id: 's-2',
-            name: 'polymarket_search',
+            name: 'prediction_search',
             input: { category: 'sports', limit: 10 },
           },
         ],
@@ -391,7 +459,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
     await c.send(id, '/odds sports');
     const [, reply] = await c.settled(id, 2);
 
-    expect(output(reply, 'polymarket_search')).toMatchObject({
+    expect(output(reply, 'prediction_search')).toMatchObject({
       category: 'sports',
       query: null,
     });
@@ -399,7 +467,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
 
     const bet = (body: Record<string, unknown>) =>
       http()
-        .post('/integrations/polymarket/bets')
+        .post('/integrations/predictions/bets')
         .auth(me.token, { type: 'bearer' })
         .send({
           messageId: reply.id,
@@ -423,7 +491,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
     await bet({ outcome: 'Maybe' }).expect(400);
     await bet({ toolCallId: 'nope' }).expect(404);
     const { body: positions } = await http()
-      .get('/integrations/polymarket/positions')
+      .get('/integrations/predictions/positions')
       .auth(me.token, { type: 'bearer' })
       .expect(200);
     expect(positions.open).toHaveLength(1);
@@ -434,9 +502,9 @@ describe('Polymarket read-only and paper (e2e)', () => {
       outcomePrices: '["0.5", "0.5"]',
       resolutionStatus: 'resolved',
     });
-    expect(await app.get(Polymarket).settle(me.userId)).toBeNull();
+    expect(await app.get(Predictions).settle(me.userId)).toBeNull();
     const { body: after } = await http()
-      .get('/integrations/polymarket/positions')
+      .get('/integrations/predictions/positions')
       .auth(me.token, { type: 'bearer' })
       .expect(200);
     const split = after.closed[0];
@@ -461,7 +529,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
         toolCalls: [
           {
             id: 'b-1',
-            name: 'polymarket_paper_buy',
+            name: 'prediction_paper_buy',
             input: { marketId: '101', outcome: 'yes', amountUsd: 20 },
           },
         ],
@@ -471,7 +539,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
     await c.send(id, 'Put $20 of paper on a March cut');
     const [, reply] = await c.settled(id, 2);
     // $6.10 buys 10 at 0.61, the other $13.90 buys 22.4194 at 0.62.
-    const bought = output(reply, 'polymarket_paper_buy')!;
+    const bought = output(reply, 'prediction_paper_buy')!;
     expect(bought).toMatchObject({
       paper: true,
       addedTo: false,
@@ -486,13 +554,14 @@ describe('Polymarket read-only and paper (e2e)', () => {
     expect(settles).toHaveLength(1);
 
     // A second bet on the same outcome adds to it.
-    const svc = app.get(Polymarket);
+    const svc = app.get(Predictions);
     const reply2 = {
       organisationId: me.orgId,
       userId: me.userId,
       agentId: me.agentId,
     };
     const again = await svc.paperBuy(reply2, {
+      venue: 'polymarket',
       marketId: '101',
       outcome: 'Yes',
       amountUsd: 10,
@@ -508,7 +577,7 @@ describe('Polymarket read-only and paper (e2e)', () => {
     expect(await svc.settle(me.userId)).toBeNull();
     expect(await svc.settle(me.userId)).toBeNull();
     const { body } = await http()
-      .get('/integrations/polymarket/positions')
+      .get('/integrations/predictions/positions')
       .auth(me.token, { type: 'bearer' })
       .expect(200);
     expect(body.open).toEqual([]);
@@ -530,27 +599,38 @@ describe('Polymarket read-only and paper (e2e)', () => {
 
   it('sells a paper position from the app at the bids, and refuses an empty book', async () => {
     const me = await account('pm-sell');
-    const svc = app.get(Polymarket);
+    const svc = app.get(Predictions);
     const reply = {
       organisationId: me.orgId,
       userId: me.userId,
       agentId: me.agentId,
     };
     await expect(
-      svc.paperBuy(reply, { marketId: '101', outcome: 'No', amountUsd: 5 }),
+      svc.paperBuy(reply, {
+        venue: 'polymarket',
+        marketId: '101',
+        outcome: 'No',
+        amountUsd: 5,
+      }),
     ).rejects.toThrow(/order book is empty/);
     await expect(
-      svc.paperBuy(reply, { marketId: '101', outcome: 'Yes', amountUsd: 0.5 }),
+      svc.paperBuy(reply, {
+        venue: 'polymarket',
+        marketId: '101',
+        outcome: 'Yes',
+        amountUsd: 0.5,
+      }),
     ).rejects.toThrow(/paper bet is/);
 
     const { position } = await svc.paperBuy(reply, {
+      venue: 'polymarket',
       marketId: '101',
       outcome: 'Yes',
       amountUsd: 6.1,
     });
     expect(position.shares).toBe(10);
     const { body } = await http()
-      .post(`/integrations/polymarket/positions/${position.id}/sell`)
+      .post(`/integrations/predictions/positions/${position.id}/sell`)
       .auth(me.token, { type: 'bearer' })
       .expect(200);
     // 10 shares at the best bid, 0.59.
@@ -561,14 +641,209 @@ describe('Polymarket read-only and paper (e2e)', () => {
       pnlUsd: -0.2,
     });
     await http()
-      .post(`/integrations/polymarket/positions/${position.id}/sell`)
+      .post(`/integrations/predictions/positions/${position.id}/sell`)
       .auth(me.token, { type: 'bearer' })
       .expect(400);
     // Someone else's position isn't found.
     const other = await account('pm-other');
     await http()
-      .post(`/integrations/polymarket/positions/${position.id}/sell`)
+      .post(`/integrations/predictions/positions/${position.id}/sell`)
       .auth(other.token, { type: 'bearer' })
       .expect(404);
   });
+  // Limitless is off for now (LIMITLESS_ON).
+  it.skipIf(!LIMITLESS_ON)(
+    'searches every venue the agent may use, and bets on paper only on those',
+    async () => {
+      const me = await account('pm-venues');
+      const c = chat(me.token, me.orgId, me.agentId);
+      const id = randomUUID();
+      const buy = {
+        venue: 'limitless',
+        marketId: 'btc-above-120k',
+        outcome: 'No',
+        amountUsd: 4.2,
+      };
+      // Polymarket only, so far: no Limitless bet, the user is asked for it.
+      answers = [
+        {
+          toolCalls: [{ id: 'v-1', name: 'prediction_paper_buy', input: buy }],
+        },
+        'Not on Limitless.',
+      ];
+      await c.send(id, 'Put $4.20 of paper on BTC staying under on Limitless');
+      const [, refused] = await c.settled(id, 2);
+      const asked = output(refused, 'prediction_paper_buy')!;
+      expect(asked).toMatchObject({
+        status: 'pending',
+        input: { integration: 'limitless', permissions: ['read', 'paper'] },
+      });
+      // Not now: the agent is told, and says so.
+      answers = ['Okay, not on Limitless.'];
+      await http()
+        .post(
+          `/organisations/${me.orgId}/agents/${me.agentId}/conversations/${id}/approvals/${asked.approvalId as string}`,
+        )
+        .auth(me.token, { type: 'bearer' })
+        .send({ approved: false })
+        .expect(201);
+      await c.settled(id, 3);
+
+      await prisma.agent.update({
+        where: { id: me.agentId },
+        data: { tools: ['wallet', 'polymarket', 'limitless'] },
+      });
+      await http()
+        .put(`/integrations/limitless/grants/${me.agentId}`)
+        .auth(me.token, { type: 'bearer' })
+        .send({ permissions: ['paper'] })
+        .expect(200);
+      answers = [
+        {
+          toolCalls: [
+            { id: 'v-2', name: 'prediction_search', input: { query: 'btc' } },
+            { id: 'v-3', name: 'prediction_paper_buy', input: buy },
+          ],
+        },
+        'Found and bought.',
+      ];
+      await c.send(id, 'Find BTC markets and bet it');
+      const [, , , , found] = await c.settled(id, 5);
+      const events = output(found, 'prediction_search')!.events as {
+        venue: string;
+        url: string;
+      }[];
+      expect(events.map((e) => e.venue).sort()).toEqual([
+        'limitless',
+        'polymarket',
+      ]);
+      expect(events.find((e) => e.venue === 'limitless')!.url).toBe(
+        'https://limitless.exchange/markets/btc-above-120k',
+      );
+      // No at 1 − the best Yes bid (0.58): $4.20 buys 10 shares at 0.42.
+      expect(output(found, 'prediction_paper_buy')).toMatchObject({
+        venue: 'limitless',
+        venueName: 'Limitless',
+        fill: { usd: 4.2, shares: 10 },
+        position: { outcome: 'No', costUsd: 4.2 },
+      });
+      const { body } = await http()
+        .get('/integrations/predictions/positions')
+        .auth(me.token, { type: 'bearer' })
+        .expect(200);
+      expect(body.open).toEqual([
+        expect.objectContaining({ venue: 'limitless', venueName: 'Limitless' }),
+      ]);
+    },
+  );
+  it.skipIf(!LIMITLESS_ON)(
+    'compares the same market across venues and bets from the card where it buys the most',
+    async () => {
+      const me = await account('pm-compare');
+      await prisma.agent.update({
+        where: { id: me.agentId },
+        data: { tools: ['wallet', 'polymarket', 'limitless'] },
+      });
+      await http()
+        .put(`/integrations/limitless/grants/${me.agentId}`)
+        .auth(me.token, { type: 'bearer' })
+        .send({ permissions: ['paper'] })
+        .expect(200);
+      const c = chat(me.token, me.orgId, me.agentId);
+      const id = randomUUID();
+      answers = [
+        {
+          toolCalls: [
+            { id: 'c-1', name: 'prediction_compare', input: { query: 'fed' } },
+          ],
+        },
+        'Limitless is a cent cheaper on a cut.',
+      ];
+      await c.send(id, '/compare fed');
+      const [, reply] = await c.settled(id, 2);
+      const compared = output(reply, 'prediction_compare') as {
+        comparisons: {
+          events: { venue: string }[];
+          lines: {
+            label: string;
+            sides: {
+              name: string;
+              best: string;
+              gap: number;
+              quotes: {
+                venue: string;
+                marketId: string;
+                outcome: string;
+                ask: number;
+              }[];
+            }[];
+          }[];
+        }[];
+      };
+      expect(compared.comparisons).toHaveLength(1);
+      const [cut] = compared.comparisons[0].lines;
+      expect(cut.label).toBe('Cut');
+      const yes = cut.sides[0];
+      expect(yes).toMatchObject({ name: 'Yes', best: 'limitless', gap: 0.01 });
+      expect(yes.quotes.map((q) => [q.venue, q.marketId, q.ask])).toEqual([
+        ['polymarket', '101', 0.61],
+        ['limitless', 'fed-cut-lm', 0.6],
+      ]);
+      const legs = yes.quotes.map(({ venue, marketId, outcome }) => ({
+        venue,
+        marketId,
+        outcome,
+      }));
+
+      // $20: 10 at 0.61 then 0.62 on Polymarket (32.42 shares); all at 0.60 on Limitless (33.33).
+      const { body: quotes } = await http()
+        .post('/integrations/predictions/quotes')
+        .auth(me.token, { type: 'bearer' })
+        .send({ legs, amountUsd: 20 })
+        .expect(200);
+      expect(quotes).toMatchObject({
+        best: 'limitless',
+        quotes: [
+          { venue: 'limitless', shares: 33.3333 },
+          { venue: 'polymarket', shares: 32.4194 },
+        ],
+      });
+
+      const best = (body: Record<string, unknown>) =>
+        http()
+          .post('/integrations/predictions/bets/best')
+          .auth(me.token, { type: 'bearer' })
+          .send({
+            messageId: reply.id,
+            toolCallId: 'c-1',
+            legs,
+            amountUsd: 20,
+            paper: true,
+            ...body,
+          });
+      const { body: placed } = await best({}).expect(200);
+      expect(placed).toMatchObject({
+        paper: true,
+        venue: 'limitless',
+        position: {
+          venue: 'limitless',
+          marketId: 'fed-cut-lm',
+          outcome: 'Yes',
+        },
+      });
+      expect(placed.route).toHaveLength(2);
+      // Only what the card lined up: another outcome isn't on it.
+      await best({
+        legs: legs.map((l) => ({ ...l, outcome: 'Maybe' })),
+      }).expect(404);
+      // Live: only venues that take live bets; Limitless alone doesn't yet.
+      const { body: refused } = await best({
+        legs: legs.filter((l) => l.venue === 'limitless'),
+        paper: false,
+      }).expect(400);
+      expect(refused.message).toMatch(
+        /Live bets on Limitless aren't available yet/,
+      );
+    },
+  );
 });

@@ -140,6 +140,14 @@ export class EvmChains {
     });
   }
 
+  /** A contract's view function, read: for a dapp's own checks (shares held, approvals). */
+  read(
+    network: WalletNetwork,
+    call: Parameters<PublicClient['readContract']>[0],
+  ): Promise<unknown> {
+    return this.client(network).readContract(call);
+  }
+
   /** The network's gas price now, in wei. */
   gasPrice(network: WalletNetwork): Promise<bigint> {
     return this.client(network).getGasPrice();

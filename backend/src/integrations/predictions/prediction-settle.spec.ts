@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '../../prisma/prisma.service.js';
-import type { PolymarketLive } from './polymarket-live.js';
-import { PolymarketSettler, SETTLE_ON_READ_MS } from './polymarket-settle.js';
-import type { Polymarket } from './polymarket.service.js';
+import type { PredictionLive } from './prediction-live.js';
+import { PredictionSettler, SETTLE_ON_READ_MS } from './prediction-settle.js';
+import type { PredictionVenues } from './prediction-venues.js';
+import type { Predictions } from './predictions.service.js';
 
 function setup({
   due = 1,
@@ -12,15 +13,16 @@ function setup({
   const count = vi.fn().mockResolvedValue(due);
   const paper = vi.fn().mockResolvedValue(paperNext);
   const live = vi.fn().mockResolvedValue(liveLeft);
-  const settler = new PolymarketSettler(
+  const settler = new PredictionSettler(
     { predictionPosition: { count } } as unknown as PrismaService,
-    { settle: paper } as unknown as Polymarket,
-    { settle: live } as unknown as PolymarketLive,
+    { keys: () => ['polymarket', 'limitless'] } as unknown as PredictionVenues,
+    { settle: paper } as unknown as Predictions,
+    { settle: live } as unknown as PredictionLive,
   );
   return { settler, count, paper, live };
 }
 
-describe('PolymarketSettler', () => {
+describe('PredictionSettler', () => {
   it('settles paper and live, and says to check again while live ones are left', async () => {
     const { settler, paper, live } = setup({ liveLeft: 1 });
     expect(await settler.settle('u1')).toEqual(expect.any(Number));
