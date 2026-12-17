@@ -49,36 +49,38 @@ export function AgentOrders({ agentId, pane, onClose }: { agentId: string; pane:
         )}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4 [scrollbar-width:thin]">
         {list.isPending ? (
-          <div className="flex flex-col gap-3 p-4">
-            {[0, 1].map((i) => (
-              <Skeleton key={i} className="h-20 rounded-lg" />
-            ))}
-          </div>
+          <>
+            <Skeleton className="h-16 rounded-lg" />
+            <Skeleton className="h-16 rounded-lg" />
+          </>
         ) : list.isError ? (
-          <p className="p-4 t-side text-g-3">Orders couldn&apos;t be loaded. Try again in a moment.</p>
+          <p className="t-side text-g-3">Orders couldn&apos;t be loaded. Try again in a moment.</p>
         ) : mine.length === 0 ? (
-          <p className="p-4 t-side text-g-3">
+          <p className="t-side text-g-3">
             {name} hasn&apos;t placed any orders. Ask it for one, e.g. &ldquo;sell 0.5 WETH on Base when it reaches 4,000
             USDC&rdquo;. You approve each order first, and {name} tells you here when it fills.
           </p>
         ) : (
           <>
-            <Group label="Waiting to fill" count={open.length}>
-              {open.length === 0 ? (
-                <p className="px-4 pb-3 t-side text-g-3">Nothing open right now.</p>
-              ) : (
-                open.map((order) => <OrderItem key={order.id} order={order} pane={pane} organisationId={organisationId} />)
-              )}
-            </Group>
+            {open.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <h3 className="t-caption text-g-4">Waiting to fill · {open.length}</h3>
+                <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+                  {open.map((order) => (
+                    <OrderItem key={order.id} order={order} pane={pane} organisationId={organisationId} />
+                  ))}
+                </ul>
+              </div>
+            )}
             {closed.length > 0 && (
               <FinishedGroup
                 title={`Recent · ${closed.length}`}
                 active={open.length}
-                headerClassName="px-4 py-3 t-meta text-g-3"
+                headerClassName="rounded-md py-1 t-caption text-g-4"
               >
-                <ul className="flex flex-col divide-y divide-border/60">
+                <ul className="-mx-2 flex flex-col divide-y divide-border/60 pt-1">
                   {closed.slice(0, HISTORY).map((order) => (
                     <OrderItem key={order.id} order={order} pane={pane} organisationId={organisationId} />
                   ))}
@@ -99,18 +101,6 @@ export function AgentOrders({ agentId, pane, onClose }: { agentId: string; pane:
   )
 }
 
-function Group({ label, count, children }: { label: string; count: number; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col border-b border-border/60 last:border-b-0">
-      <h3 className="flex items-baseline gap-1.5 px-4 pt-3.5 pb-1 t-meta text-g-3">
-        {label}
-        <span className="text-g-4 tabular-nums">{count}</span>
-      </h3>
-      <ul className="flex flex-col divide-y divide-border/60">{children}</ul>
-    </div>
-  )
-}
-
 /** One order: what it sells for at least what, its price and state, and what can be done with it. */
 function OrderItem({ order, pane, organisationId }: { order: TradeOrder; pane: SplitPane; organisationId: string }) {
   const openConversation = useSessionStore((s) => s.openConversation)
@@ -122,7 +112,7 @@ function OrderItem({ order, pane, organisationId }: { order: TradeOrder; pane: S
         ? `${status.label} ${on(order.closedAt)}`
         : status.label
   return (
-    <li className="flex flex-col gap-2 px-4 py-3">
+    <li className="flex flex-col gap-2 px-2 py-3">
       <div className="flex items-start gap-2.5">
         <TokenLogo symbol={order.buySymbol} family={order.chain} className="mt-0.5 size-7" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
