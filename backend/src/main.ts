@@ -49,6 +49,7 @@ async function bootstrap() {
         app.get(PlaybookRunFunction).fn,
         app.get(TradeOrderCheckFunction).fn,
         app.get(PerpsWatchFunction).fn,
+        app.get(PerpsWatchFunction).sweep,
         app.get(PerpsStrategiesFunction).fn,
         app.get(PolymarketSettleFunction).fn,
         app.get(PolymarketSettleFunction).sweep,

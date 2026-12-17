@@ -980,12 +980,22 @@ model PerpsPosition {
   market         String
   /// long | short
   side           String
-  /// open | closed
+  /// waiting | open | closed
   status         String    @default("open")
   openedAt       DateTime  @default(now()) @map("opened_at") @db.Timestamptz(3)
   closedAt       DateTime? @map("closed_at") @db.Timestamptz(3)
   /// When the agent last warned it was near liquidation.
   warnedAt       DateTime? @map("warned_at") @db.Timestamptz(3)
+  /// How it closed: take_profit | stop_loss | liquidated | closed (by hand, an agent, or on Hyperliquid) | cancelled (a limit entry that never filled).
+  closedBy       String?   @map("closed_by")
+  /// From its fills: average entry and exit prices, the size closed.
+  entryPrice     String?   @map("entry_price")
+  exitPrice      String?   @map("exit_price")
+  size           String?
+  /// The result in USD: realised P&L, less every fee, plus funding received (minus paid).
+  pnlUsd         String?   @map("pnl_usd")
+  feesUsd        String?   @map("fees_usd")
+  fundingUsd     String?   @map("funding_usd")
 
   organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)

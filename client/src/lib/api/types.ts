@@ -719,6 +719,26 @@ export interface PerpAccount {
   todayPnlUsd: number
 }
 
+/** A closed perps position opened through makbots, and how it turned out (GET /integrations/hyperliquid/positions/closed). */
+export interface ClosedPerp {
+  id: string
+  agentId: string | null
+  market: string
+  side: "long" | "short"
+  /** Null on positions closed before results were kept. */
+  closedBy: "take_profit" | "stop_loss" | "liquidated" | "closed" | null
+  entryPrice: number | null
+  exitPrice: number | null
+  size: number | null
+  /** After every fee, with funding: null when unknown. */
+  pnlUsd: number | null
+  feesUsd: number | null
+  /** Received positive, paid negative. */
+  fundingUsd: number | null
+  openedAt: string
+  closedAt: string | null
+}
+
 /** The rules an agent trades perps by, all set by the user (none has a default). */
 export interface PerpsRules {
   markets: string[]
