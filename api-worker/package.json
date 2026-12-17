@@ -4,7 +4,8 @@
   "type": "module",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler deploy && node scripts/inngest-sync.mjs",
+    "inngest:sync": "node scripts/inngest-sync.mjs",
     "types": "wrangler types"
   },
   "dependencies": {

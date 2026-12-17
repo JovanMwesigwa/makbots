@@ -21,6 +21,9 @@
     "ALTANA_APP_CODE": "makbots",
     // The web app (../client), and this API's own address for Telegram's webhooks.
     "APP_URL": "https://makbots-six.vercel.app",
-    "TELEGRAM_WEBHOOK_URL": "https://makbots-api.jovanmwesigwa79.workers.dev"
+    "TELEGRAM_WEBHOOK_URL": "https://makbots-api.jovanmwesigwa79.workers.dev",
+    // This API's public address, for Inngest: the container sees requests as
+    // http://, so without it a sync would register the wrong address.
+    "INNGEST_SERVE_ORIGIN": "https://makbots-api.jovanmwesigwa79.workers.dev"
   }
 }
