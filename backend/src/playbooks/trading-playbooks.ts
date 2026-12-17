@@ -69,6 +69,20 @@ export interface CheckContext {
   state: Json;
   now: Date;
   feeds: TradingFeeds;
+  /**
+   * Run now (a test, or a look): one that goes on a timetable goes at
+   * once, without using up its time; one that watches for a move still
+   * fires only on it, and says what it saw.
+   */
+  force?: boolean;
+}
+
+/** What a check found: why it fired (or null), its new state, and what it saw when it didn't. */
+export interface CheckResult {
+  signal: Signal | null;
+  state: Json;
+  /** What it saw, when it didn't fire: for a run now's answer. */
+  note?: string;
 }
 
 export interface TradingSpec {
@@ -80,7 +94,7 @@ export interface TradingSpec {
   /** Checked when it starts (the market is real), and the state it watches from. */
   begin(settings: Json, feeds: TradingFeeds): Promise<Json>;
   /** Its trigger: a signal when it fires, and its new state either way. */
-  check(ctx: CheckContext): Promise<{ signal: Signal | null; state: Json }>;
+  check(ctx: CheckContext): Promise<CheckResult>;
   /** What the agent is asked to do when it fires. */
   job(settings: Json, mode: Mode, signal: Signal): string;
 }
@@ -160,10 +174,16 @@ export function marketsOf(value: unknown): string[] {
   return list;
 }
 
+/**
+ * Every so many minutes, on the clock (counted from midnight UTC, so every
+ * 30 minutes is :00 and :30), whenever it was started or last ran.
+ */
 const interval = (s: Json, start: Date): Timing => ({
   repeat: 'interval',
   everyMinutes: s.everyMinutes as number,
-  runAt: start,
+  runAt: new Date(
+    Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()),
+  ),
   timeZone: 'UTC',
 });
 const daily = (s: Json): Timing => ({
@@ -255,6 +275,7 @@ const trendRider: TradingTemplate = {
         (now.trend === 'up' || now.trend === 'down') &&
         now.trend !== state.trend;
       return {
+        note: `${market}'s hourly trend is ${now.trend ?? 'unclear'} at ${price(now.price)}, no turn yet.`,
         state: { trend: now.trend },
         signal: turned
           ? {
@@ -358,6 +379,9 @@ const fundingHarvest: TradingTemplate = {
           // Armed again once it has cooled to half the level.
           state: { armed: armed || Math.abs(apr) < level / 2 },
           signal: null,
+          note: crowded
+            ? `${market}'s funding is ${signed(apr, 0)} a year: it already went off, and goes again once funding cools below ${level / 2}%.`
+            : `${market}'s funding is ${signed(apr, 0)} a year, inside your ${level}% level.`,
         };
       const payer = apr > 0 ? 'Longs pay shorts' : 'Shorts pay longs';
       return {
@@ -453,7 +477,11 @@ const moveWatch: TradingTemplate = {
       const from = Number(state.from) || q.price;
       const move = ((q.price - from) / from) * 100;
       if (Math.abs(move) < (settings.movePercent as number))
-        return { state: { from }, signal: null };
+        return {
+          state: { from },
+          signal: null,
+          note: `${market} is ${price(q.price)}, ${signed(move)} since it last looked: under your ${settings.movePercent as number}% move.`,
+        };
       return {
         state: { from: q.price },
         signal: {
@@ -660,7 +688,12 @@ const oddsMover: TradingTemplate = {
         .sort((a, b) => Math.abs(b.move) - Math.abs(a.move))
         .slice(0, 3);
       const next = Object.fromEntries([...odds].map(([id, o]) => [id, o.p]));
-      if (!moved.length) return { state: { last: next }, signal: null };
+      if (!moved.length)
+        return {
+          state: { last: next },
+          signal: null,
+          note: `No odds on ${topicWords(settings)} moved ${points} points since it last looked (${odds.size} markets watched).`,
+        };
       return {
         state: { last: next },
         signal: {
@@ -813,7 +846,12 @@ const closingSoon: TradingTemplate = {
         })
         .slice(0, 3);
       const kept = [...seen, ...soon.map((m) => m.id)].slice(-100);
-      if (!soon.length) return { state: { seen: kept }, signal: null };
+      if (!soon.length)
+        return {
+          state: { seen: kept },
+          signal: null,
+          note: `No new markets on ${topicWords(settings)} close within a day.`,
+        };
       return {
         state: { seen: kept },
         signal: {
@@ -915,6 +953,8 @@ const oddsBrief: TradingTemplate = {
 
 /** Times of day an opportunity digest can go out, at these local hours. */
 const SLOTS = { morning: 8, noon: 12, evening: 18 } as const;
+/** Hours a time still goes in, if its first look was missed (a deploy, a feed down). */
+const SLOT_HOURS = 2;
 type Slot = keyof typeof SLOTS;
 const SLOT_NAMES = Object.keys(SLOTS) as Slot[];
 
@@ -1122,18 +1162,36 @@ const opportunityDigest: TradingTemplate = {
     venues: digestVenues,
     modes: ['inform'],
     begin: async () => ({ sent: [] }),
-    check({ settings, state, now }) {
+    check({ settings, state, now, force }) {
       const { date, hour } = localNow(now, settings.timeZone as string);
       const sent = (state.sent ?? []) as string[];
-      const slot = (settings.times as Slot[]).find(
-        (t) => SLOTS[t] === hour && !sent.includes(`${date} ${t}`),
+      const due = (settings.times as Slot[]).find(
+        (t) =>
+          hour >= SLOTS[t] &&
+          hour < SLOTS[t] + SLOT_HOURS &&
+          !sent.includes(`${date} ${t}`),
       );
-      if (!slot) return Promise.resolve({ state, signal: null });
+      // Run now: goes at once, as the time of day it is, its times kept.
+      const slot =
+        due ??
+        (force
+          ? hour < 11
+            ? 'morning'
+            : hour < 16
+              ? 'noon'
+              : 'evening'
+          : null);
+      if (!slot)
+        return Promise.resolve({
+          state,
+          signal: null,
+          note: `It goes at ${andList((settings.times as Slot[]).map((t) => `${SLOTS[t]}:00`))}, your time.`,
+        });
       const tags = (settings.categories ?? []) as string[];
       const what = tags.length ? andList(tags) : 'every category';
       return Promise.resolve({
-        // The last few, so each time goes once a day.
-        state: { sent: [...sent, `${date} ${slot}`].slice(-9) },
+        // The last few, so each time goes once a day (a run now uses none up).
+        state: due ? { sent: [...sent, `${date} ${slot}`].slice(-9) } : state,
         signal: {
           headline: `Your ${slot} opportunities`,
           lines: [

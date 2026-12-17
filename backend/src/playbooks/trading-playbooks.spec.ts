@@ -1,3 +1,4 @@
+import { nextRun } from '../schedules/schedule-timing.js';
 import { describe, expect, it } from 'vitest';
 import type { Event } from '../integrations/predictions/prediction-markets.js';
 import { ToolInputError } from '../integrations/integration-tools.js';
@@ -119,7 +120,11 @@ describe('trading playbooks', () => {
         now,
         feeds: feeds({ trend: async () => ({ trend, price: 100 }) }),
       });
-    expect((await at('sideways', { trend: 'up' })).signal).toBeNull();
+    const flat = await at('sideways', { trend: 'up' });
+    expect(flat.signal).toBeNull();
+    expect(flat.note).toBe(
+      "BTC's hourly trend is sideways at $100, no turn yet.",
+    );
     expect((await at('up', { trend: 'up' })).signal).toBeNull();
     const turned = await at('up', { trend: 'sideways' });
     expect(turned.signal?.headline).toBe("BTC's trend turned up");
@@ -307,6 +312,57 @@ describe('opportunity digest', () => {
       feeds: feeds(),
     });
     expect(nine.signal).toBeNull();
+  });
+
+  it('catches up within two hours of its time, once a day', async () => {
+    const s = t.settle({ times: ['morning'], timeZone: 'Africa/Kampala' });
+    const at = (iso: string, state = { sent: [] as string[] }) =>
+      t.trading.check({
+        settings: s,
+        state,
+        now: new Date(iso),
+        feeds: feeds(),
+      });
+    // 8:00 and 9:30 in Kampala go; 10:00 is too late.
+    const first = await at('2026-12-18T05:00:00Z');
+    expect(first.signal?.headline).toBe('Your morning opportunities');
+    expect((await at('2026-12-18T06:30:00Z')).signal).not.toBeNull();
+    expect((await at('2026-12-18T07:00:00Z')).signal).toBeNull();
+    // Once sent, not again that day; the next day, again.
+    const sent = first.state as { sent: string[] };
+    expect((await at('2026-12-18T05:30:00Z', sent)).signal).toBeNull();
+    expect((await at('2026-12-19T05:00:00Z', sent)).signal).not.toBeNull();
+  });
+
+  it('looks on the clock, whenever it was made', () => {
+    const made = new Date('2026-12-18T10:37:12Z');
+    const timing = t.timing(t.settle({}), made);
+    expect(nextRun(timing, made)?.toISOString()).toBe(
+      '2026-12-18T11:00:00.000Z',
+    );
+  });
+
+  it('goes at once on a run now, without using up its time', async () => {
+    // 15:10 in Kampala: not one of its times.
+    const at = new Date('2026-12-18T12:10:00Z');
+    const s = t.settle({ times: ['morning'], timeZone: 'Africa/Kampala' });
+    const quiet = await t.trading.check({
+      settings: s,
+      state: { sent: [] },
+      now: at,
+      feeds: feeds(),
+    });
+    expect(quiet.signal).toBeNull();
+    expect(quiet.note).toBe('It goes at 8:00, your time.');
+    const forced = await t.trading.check({
+      settings: s,
+      state: { sent: [] },
+      now: at,
+      feeds: feeds(),
+      force: true,
+    });
+    expect(forced.signal?.headline).toBe('Your noon opportunities');
+    expect(forced.state).toEqual({ sent: [] });
   });
 
   it('asks for cards from the markets picked, and never trades', async () => {

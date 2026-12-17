@@ -21,6 +21,7 @@ import {
 import { PlaybooksService } from '../src/playbooks/playbooks.service.js';
 import { PriceFeeds, type FeedToken } from '../src/playbooks/price-feeds.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { ReplyOutlets } from '../src/conversations/reply-outlets.js';
 import { PlaybookTradingFeeds } from '../src/playbooks/trading-feeds.js';
 import { tradingScope } from '../src/playbooks/trading-scope.js';
 
@@ -936,5 +937,159 @@ describe('Playbooks (e2e)', () => {
       venues: ['predictions'],
     });
     await me.patch(`/${made.id}`, { mode: 'live' }).expect(400);
+  });
+
+  it("a digest runs now, and its agent's answer goes on to Telegram", async () => {
+    const me = await account('playbooks-digest-telegram');
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { email: me.email },
+    });
+    const sent: string[] = [];
+    app.get(Notifiers).register('telegram', {
+      name: 'Telegram',
+      ready: async (userId) => userId === user.id,
+      send: async (_u, _o, text) => {
+        sent.push(text);
+      },
+    });
+    const { body: made } = await me
+      .post({
+        agentId: me.agentId,
+        template: 'opportunity_digest',
+        settings: { times: ['morning'], categories: ['crypto'] },
+        steps: [{ app: 'telegram', instruction: '' }],
+      })
+      .expect(201);
+    const asked = replies.length;
+    const { body: ran } = await me.post({}, `/${made.id}/run`).expect(200);
+    expect(ran.reported).toBe(true);
+    expect(replies).toHaveLength(asked + 1);
+    // The alert stays in the chat; Telegram waits for the answer.
+    expect(sent).toHaveLength(0);
+    const row = await prisma.playbook.findUniqueOrThrow({
+      where: { id: made.id },
+    });
+    const request = await prisma.message.findFirstOrThrow({
+      where: { conversationId: row.conversationId, role: 'USER' },
+    });
+    expect((row.state as { asked?: string }).asked).toBe(request.id);
+    expect(JSON.stringify(request.parts)).toContain(
+      'also sent to me on Telegram',
+    );
+    const [alert, answer] = await prisma.message.findMany({
+      where: { conversationId: row.conversationId, role: 'ASSISTANT' },
+      orderBy: { createdAt: 'asc' },
+    });
+    await prisma.message.update({
+      where: { id: answer.id },
+      data: {
+        parts: [{ type: 'text', text: 'BTC: a dip to buy near 60,000.' }],
+      },
+    });
+    const outlets = app.get(ReplyOutlets);
+    const written = (messageId: string) =>
+      outlets.written({ conversationId: row.conversationId, messageId });
+    await written(answer.id);
+    expect(sent).toEqual([
+      'Opportunity digest · Crypto\nBTC: a dip to buy near 60,000.',
+    ]);
+    // Its own alert card, and its request, aren't answers.
+    await written(alert.id);
+    await written(request.id);
+    expect(sent).toHaveLength(1);
+    const say = (role: 'USER' | 'ASSISTANT', text: string) =>
+      prisma.message.create({
+        data: {
+          conversationId: row.conversationId,
+          role,
+          status: 'DONE',
+          parts: [{ type: 'text', text }],
+        },
+      });
+    // A follow-up (after an approval) answers it too.
+    await written((await say('ASSISTANT', 'Bought 0.01 BTC.')).id);
+    expect(sent.at(-1)).toBe(
+      'Opportunity digest · Crypto\nBTC: a dip to buy near 60,000.'.replace(
+        /\n.*/,
+        '\nBought 0.01 BTC.',
+      ),
+    );
+    // The user's own question there, answered: stays in the chat.
+    await say('USER', 'Why BTC?');
+    await written((await say('ASSISTANT', 'Because…')).id);
+    expect(sent).toHaveLength(2);
+    // And the next check keeps what it asked, for answers still coming.
+    await playbooks.due(latest(made.id));
+    const after = await prisma.playbook.findUniqueOrThrow({
+      where: { id: made.id },
+    });
+    expect((after.state as { asked?: string }).asked).toBe(request.id);
+  });
+
+  it('starts again a playbook whose runs stopped coming', async () => {
+    const me = await account('playbooks-sweep');
+    const { body: made } = await me
+      .post({
+        agentId: me.agentId,
+        template: 'opportunity_digest',
+        settings: { times: ['morning'], categories: ['crypto'] },
+      })
+      .expect(201);
+    // The half-hourly look is on the clock: :00 or :30.
+    const row = await prisma.playbook.findUniqueOrThrow({
+      where: { id: made.id },
+    });
+    expect(row.nextRunAt!.getTime() % (30 * 60_000)).toBe(0);
+    const mine = () => planned.filter((d) => d.playbookId === made.id);
+    const count = mine().length;
+    const now = new Date();
+    // On time, or a little late: left alone.
+    await prisma.playbook.update({
+      where: { id: made.id },
+      data: { nextRunAt: new Date(now.getTime() - 5 * 60_000) },
+    });
+    await playbooks.sweep(now);
+    expect(mine()).toHaveLength(count);
+    // Its run never came (20 minutes on): it runs now, as a new version.
+    await prisma.playbook.update({
+      where: { id: made.id },
+      data: { nextRunAt: new Date(now.getTime() - 20 * 60_000) },
+    });
+    await playbooks.sweep(now);
+    const swept = await prisma.playbook.findUniqueOrThrow({
+      where: { id: made.id },
+    });
+    expect(swept.version).toBe(row.version + 1);
+    expect(mine().at(-1)).toEqual({
+      playbookId: made.id,
+      version: swept.version,
+      at: now.toISOString(),
+    });
+    expect(changed.at(-1)).toEqual({
+      playbookId: made.id,
+      version: swept.version,
+    });
+    // The old chain, if it does wake up, finds itself stale.
+    expect(
+      await playbooks.due({
+        playbookId: made.id,
+        version: row.version,
+        at: now.toISOString(),
+      }),
+    ).toBeNull();
+    // Missed by hours: it waits for its next time instead.
+    await prisma.playbook.update({
+      where: { id: made.id },
+      data: { nextRunAt: new Date(now.getTime() - 5 * 3600_000) },
+    });
+    await playbooks.sweep(now);
+    expect(new Date(mine().at(-1)!.at).getTime()).toBeGreaterThan(
+      now.getTime(),
+    );
+    // Paused ones aren't touched.
+    await me.patch(`/${made.id}`, { paused: true }).expect(200);
+    const before = mine().length;
+    await playbooks.sweep(new Date(now.getTime() + 86_400_000));
+    expect(mine()).toHaveLength(before);
   });
 });

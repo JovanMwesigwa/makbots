@@ -10,6 +10,10 @@ import { ChatRealtime, snapshotOf } from '../conversations/chat-realtime.js';
 import { ChatService } from '../conversations/chat.service.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { Notifiers } from '../conversations/notifiers.js';
+import {
+  ReplyOutlets,
+  type WrittenTo,
+} from '../conversations/reply-outlets.js';
 import { ConnectionsService } from '../integrations/connections/connections.service.js';
 import { isConnected, providersOf } from '../integrations/integration.js';
 import { INTEGRATIONS } from '../integrations/registry.js';
@@ -79,6 +83,11 @@ type WithAgent = Playbook & {
 };
 type Json = Record<string, unknown>;
 
+/** A run this late (its time long past, nothing ran) has stopped coming: the sweep plans it again. */
+const SWEEP_LATE = 15 * 60_000;
+/** One missed by less than this still runs (late); by more, it waits for its next time. */
+const CATCH_UP = 3 * 3600_000;
+
 /**
  * Playbooks: ready-made strategies (the catalog, PLAYBOOK_TEMPLATES) a user
  * gives one of their agents, with their own settings. Deterministic code
@@ -105,7 +114,11 @@ export class PlaybooksService {
     private readonly users: UsersService,
     private readonly connections: ConnectionsService,
     private readonly feeds: PlaybookTradingFeeds,
-  ) {}
+    outlets: ReplyOutlets,
+  ) {
+    // A trading playbook's answer goes on to its Telegram, Slack.
+    outlets.register((reply) => this.forward(reply));
+  }
 
   /**
    * The apps steps after a report can use: the user's connected and paired
@@ -509,6 +522,46 @@ export class PlaybooksService {
       : null;
   }
 
+  /**
+   * Playbooks whose runs stopped coming (a run that failed past its
+   * retries, a next time that couldn't be planned): planned again, as a new
+   * version, so a late run of the old chain finds itself stale. One missed
+   * by a little runs now; by more, at its next time. Answers how many.
+   */
+  async sweep(now = new Date()): Promise<number> {
+    const late = await this.prisma.playbook.findMany({
+      where: {
+        paused: false,
+        nextRunAt: { lt: new Date(now.getTime() - SWEEP_LATE) },
+      },
+      take: 200,
+    });
+    for (const playbook of late) {
+      const template = templateFor(playbook.template);
+      if (!template) continue;
+      const missed = now.getTime() - playbook.nextRunAt!.getTime();
+      const at =
+        missed < CATCH_UP
+          ? now
+          : nextRun(template.timing(playbook.settings as Json, now), now);
+      const row = await this.prisma.playbook.update({
+        where: { id: playbook.id },
+        data: { nextRunAt: at, version: { increment: 1 } },
+      });
+      this.logger.warn(
+        `Playbook ${playbook.id} was ${Math.round(missed / 60_000)} min late: planned again`,
+      );
+      await this.queue.changed(playbook.id, row.version);
+      if (at)
+        await this.queue.plan({
+          playbookId: playbook.id,
+          version: row.version,
+          at: at.toISOString(),
+        });
+    }
+    return late.length;
+  }
+
   async plan(due: PlaybookDue): Promise<void> {
     try {
       await this.queue.plan(due);
@@ -529,7 +582,7 @@ export class PlaybooksService {
    */
   async runNow(user: PublicUser, organisationId: string, id: string) {
     const playbook = await this.owned(user, organisationId, id);
-    const ran = await this.run(playbook);
+    const ran = await this.run(playbook, true);
     if (ran.finished) await this.queue.changed(id, playbook.version + 1);
     const [row] = await this.prisma.playbook.findMany({
       where: { id },
@@ -539,7 +592,7 @@ export class PlaybooksService {
     return {
       /** What it said in its chat; or, a watch with nothing to say, that it checked. */
       text: ran.text ?? 'Checked just now: nothing to act on yet.',
-      reported: !ran.failed && ran.text !== null,
+      reported: !ran.failed && ran.text !== null && !ran.quiet,
       failed: ran.failed,
       playbook: this.view(row, last.get(id) ?? null),
     };
@@ -548,9 +601,17 @@ export class PlaybooksService {
   /** One run: the template decides, the result is kept and reported. */
   private async run(
     playbook: Playbook,
-  ): Promise<{ finished: boolean; text: string | null; failed: boolean }> {
+    /** Run now: a trading one on a timetable goes at once (its check says). */
+    force = false,
+  ): Promise<{
+    finished: boolean;
+    text: string | null;
+    failed: boolean;
+    /** It looked and had nothing to say: text says what it saw. */
+    quiet?: boolean;
+  }> {
     const template = templateFor(playbook.template)!;
-    if (isTrading(template)) return this.runTrading(playbook, template);
+    if (isTrading(template)) return this.runTrading(playbook, template, force);
     const settings = playbook.settings as Json;
     const tokens = template.tokens(settings);
     let result: RunResult;
@@ -740,6 +801,59 @@ export class PlaybooksService {
     }
   }
 
+  /**
+   * A reply written in a trading playbook's chat: an answer to what it last
+   * asked its agent (the first reply, and any after an approval) goes on to
+   * the apps that pass its reports on (Telegram, Slack), in words, as cards
+   * don't show there. Replies to the user's own messages there stay there.
+   */
+  private async forward({ conversationId, messageId }: WrittenTo) {
+    const playbook = await this.prisma.playbook.findUnique({
+      where: { conversationId },
+    });
+    const asked = playbook && (playbook.state as Json).asked;
+    if (!playbook || typeof asked !== 'string') return;
+    const steps = directSteps(stepsOf(playbook.steps));
+    if (!steps.length) return;
+    const message = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: { parts: true, createdAt: true, role: true },
+    });
+    if (!message || message.role !== MessageRole.ASSISTANT) return;
+    // The message it answers: the user's last before it.
+    const question = await this.prisma.message.findFirst({
+      where: {
+        conversationId,
+        role: MessageRole.USER,
+        createdAt: { lte: message.createdAt },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
+    });
+    if (question?.id !== asked) return;
+    const parts = (Array.isArray(message?.parts) ? message.parts : []) as {
+      type?: string;
+      text?: string;
+    }[];
+    const text = parts
+      .filter((p) => p.type === 'text' && p.text)
+      .map((p) => p.text)
+      .join('\n\n')
+      .trim();
+    if (!text) return;
+    const template = templateFor(playbook.template);
+    const name =
+      playbook.title ??
+      (template ? nameOf(template, playbook.settings as Json) : 'Playbook');
+    for (const step of steps)
+      await this.notifiers.send(
+        step.app,
+        playbook.userId,
+        playbook.organisationId,
+        `${name}\n${text}`,
+      );
+  }
+
   /** The report, sent on to the apps that just pass it on (the user's paired Telegram, Slack). */
   private async sendDirect(
     playbook: Playbook,
@@ -812,7 +926,13 @@ export class PlaybooksService {
   private async runTrading(
     playbook: Playbook,
     template: TradingTemplate,
-  ): Promise<{ finished: boolean; text: string | null; failed: boolean }> {
+    force = false,
+  ): Promise<{
+    finished: boolean;
+    text: string | null;
+    failed: boolean;
+    quiet?: boolean;
+  }> {
     const settings = playbook.settings as Json;
     const mode = modeWord(playbook.mode);
     const name = playbook.title ?? nameOf(template, settings);
@@ -823,6 +943,7 @@ export class PlaybooksService {
         state: playbook.state as Json,
         now: new Date(),
         feeds: this.feeds,
+        force,
       });
     } catch (error) {
       this.logger.warn(`Playbook ${playbook.id} check: ${String(error)}`);
@@ -839,6 +960,7 @@ export class PlaybooksService {
         failed: true,
       };
     }
+    const previous = playbook.state as Json;
     const { signal } = checked;
     const result = signal && {
       text: `${signal.headline}. ${mode === 'inform' ? "I'm taking a look." : "I'm looking at whether to trade it."}`,
@@ -852,7 +974,11 @@ export class PlaybooksService {
       await tx.playbook.update({
         where: { id: playbook.id },
         data: {
-          state: checked.state as Prisma.InputJsonValue,
+          // What it last asked its agent stays, for answers still coming.
+          state: {
+            ...checked.state,
+            ...(previous.asked !== undefined && { asked: previous.asked }),
+          } as Prisma.InputJsonValue,
           lastRunAt: new Date(),
         },
       });
@@ -866,23 +992,39 @@ export class PlaybooksService {
         });
     });
     if (!signal || !result)
-      return { finished: false, text: null, failed: false };
+      return {
+        finished: false,
+        text: checked.note
+          ? `Checked just now: ${checked.note} Nothing to act on yet.`
+          : null,
+        failed: false,
+        quiet: true,
+      };
+    // Its Telegram, Slack get the agent's answer (forward), not this alert.
     await this.report(playbook, template, result, false);
-    await this.sendDirect(playbook, name, result);
     const after = agentRequest(
       stepsOf(playbook.steps),
       (key) => INTEGRATIONS.find((i) => i.key === key)?.name ?? key,
       name,
       `${signal.headline}, and what you decided`,
     );
+    // Its report goes on by itself to these (Telegram, Slack), where cards don't show.
+    const passOn = directSteps(stepsOf(playbook.steps)).map(
+      (s) => this.notifiers.all().find((n) => n.key === s.app)?.name ?? s.app,
+    );
     const request = [
       tradingRequest(template, name, settings, mode, signal),
+      ...(passOn.length
+        ? [
+            `Your answer is also sent to me on ${andList(passOn)}, where cards don't show: name each pick in a short line too (the market, the setup or the odds, the level), then what stands out.`,
+          ]
+        : []),
       ...(after ? ['', after] : []),
     ].join('\n');
     const user = await this.users.findById(playbook.userId);
     try {
       if (!user) throw new Error('No user');
-      await this.chat.send(
+      const turn = await this.chat.send(
         user,
         playbook.organisationId,
         playbook.agentId,
@@ -890,6 +1032,16 @@ export class PlaybooksService {
         request,
         settings.timeZone as string | undefined,
       );
+      // What it asked: the answers to it are passed on once written (forward).
+      await this.prisma.playbook.update({
+        where: { id: playbook.id },
+        data: {
+          state: {
+            ...checked.state,
+            asked: turn.userMessage.id,
+          } as Prisma.InputJsonValue,
+        },
+      });
     } catch (error) {
       // Still answering the last one (or no model): this time is skipped.
       this.logger.warn(
@@ -904,6 +1056,8 @@ export class PlaybooksService {
           },
         },
       });
+      // No answer coming: the alert goes on instead.
+      await this.sendDirect(playbook, name, result);
     }
     return { finished: false, text: result.text, failed: false };
   }
