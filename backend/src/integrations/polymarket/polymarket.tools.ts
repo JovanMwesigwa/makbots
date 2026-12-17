@@ -11,6 +11,7 @@ import {
   MIN_LIVE_BET_USD,
   PolymarketLive,
 } from './polymarket-live.js';
+import { PolymarketSettler } from './polymarket-settle.js';
 import { AUTONOMY, RULES_CEILING_USD } from './prediction-rules.js';
 import {
   marketLink,
@@ -40,6 +41,7 @@ export class PolymarketTools {
     private readonly live: PolymarketLive,
     private readonly approvals: ApprovalsService,
     private readonly runner: IntegrationTools,
+    private readonly settler: PolymarketSettler,
   ) {}
 
   @AgentFunction({
@@ -290,6 +292,7 @@ export class PolymarketTools {
   positions(_input: Record<string, never>, ctx: AgentFunctionContext) {
     return this.runner.run('polymarket_positions', ctx, async () => {
       const reply = currentReply();
+      await this.settler.beforeRead(reply.userId);
       return {
         venue: VENUE,
         venueName: 'Polymarket',

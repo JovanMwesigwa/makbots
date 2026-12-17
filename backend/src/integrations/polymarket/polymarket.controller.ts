@@ -22,6 +22,7 @@ import {
 } from './dto/polymarket-live.dto.js';
 import { PolymarketCardBets } from './polymarket-card-bets.js';
 import { PolymarketLive } from './polymarket-live.js';
+import { PolymarketSettler } from './polymarket-settle.js';
 import { Polymarket } from './polymarket.service.js';
 
 /** A refusal in words (a ToolInputError) as a 400, for the app to show. */
@@ -45,6 +46,7 @@ export class PolymarketController {
     private readonly polymarket: Polymarket,
     private readonly live: PolymarketLive,
     private readonly cardBets: PolymarketCardBets,
+    private readonly settler: PolymarketSettler,
   ) {}
 
   /** A bet from an odds card in the chat, on paper or live (the tap is the approval). */
@@ -54,8 +56,10 @@ export class PolymarketController {
     return words(() => this.cardBets.place(user.id, body));
   }
 
+  /** The bets, with any whose market is decided settled first (won, lost or split). */
   @Get('positions')
-  positions(@CurrentUser() user: PublicUser) {
+  async positions(@CurrentUser() user: PublicUser) {
+    await this.settler.beforeRead(user.id);
     return this.polymarket.positions(user.id);
   }
 
