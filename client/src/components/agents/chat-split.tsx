@@ -3,6 +3,7 @@
 import * as React from "react"
 
 import { AgentChat } from "@/components/agents/agent-chat"
+import { AgentHistory } from "@/components/agents/agent-history"
 import { AgentMemory } from "@/components/agents/agent-memory"
 import { AgentOrders } from "@/components/agents/agent-orders"
 import { AgentPositions } from "@/components/agents/agent-positions"
@@ -112,7 +113,9 @@ export function ChatSplit({ main }: { main: string }) {
         )}
         <div className="h-full w-full md:w-(--panel-w)">
           {shownExists &&
-            (shownKind === "playbooks" ? (
+            (shownKind === "history" ? (
+              <AgentHistory key={shown} agentId={shown} pane={shownPane} onClose={close} />
+            ) : shownKind === "playbooks" ? (
               <AgentPlaybooks key={shown} agentId={shown} pane={shownPane} onClose={close} />
             ) : shownKind === "orders" ? (
               <AgentOrders key={shown} agentId={shown} pane={shownPane} onClose={close} />

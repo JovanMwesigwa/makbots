@@ -13,6 +13,7 @@ import {
   BookOpenIcon,
   BookTextIcon,
   BrainIcon,
+  HistoryIcon,
   CalendarClockIcon,
   ChartCandlestickIcon,
   ChartLineIcon,
@@ -70,6 +71,7 @@ export interface SlashActions {
   showBets: () => void
   showPlaybooks: () => void
   showMemory: () => void
+  showHistory: () => void
 }
 
 const MARKETS: [id: string, label: string][] = [
@@ -488,6 +490,14 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       group: AGENT,
     },
     {
+      id: "history",
+      label: "history",
+      description: "Show your previous chats with this agent",
+      icon: <HistoryIcon />,
+      run: actions.showHistory,
+      group: AGENT,
+    },
+    {
       id: "new",
       label: "new",
       description: "Start a new chat",
@@ -498,7 +508,7 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
   ]
 }
 
-const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showStrategies() {}, showBets() {}, showPlaybooks() {}, showMemory() {} }).map((c) => c.label)
+const NAMES = slashCommands({ newChat() {}, showOrders() {}, showPositions() {}, showStrategies() {}, showBets() {}, showPlaybooks() {}, showMemory() {}, showHistory() {} }).map((c) => c.label)
 
 /** How long the "/command" a sent message starts with is ("/balance" of "/balance base"); 0 if none. */
 export function slashPrefixLength(text: string): number {

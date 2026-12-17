@@ -9,7 +9,6 @@ import {
   BookOpenIcon,
   BrainIcon,
   HistoryIcon,
-  MessageSquareIcon,
   MoreHorizontalIcon,
   ReceiptTextIcon,
   SettingsIcon,
@@ -30,26 +29,19 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { useAnimation } from "@/hooks/use-animation"
 import { effectiveModel, useAgent } from "@/components/agents/use-workspace"
 import { displayName } from "@/lib/agents"
-import type { ConversationSummary } from "@/lib/api/types"
 import { usePanel, useSessionStore, type PanelKind } from "@/stores/session-store"
 import { useTRPC } from "@/trpc/client"
 
 /** Which conversation is open: a saved one, or a new one (its id picked here; its first message creates it). */
 type Open = { id: string; isNew: boolean }
 
-/** Chats listed under History. */
-const HISTORY = 20
 /** Roomier rows than the default menu's. */
 const ITEM = "gap-2.5 px-2.5 py-2"
 
@@ -110,14 +102,8 @@ export function AgentChat({
   )
 
   const newChat = () => setPicked({ id: crypto.randomUUID(), isNew: true })
-  const switchTo = (c: ConversationSummary) => {
-    // Always the saved messages, not a copy cached earlier in this visit.
-    void queryClient.invalidateQueries(trpc.conversations.get.queryFilter({ ...ids, conversationId: c.id }))
-    setPicked({ id: c.id, isNew: false })
-  }
   // Saved once its first reply is (a chat started here too).
   const saved = !!open && !!list.data?.some((c) => c.id === open.id)
-  const history = (list.data ?? []).slice(0, HISTORY)
 
   const loading = !open || (!open.isNew && conversation.isPending)
 
@@ -126,6 +112,7 @@ export function AgentChat({
   // This agent's own panel: each agent keeps theirs.
   const panel = usePanel(agentId, pane, side || splitting)
   const memoryShown = panel === "memory"
+  const historyShown = panel === "history"
   const playbooksShown = panel === "playbooks"
   const ordersShown = panel === "orders"
   const positionsShown = panel === "positions"
@@ -133,7 +120,7 @@ export function AgentChat({
   const betsShown = panel === "bets"
   const setPanel = useSessionStore((s) => s.setPanel)
   const toggle = (kind: PanelKind) => setPanel(agentId, pane, panel === kind ? null : kind)
-  // What "/new", "/orders", "/playbooks" and "/memory" do: open it (not toggle: it was asked for).
+  // What "/new", "/orders", "/playbooks", "/memory" and "/history" do: open it (not toggle: it was asked for).
   const slashActions = {
     newChat,
     showOrders: () => setPanel(agentId, pane, "orders"),
@@ -142,6 +129,7 @@ export function AgentChat({
     showBets: () => setPanel(agentId, pane, "bets"),
     showPlaybooks: () => setPanel(agentId, pane, "playbooks"),
     showMemory: () => setPanel(agentId, pane, "memory"),
+    showHistory: () => setPanel(agentId, pane, "history"),
   }
   // What a card in the chat opens beside it (an idea card's strategies).
   const openPanel = React.useCallback((kind: PanelKind) => setPanel(agentId, pane, kind), [setPanel, agentId, pane])
@@ -150,10 +138,17 @@ export function AgentChat({
   const [handled, setHandled] = React.useState(openRequest?.n ?? 0)
   if (openRequest && openRequest.pane === pane && openRequest.n !== handled) {
     setHandled(openRequest.n)
-    setPicked({ id: openRequest.conversationId, isNew: false })
+    setPicked({ id: openRequest.conversationId, isNew: !!openRequest.isNew })
   }
+  // Which chat is open here, for the history panel to mark.
+  const setOpenChat = useSessionStore((s) => s.setOpenChat)
+  const openId = open?.id ?? null
   React.useEffect(() => {
-    if (!openRequest || openRequest.pane !== pane) return
+    setOpenChat(pane, openId)
+  }, [setOpenChat, pane, openId])
+  React.useEffect(() => () => setOpenChat(pane, null), [setOpenChat, pane])
+  React.useEffect(() => {
+    if (!openRequest || openRequest.pane !== pane || openRequest.isNew) return
     // Its saved messages (reports came in since), and it in the history list.
     void queryClient.invalidateQueries(
       trpc.conversations.get.queryFilter({ ...ids, conversationId: openRequest.conversationId }),
@@ -181,6 +176,10 @@ export function AgentChat({
                   <DropdownMenuItem className={ITEM} onClick={newChat}>
                     <SquarePenIcon />
                     New chat
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className={ITEM} onClick={() => toggle("history")}>
+                    <HistoryIcon />
+                    {historyShown ? "Hide history" : "Show history"}
                   </DropdownMenuItem>
                   <DropdownMenuItem className={ITEM} onClick={() => toggle("memory")}>
                     <BrainIcon />
@@ -210,37 +209,6 @@ export function AgentChat({
                     <SettingsIcon />
                     Agent settings
                   </DropdownMenuItem>
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger className={ITEM}>
-                      <HistoryIcon />
-                      History
-                    </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent className="max-h-80 w-64 overflow-y-auto p-1.5">
-                      <DropdownMenuGroup>
-                        <DropdownMenuLabel className="px-2.5 py-1.5">Previous chats</DropdownMenuLabel>
-                        {history.length === 0 && (
-                          <p className="px-2.5 py-2 t-meta text-g-3">
-                            {list.isPending ? "Loading…" : "No chats yet."}
-                          </p>
-                        )}
-                        {history.map((c) => (
-                          <DropdownMenuItem
-                            key={c.id}
-                            onClick={() => switchTo(c)}
-                            data-current={c.id === open?.id || undefined}
-                            className={`${ITEM} data-current:bg-accent`}
-                          >
-                            <MessageSquareIcon />
-                            <span className="min-w-0 flex-1 truncate">{c.title ?? "Untitled chat"}</span>
-                            {c.unread && c.id !== open?.id && (
-                              <span aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-primary" />
-                            )}
-                            <span className="shrink-0 t-meta text-g-4">{when(c.lastMessageAt)}</span>
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuGroup>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
                 </DropdownMenuGroup>
                 {saved && open && (
                   <>
@@ -294,15 +262,6 @@ export function AgentChat({
       )}
     </div>
   )
-}
-
-const dayFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" })
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" })
-
-/** When a chat was last active: the time today, else the day. */
-function when(iso: string): string {
-  const date = new Date(iso)
-  return date.toDateString() === new Date().toDateString() ? timeFormat.format(date) : dayFormat.format(date)
 }
 
 export function ConversationHeader({

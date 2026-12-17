@@ -62,16 +62,20 @@ interface SessionState {
   memoryPane: SplitPane | null
   /** Opens that panel beside an agent's chat (in that pane), or closes it with null. */
   setPanel: (agentId: string, pane: SplitPane, kind: PanelKind | null) => void
-  /** A conversation to open in a chat (from its playbooks or orders panel); `n` tells one ask from the next. */
-  openRequest: { pane: SplitPane; conversationId: string; n: number } | null
-  openConversation: (pane: SplitPane, conversationId: string) => void
+  /** A conversation to open in a chat (from its history, playbooks or orders panel); `n` tells one ask from the next. */
+  openRequest: { pane: SplitPane; conversationId: string; isNew?: boolean; n: number } | null
+  /** Opens a saved conversation in that pane's chat, or a new one (`isNew`: its id, picked by the caller). */
+  openConversation: (pane: SplitPane, conversationId: string, isNew?: boolean) => void
+  /** The conversation each pane's chat has open now (not kept): what the history panel marks. */
+  openChats: Partial<Record<SplitPane, string>>
+  setOpenChat: (pane: SplitPane, conversationId: string | null) => void
 }
 
 /** The page's chat ("main"), or the one beside it ("side"). */
 export type SplitPane = "main" | "side"
 
 /** What the panel beside an agent's chat shows. */
-export type PanelKind = "memory" | "playbooks" | "orders" | "positions" | "strategies" | "bets"
+export type PanelKind = "memory" | "history" | "playbooks" | "orders" | "positions" | "strategies" | "bets"
 
 let restored = false
 
@@ -108,8 +112,17 @@ export const useSessionStore = create<SessionState>()(
           return { panels, memoryPane: kind ? pane : state.memoryPane === pane ? null : state.memoryPane }
         }),
       openRequest: null,
-      openConversation: (pane, conversationId) =>
-        set((state) => ({ openRequest: { pane, conversationId, n: (state.openRequest?.n ?? 0) + 1 } })),
+      openConversation: (pane, conversationId, isNew) =>
+        set((state) => ({ openRequest: { pane, conversationId, isNew, n: (state.openRequest?.n ?? 0) + 1 } })),
+      openChats: {},
+      setOpenChat: (pane, conversationId) =>
+        set((state) => {
+          if ((state.openChats[pane] ?? null) === conversationId) return state
+          const openChats = { ...state.openChats }
+          if (conversationId) openChats[pane] = conversationId
+          else delete openChats[pane]
+          return { openChats }
+        }),
       setSplitFocus: (splitFocus) => set((state) => (state.splitFocus === splitFocus ? state : { splitFocus })),
       runs: {},
       setRun: (conversationId, run) =>
