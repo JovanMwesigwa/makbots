@@ -21,6 +21,7 @@ import {
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useWorkspace } from "@/components/agents/use-workspace"
 import { PlaybookBuilder } from "@/components/apps/playbook-builder"
+import { DescribePlaybookDialog } from "@/components/apps/playbook-describe"
 import { DeliveryFields, deliveryOf, deliveryWords } from "@/components/apps/playbook-delivery"
 import { EditPlaybookDialog } from "@/components/apps/playbook-edit"
 import {
@@ -111,6 +112,8 @@ export function PlaybooksCenter({ query }: { query: string }) {
   const [opened, setOpened] = React.useState<PlaybookInfo | null>(null)
   /** The builder: open for a new playbook, or one of the user's own to change. */
   const [building, setBuilding] = React.useState<PlaybookInfo | "new" | null>(null)
+  /** "Create playbook": in words, with an agent, first; the builder from there. */
+  const [describing, setDescribing] = React.useState(false)
   const queryClient = useQueryClient()
   const catalogKey = trpc.playbooks.catalog.queryKey({ organisationId })
 
@@ -150,7 +153,7 @@ export function PlaybooksCenter({ query }: { query: string }) {
               fire, your agent decides: it can just tell you, trade on paper, or trade live within your rules.
             </p>
           </div>
-          <Button onClick={() => setBuilding("new")}>
+          <Button onClick={() => setDescribing(true)}>
             <PlusIcon data-icon="inline-start" />
             Create playbook
           </Button>
@@ -206,6 +209,15 @@ export function PlaybooksCenter({ query }: { query: string }) {
         onDeleted={() => {
           setOpened(null)
           void queryClient.invalidateQueries({ queryKey: catalogKey })
+        }}
+      />
+
+      <DescribePlaybookDialog
+        open={describing}
+        onClose={() => setDescribing(false)}
+        onBuild={() => {
+          setDescribing(false)
+          setBuilding("new")
         }}
       />
 
@@ -308,6 +320,11 @@ function valueWords(f: PlaybookField, v: unknown): string {
       return String(v || "…").toUpperCase()
     case "choice":
       return f.optionLabels?.[String(v)] ?? String(v)
+    case "tags": {
+      const tags = (v as string[]) ?? []
+      if (!tags.length) return f.blank ?? "…"
+      return tags.length < 2 ? tags[0] : `${tags.slice(0, -1).join(", ")} and ${tags[tags.length - 1]}`
+    }
     case "choices": {
       const list = ((v as string[]) ?? []).map((o) => f.optionLabels?.[o] ?? o)
       if (list.length < 2) return list[0] ?? "…"

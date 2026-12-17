@@ -31,7 +31,9 @@ export interface PlaybookField {
     /** One of its options. */
     | 'choice'
     /** Some of its options (at least one). */
-    | 'choices';
+    | 'choices'
+    /** Tags the user types, its options suggested (none: its blank words). */
+    | 'tags';
   /** text: the most characters. */
   maxLength?: number;
   /** text: the words the sentence says when it's left empty, e.g. "the busiest markets". */
@@ -700,6 +702,10 @@ export function describe(
         return (v as string) || (f.blank ?? '');
       case 'choice':
         return f.optionLabels?.[v as string] ?? String(v);
+      case 'tags':
+        return (v as string[]).length
+          ? andList(v as string[])
+          : (f.blank ?? '');
       case 'choices':
         return andList((v as string[]).map((o) => f.optionLabels?.[o] ?? o));
       default:

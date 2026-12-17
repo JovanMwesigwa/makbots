@@ -1,6 +1,7 @@
 import { MAX_INTERVAL, type Timing } from '../schedules/schedule-timing.js';
 import type { Event } from '../integrations/predictions/prediction-markets.js';
 import {
+  andList,
   cap,
   everyOf,
   num,
@@ -917,10 +918,22 @@ const SLOTS = { morning: 8, noon: 12, evening: 18 } as const;
 type Slot = keyof typeof SLOTS;
 const SLOT_NAMES = Object.keys(SLOTS) as Slot[];
 
-/** Its categories: Hyperliquid's (crypto, stocks, commodities) and prediction markets' (PREDICTION_CATEGORIES). */
+/**
+ * Its categories, as tags: Hyperliquid's (crypto, stocks, commodities) and
+ * prediction markets' (PREDICTION_CATEGORIES). Any other tag is a topic,
+ * searched for ("AI", "elections"). None: every category.
+ */
 const PERPS_CATEGORIES = ['crypto', 'stocks', 'commodities'];
+const PREDICTION_TAGS = [
+  'crypto',
+  'commodities',
+  'sports',
+  'politics',
+  'tech',
+  'finance',
+  'weather',
+];
 const DIGEST_CATEGORIES = [
-  'any',
   'crypto',
   'stocks',
   'commodities',
@@ -929,19 +942,10 @@ const DIGEST_CATEGORIES = [
   'tech',
   'finance',
   'weather',
-] as const;
-type DigestCategory = (typeof DIGEST_CATEGORIES)[number];
-const CATEGORY_WORDS: Record<DigestCategory, string> = {
-  any: 'any',
-  crypto: 'crypto',
-  stocks: 'stocks',
-  commodities: 'commodities',
-  sports: 'sports',
-  politics: 'politics',
-  tech: 'tech',
-  finance: 'finance',
-  weather: 'weather',
-};
+];
+/** At most this many tags, each at most this long. */
+const MAX_TAGS = 5;
+const TAG_LENGTH = 30;
 const DIGEST_MARKETS = {
   both: 'perps and prediction markets',
   perps: 'perps',
@@ -965,18 +969,59 @@ function localNow(now: Date, timeZone: string) {
   };
 }
 
-/** The venues a digest reads: perps only have crypto, stocks and commodities. */
+/** Its tags split: categories a venue lists by, and topics to search for. */
+function tagsOf(s: Json) {
+  const tags = (s.categories ?? []) as string[];
+  return {
+    tags,
+    topics: tags.filter((t) => !DIGEST_CATEGORIES.includes(t)),
+    perps: tags.filter((t) => PERPS_CATEGORIES.includes(t)),
+    predictions: tags.filter((t) => PREDICTION_TAGS.includes(t)),
+  };
+}
+
+/**
+ * The venues a digest reads: perps only have crypto, stocks and
+ * commodities; prediction markets have no stocks. A topic is searched on both.
+ */
 const digestVenues = (s: Json): VenueKind[] => {
-  const category = s.category as DigestCategory;
+  const t = tagsOf(s);
+  const any = !t.tags.length;
   const perps =
     s.markets !== 'predictions' &&
-    (category === 'any' || PERPS_CATEGORIES.includes(category));
-  const predictions = s.markets !== 'perps' && category !== 'stocks';
+    (any || t.perps.length > 0 || t.topics.length > 0);
+  const predictions =
+    s.markets !== 'perps' &&
+    (any || t.predictions.length > 0 || t.topics.length > 0);
   return [
     ...(perps ? (['perps'] as const) : []),
     ...(predictions ? (['predictions'] as const) : []),
   ];
 };
+
+/** Tags as given: trimmed, lower case, no repeats. */
+function tagList(value: unknown): string[] {
+  const raw = value === undefined ? [] : value;
+  const list = typeof raw === 'string' ? raw.split(',') : raw;
+  if (!Array.isArray(list) || list.some((t) => typeof t !== 'string'))
+    throw new SettingsProblem(
+      'Categories must be words, like crypto or sports.',
+    );
+  const tags = [
+    ...new Set(
+      (list as string[])
+        .map((t) => t.trim().replace(/\s+/g, ' ').toLowerCase())
+        .filter((t) => t && t !== 'any'),
+    ),
+  ];
+  if (tags.length > MAX_TAGS)
+    throw new SettingsProblem(`Pick up to ${MAX_TAGS} categories.`);
+  if (tags.some((t) => t.length > TAG_LENGTH))
+    throw new SettingsProblem(
+      `Keep each category under ${TAG_LENGTH} characters.`,
+    );
+  return tags;
+}
 
 const opportunityDigest: TradingTemplate = {
   key: 'opportunity_digest',
@@ -984,9 +1029,9 @@ const opportunityDigest: TradingTemplate = {
   category: 'trade',
   risk: 'low',
   summary:
-    'The best trade opportunities in the markets you pick, every morning, noon or evening.',
+    'The best trade opportunities in the categories you pick, every morning, noon or evening.',
   sentence:
-    'Every {times}, send me the best {category} trade opportunities on {markets}.',
+    'Every {times}, send me the best trade opportunities in {categories} on {markets}.',
   fields: [
     {
       key: 'times',
@@ -1001,12 +1046,14 @@ const opportunityDigest: TradingTemplate = {
       default: ['morning'],
     },
     {
-      key: 'category',
-      label: 'the category',
-      kind: 'choice',
+      key: 'categories',
+      label: 'the categories',
+      kind: 'tags',
       options: DIGEST_CATEGORIES,
-      optionLabels: CATEGORY_WORDS,
-      default: 'any',
+      maxItems: MAX_TAGS,
+      maxLength: TAG_LENGTH,
+      blank: 'every category',
+      default: [],
     },
     {
       key: 'markets',
@@ -1020,7 +1067,7 @@ const opportunityDigest: TradingTemplate = {
   flow: {
     when: 'Every morning, noon or evening, as you pick',
     check: 'Nothing: it always goes at those times',
-    act: 'Your agent picks the best setups and markets to watch, shown as cards you can trade from with one tap',
+    act: 'Your agent picks the best setups and markets to watch in your categories, shown as cards you can trade from with one tap',
     after: 'Again at the next time you picked',
   },
   limits: [
@@ -1037,26 +1084,23 @@ const opportunityDigest: TradingTemplate = {
       times.some((t) => !SLOT_NAMES.includes(t as Slot))
     )
       throw new SettingsProblem('Pick morning, noon or evening, or a few.');
-    const category = input.category ?? 'any';
-    if (!DIGEST_CATEGORIES.includes(category as DigestCategory))
-      throw new SettingsProblem(
-        `Pick a category: ${DIGEST_CATEGORIES.join(', ')}.`,
-      );
+    // "category" was one tag, before there could be several.
+    const categories = tagList(input.categories ?? input.category);
     const markets = input.markets ?? 'both';
     if (!(typeof markets === 'string' && markets in DIGEST_MARKETS))
       throw new SettingsProblem('Pick perps, prediction markets, or both.');
     const settings = {
       // In the day's order, whatever order they were picked in.
       times: SLOT_NAMES.filter((t) => times.includes(t)),
-      category,
+      categories,
       markets,
       timeZone: zoneOf(input),
     };
     if (!digestVenues(settings).length)
       throw new SettingsProblem(
         markets === 'perps'
-          ? `Perps have crypto, stocks and commodities, not ${category as string}: pick one of those, or add prediction markets.`
-          : 'Prediction markets have no stocks category: pick finance, or add perps.',
+          ? `Perps have crypto, stocks and commodities, not ${andList(categories)}: add one of those, or prediction markets.`
+          : 'Prediction markets have no stocks category: add finance, or perps.',
       );
     return settings;
   },
@@ -1067,10 +1111,12 @@ const opportunityDigest: TradingTemplate = {
   run: () => {
     throw new Error('Trading playbooks run through their check');
   },
-  nameOf: (s) =>
-    s.category === 'any'
-      ? 'Opportunity digest'
-      : `Opportunity digest · ${cap(s.category as string)}`,
+  nameOf: (s) => {
+    const tags = (s.categories ?? []) as string[];
+    return tags.length
+      ? `Opportunity digest · ${tags.map(cap).join(', ')}`
+      : 'Opportunity digest';
+  },
   trading: {
     venue: 'both',
     venues: digestVenues,
@@ -1083,7 +1129,8 @@ const opportunityDigest: TradingTemplate = {
         (t) => SLOTS[t] === hour && !sent.includes(`${date} ${t}`),
       );
       if (!slot) return Promise.resolve({ state, signal: null });
-      const what = CATEGORY_WORDS[settings.category as DigestCategory];
+      const tags = (settings.categories ?? []) as string[];
+      const what = tags.length ? andList(tags) : 'every category';
       return Promise.resolve({
         // The last few, so each time goes once a day.
         state: { sent: [...sent, `${date} ${slot}`].slice(-9) },
@@ -1095,33 +1142,40 @@ const opportunityDigest: TradingTemplate = {
               value:
                 DIGEST_MARKETS[settings.markets as keyof typeof DIGEST_MARKETS],
             },
-            { label: 'Category', value: what },
+            { label: 'Categories', value: what },
           ],
-          facts: [
-            `The ${slot} digest of ${what === 'any' ? '' : `${what} `}trade opportunities.`,
-          ],
+          facts: [`The ${slot} digest of trade opportunities in ${what}.`],
         },
       });
     },
     job(s) {
-      const category = s.category as DigestCategory;
+      const t = tagsOf(s);
       const venues = digestVenues(s);
+      const quoted = (list: string[]) => andList(list.map((x) => `"${x}"`));
       const steps: string[] = [];
-      if (venues.includes('perps'))
-        steps.push(
-          category === 'any'
-            ? 'hyperliquid_opportunities for the whole market'
-            : category === 'crypto'
+      if (venues.includes('perps')) {
+        if (!t.tags.length)
+          steps.push('hyperliquid_opportunities for the whole market');
+        for (const c of t.perps)
+          steps.push(
+            c === 'crypto'
               ? 'hyperliquid_opportunities for the busiest crypto markets'
-              : `hyperliquid_markets to find the ${category} markets, then hyperliquid_opportunities with the busiest few of them`,
-        );
-      if (venues.includes('predictions'))
-        steps.push(
-          category === 'any'
-            ? 'prediction_opportunities with no category'
-            : `prediction_opportunities in the "${category}" category`,
-        );
-      return `Send me the trade opportunities worth a look now, as cards: ${steps.join(', and ')}. Then, in two or three lines, what stands out and why. Don't trade: I start what I like from the cards. Never promise any will work.`;
+              : `hyperliquid_markets to find the ${c} markets, then hyperliquid_opportunities with the busiest few`,
+          );
+        if (t.topics.length)
+          steps.push(
+            `hyperliquid_markets to find markets about ${quoted(t.topics)}, and hyperliquid_opportunities with any there are`,
+          );
+      }
+      if (venues.includes('predictions')) {
+        if (!t.tags.length)
+          steps.push('prediction_opportunities with no category');
+        for (const c of t.predictions)
+          steps.push(`prediction_opportunities in the "${c}" category`);
+        for (const topic of t.topics)
+          steps.push(`prediction_opportunities about "${topic}"`);
+      }
+      return `Send me the trade opportunities worth a look now, as cards: ${steps.join('; ')}. Skip a search that finds nothing, without saying much about it. Then, in two or three lines, what stands out and why. Don't trade: I start what I like from the cards. Never promise any will work.`;
     },
   },
 };

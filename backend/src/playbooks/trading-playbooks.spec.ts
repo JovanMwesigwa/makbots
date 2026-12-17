@@ -251,25 +251,32 @@ describe('opportunity digest', () => {
   it('says when and what, in words', () => {
     const s = t.settle({
       times: ['evening', 'morning'],
-      category: 'sports',
+      categories: ['Sports', ' politics ', 'sports'],
       markets: 'predictions',
       timeZone: 'Africa/Kampala',
     });
     expect(s.times).toEqual(['morning', 'evening']);
     expect(sentence(t, s)).toBe(
-      'Every morning (8:00) and evening (18:00), send me the best sports trade opportunities on prediction markets.',
+      'Every morning (8:00) and evening (18:00), send me the best trade opportunities in sports and politics on prediction markets.',
     );
-    expect(t.nameOf!(s)).toBe('Opportunity digest · Sports');
+    expect(s.categories).toEqual(['sports', 'politics']);
+    expect(t.nameOf!(s)).toBe('Opportunity digest · Sports, Politics');
+    expect(sentence(t, t.settle({}))).toContain('in every category on');
   });
 
   it("refuses categories a market doesn't have", () => {
-    expect(() => t.settle({ category: 'sports', markets: 'perps' })).toThrow(
-      /Perps have crypto, stocks and commodities/,
-    );
     expect(() =>
-      t.settle({ category: 'stocks', markets: 'predictions' }),
+      t.settle({ categories: ['sports', 'weather'], markets: 'perps' }),
+    ).toThrow(/Perps have crypto, stocks and commodities/);
+    expect(() =>
+      t.settle({ categories: ['stocks'], markets: 'predictions' }),
     ).toThrow(/no stocks category/);
     expect(() => t.settle({ times: [] })).toThrow(SettingsProblem);
+    expect(() =>
+      t.settle({ categories: ['a', 'b', 'c', 'd', 'e', 'f'] }),
+    ).toThrow(/up to 5/);
+    // The old single category still reads.
+    expect(t.settle({ category: 'crypto' }).categories).toEqual(['crypto']);
   });
 
   it('goes once at each time picked, in the user’s time zone', async () => {
@@ -303,7 +310,7 @@ describe('opportunity digest', () => {
   });
 
   it('asks for cards from the markets picked, and never trades', async () => {
-    const both = t.settle({ category: 'crypto' });
+    const both = t.settle({ categories: ['crypto', 'AI'] });
     const job = t.trading.job(both, 'inform', {
       headline: 'x',
       lines: [],
@@ -314,7 +321,9 @@ describe('opportunity digest', () => {
     );
     expect(job).toContain('prediction_opportunities in the "crypto" category');
     expect(job).toContain("Don't trade");
-    const sports = t.settle({ category: 'sports' });
+    expect(job).toContain('hyperliquid_markets to find markets about "ai"');
+    expect(job).toContain('prediction_opportunities about "ai"');
+    const sports = t.settle({ categories: ['sports'] });
     expect(t.trading.venues!(sports)).toEqual(['predictions']);
   });
 });

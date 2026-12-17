@@ -521,7 +521,7 @@ export interface PlaybookField {
   key: string
   label: string
   /** market: a Hyperliquid market ("BTC"); text: a few words (a topic, a list of markets), maybe empty. */
-  kind: "usd" | "percent" | "token" | "tokens" | "weekday" | "time" | "interval" | "market" | "text" | "choice" | "choices"
+  kind: "usd" | "percent" | "token" | "tokens" | "weekday" | "time" | "interval" | "market" | "text" | "choice" | "choices" | "tags"
   min?: number
   /** text: the most characters. */
   maxLength?: number

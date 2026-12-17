@@ -28,7 +28,7 @@ type Settings = {
   topic?: string;
   movePoints?: number;
   times?: string[];
-  category?: string;
+  categories?: string[];
 };
 type Mode = 'inform' | 'practice' | 'live';
 type Step = { app: string; instruction: string };
@@ -116,21 +116,12 @@ const SETTINGS: Record<keyof Settings, ToolProp> = {
     items: { type: 'string', maxLength: 8 },
     maxItems: 3,
   },
-  category: {
-    type: 'string',
+  categories: {
+    type: 'array',
     description:
-      'opportunity_digest: the category. Perps have crypto, stocks and commodities; prediction markets have crypto, commodities, sports, politics, tech, finance and weather',
-    enum: [
-      'any',
-      'crypto',
-      'stocks',
-      'commodities',
-      'sports',
-      'politics',
-      'tech',
-      'finance',
-      'weather',
-    ],
+      'opportunity_digest: up to five categories, as tags: crypto, stocks, commodities (perps and prediction markets), sports, politics, tech, finance, weather (prediction markets), or any topic, e.g. "AI"; [] for every category',
+    items: { type: 'string', maxLength: 30 },
+    maxItems: 5,
   },
 };
 
@@ -234,7 +225,7 @@ export class PlaybookTools {
   @AgentFunction({
     name: 'playbook_catalog',
     description:
-      'The playbooks there are: ready-made strategies (a weekly buy, a safety net that sells on a big drop, a morning price brief, a price check every few minutes) that run on their own once started, and trading playbooks (category "trade", venue perps, predictions or both: an opportunity digest every morning, noon or evening in a category the user picks, a trend rider, a funding harvester, a big-move watcher, a daily perps desk, an odds mover, a value hunter, markets closing soon, a daily odds desk): code watches for their trigger, then you read the markets and decide, in their mode (inform, practice on paper, or live). Each has a key, its modes, what it does, its fill-in sentence and its fields with their defaults and limits. The user\'s own playbooks (keys "custom:…") come last; they have no fields, and start as they are. Also the apps the user can have used after each report ("apps"). Call it when the user wants something run for them regularly around crypto prices or buying, before playbook_start or playbook_create.',
+      'The playbooks there are: ready-made strategies (a weekly buy, a safety net that sells on a big drop, a morning price brief, a price check every few minutes) that run on their own once started, and trading playbooks (category "trade", venue perps, predictions or both: an opportunity digest every morning, noon or evening in the categories the user picks, a trend rider, a funding harvester, a big-move watcher, a daily perps desk, an odds mover, a value hunter, markets closing soon, a daily odds desk): code watches for their trigger, then you read the markets and decide, in their mode (inform, practice on paper, or live). Each has a key, its modes, what it does, its fill-in sentence and its fields with their defaults and limits. The user\'s own playbooks (keys "custom:…") come last; they have no fields, and start as they are. Also the apps the user can have used after each report ("apps"). Call it when the user wants something run for them regularly around crypto prices or buying, before playbook_start or playbook_create.',
     inputSchema: objectSchema<Record<string, never>>({}, []),
   })
   async catalog() {

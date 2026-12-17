@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { EyeIcon, FlaskConicalIcon, ZapIcon } from "lucide-react"
+import { EyeIcon, FlaskConicalIcon, PlusIcon, XIcon, ZapIcon } from "lucide-react"
 
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
@@ -189,6 +189,106 @@ export function TimeField({
   onChange: (value: string) => void
 }) {
   return <TimePicker id={id} label={label} value={value} onChange={onChange} />
+}
+
+/**
+ * Tags the user types (Enter or a comma adds one, Backspace on an empty
+ * box takes the last off), with its suggestions to tap. None: its blank words.
+ */
+export function TagInput({
+  id,
+  label,
+  value,
+  suggestions,
+  max,
+  maxLength,
+  placeholder,
+  onChange,
+}: {
+  id?: string
+  label: string
+  value: string[]
+  suggestions: readonly string[]
+  max?: number
+  maxLength?: number
+  placeholder?: string
+  onChange: (value: string[]) => void
+}) {
+  const [text, setText] = React.useState("")
+  const full = max !== undefined && value.length >= max
+  /** Adds what was typed or pasted: one tag, or several split by commas. */
+  const add = (raw: string) => {
+    const next = [...value]
+    for (const part of raw.split(",")) {
+      const tag = part.trim().replace(/\s+/g, " ").toLowerCase()
+      if (tag && !next.includes(tag) && (max === undefined || next.length < max)) next.push(tag)
+    }
+    if (next.length !== value.length) onChange(next)
+    setText("")
+  }
+  const left = suggestions.filter((s) => !value.includes(s))
+  return (
+    <div className="flex w-full flex-col gap-2">
+      <div className="flex min-h-9 w-full flex-wrap items-center gap-1 rounded-lg border border-input bg-transparent px-1.5 py-1 focus-within:ring-2 focus-within:ring-ring/50">
+        {value.map((tag) => (
+          <span
+            key={tag}
+            className="inline-flex h-6 items-center gap-0.5 rounded-md bg-primary/8 pr-0.5 pl-2 t-label text-primary"
+          >
+            {tag}
+            <button
+              type="button"
+              aria-label={`Remove ${tag}`}
+              onClick={() => onChange(value.filter((t) => t !== tag))}
+              className="flex size-5 items-center justify-center rounded hover:bg-primary/10"
+            >
+              <XIcon className="size-3" />
+            </button>
+          </span>
+        ))}
+        <input
+          id={id}
+          aria-label={label}
+          value={text}
+          disabled={full}
+          maxLength={maxLength}
+          placeholder={full ? "" : value.length ? "Add another" : placeholder}
+          spellCheck={false}
+          onChange={(e) => {
+            const typed = e.target.value
+            if (!typed.includes(",")) return setText(typed)
+            // What's after the last comma stays in the box, still being typed.
+            const cut = typed.lastIndexOf(",")
+            add(typed.slice(0, cut))
+            setText(typed.slice(cut + 1).trimStart())
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault()
+              add(text)
+            } else if (e.key === "Backspace" && !text && value.length) onChange(value.slice(0, -1))
+          }}
+          onBlur={() => text && add(text)}
+          className="h-6 min-w-20 flex-1 bg-transparent px-1 t-side text-g-1 outline-none placeholder:text-g-3"
+        />
+      </div>
+      {left.length > 0 && !full && (
+        <div className="flex flex-wrap gap-1 sm:justify-end">
+          {left.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => add(s)}
+              className="inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 t-meta text-g-3 ring-1 ring-border ring-inset transition-colors hover:bg-(--g-hover) hover:text-g-1"
+            >
+              <PlusIcon className="size-3" />
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 /** Several to pick (days, tokens): each a small toggle. */
@@ -381,6 +481,19 @@ export function FieldControl({
     case "tokens":
     case "choices":
       return <ToggleChips label={label} value={(value as string[]) ?? []} options={options} onChange={onChange} />
+    case "tags":
+      return (
+        <TagInput
+          id={id}
+          label={label}
+          value={(value as string[]) ?? []}
+          suggestions={(field.options ?? []).map(String)}
+          max={field.maxItems}
+          maxLength={field.maxLength}
+          placeholder={field.blank ? `Type or pick · empty: ${field.blank}` : "Type or pick"}
+          onChange={onChange}
+        />
+      )
     case "choice":
       return <SelectField id={id} label={label} value={value as string} options={options} onChange={onChange} />
     case "market":

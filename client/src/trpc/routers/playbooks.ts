@@ -6,7 +6,7 @@ import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 
 const ids = { organisationId: z.uuid(), id: z.uuid() }
 /** The fill-in sentence's values: checked by the backend against the playbook. */
-const settings = z.record(z.string(), z.union([z.string().max(120), z.number(), z.array(z.string().max(16)).max(10)]))
+const settings = z.record(z.string(), z.union([z.string().max(120), z.number(), z.array(z.string().max(30)).max(10)]))
 
 const token = z.enum(["ETH", "BTC", "SOL"])
 /** After each report: the steps, each an app of the user's and what to do with it. */

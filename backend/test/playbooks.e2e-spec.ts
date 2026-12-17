@@ -898,7 +898,7 @@ describe('Playbooks (e2e)', () => {
         template: 'opportunity_digest',
         settings: {
           times: ['morning', 'evening'],
-          category: 'sports',
+          categories: ['sports'],
           markets: 'both',
           timeZone: 'UTC',
         },
@@ -910,7 +910,7 @@ describe('Playbooks (e2e)', () => {
       modes: ['inform'],
       venue: 'both',
       sentence:
-        'Every morning (8:00) and evening (18:00), send me the best sports trade opportunities on perps and prediction markets.',
+        'Every morning (8:00) and evening (18:00), send me the best trade opportunities in sports on perps and prediction markets.',
     });
     // Sports have no perps: its chat gets prediction markets only.
     const row = await prisma.playbook.findUniqueOrThrow({

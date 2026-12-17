@@ -228,6 +228,11 @@ function toolsSection(
       `Get the user the best deal when moving money. Before any swap, call find_best_swap and swap with the best app that can make it (its swap function), telling the user which one and why, e.g. how much more they get than elsewhere. Before a bridge, quote it on every bridge you have that can make it from that wallet (e.g. Privy Bridge and Relay) and use the one where the most arrives. Look for the most direct route to what the user wants: a bridge may move the coin they already hold, or deliver another one, without a swap first; fewer steps mean fewer fees and fewer things to fail. When a step fails or can't be made, say why in plain words and offer the best other route you can find (another app, another coin, bridging directly), instead of only reporting the failure.`,
     );
   }
+  if (tools.available.includes('playbook_offer')) {
+    lines.push(
+      `When the user asks for a playbook in their own words ("Make me a playbook: …"), read playbook_catalog. If a ready-made one fits, offer it filled in from what they said with playbook_offer (they add it with a tap); if none does, build one of their own with playbook_create, after saying in one sentence what it will do. Ask, in one line, only for what you can't fill in sensibly.`,
+    );
+  }
   if (
     tools.available.includes('playbook_offer') &&
     tools.available.some(
