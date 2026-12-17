@@ -17,6 +17,8 @@
     "bindings": [{ "name": "API", "class_name": "Api" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Api"] }],
+  // This Worker's version id, passed to the API as DEPLOY_VERSION (see src/index.ts).
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
     "ALTANA_APP_CODE": "makbots",
     // The web app (../client), and this API's own address for Telegram's webhooks.

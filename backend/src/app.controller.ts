@@ -11,4 +11,11 @@ export class AppController {
   getHello(): string {
     return this.appService.getHello();
   }
+
+  /** The deployed version (the API Worker's version id): a deploy waits for it before syncing Inngest. */
+  @Get('version')
+  @Public()
+  version(): { version: string | null } {
+    return { version: process.env.DEPLOY_VERSION ?? null };
+  }
 }

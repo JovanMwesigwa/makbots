@@ -57,7 +57,12 @@ export class Api extends Container {
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     super(ctx, env)
     const settings = env as unknown as Settings
-    this.envVars = Object.fromEntries(SETTINGS.flatMap((key) => (settings[key] ? [[key, settings[key]]] : [])))
+    this.envVars = {
+      ...Object.fromEntries(SETTINGS.flatMap((key) => (settings[key] ? [[key, settings[key]]] : []))),
+      // Changes with every deploy, so a container still on the last image is
+      // restarted (see refresh), and /version tells the deploy when it's live.
+      DEPLOY_VERSION: env.CF_VERSION_METADATA.id,
+    }
   }
 
   /** Checked once per version of this Worker (a changed secret makes a new one). */
@@ -69,9 +74,10 @@ export class Api extends Container {
 
   /**
    * A container reads its settings only when it starts, so one already
-   * running keeps a secret's old value after `wrangler secret put`. Stops
-   * it when it started with other settings (or before this check existed):
-   * the next request starts it again with the current ones.
+   * running keeps a secret's old value after `wrangler secret put`, and
+   * the last deploy's image. Stops it when it started with other settings
+   * (a new secret, or a new deploy: DEPLOY_VERSION) or before this check
+   * existed: the next request starts it again with the current ones.
    */
   async refresh(): Promise<void> {
     if (this.checked) return
