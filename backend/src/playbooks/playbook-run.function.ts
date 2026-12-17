@@ -16,6 +16,8 @@ import { PlaybooksService } from './playbooks.service.js';
 @Injectable()
 export class PlaybookRunFunction {
   readonly fn;
+  /** Every 15 minutes: playbooks whose runs stopped coming start again. */
+  readonly sweep;
 
   constructor(playbooks: PlaybooksService) {
     this.fn = inngest.createFunction(
@@ -38,6 +40,19 @@ export class PlaybookRunFunction {
         if (next) await step.run('plan-next', () => playbooks.plan(next));
         return { next: next?.at ?? null };
       },
+    );
+
+    this.sweep = inngest.createFunction(
+      {
+        id: 'playbook-sweep',
+        name: 'Playbook sweep',
+        triggers: [{ cron: '*/15 * * * *' }],
+        concurrency: { limit: 1 },
+        retries: 1,
+      },
+      async ({ step }) => ({
+        restarted: await step.run('sweep', () => playbooks.sweep()),
+      }),
     );
   }
 }
