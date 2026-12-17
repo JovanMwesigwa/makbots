@@ -122,7 +122,7 @@ function refusal(error: unknown): Error {
   const text = error instanceof Error ? error.message : String(error);
   if (/insufficient.?balance|not enough balance|allowance/i.test(text))
     return new ToolInputError(
-      "The Polymarket account doesn't hold enough pUSD for that. The user can add funds (polymarket_deposit).",
+      "The Polymarket account doesn't hold enough pUSD for that. The user can add funds (prediction_deposit).",
     );
   if (/restricted|geoblock|region|not available in your/i.test(text))
     return new ToolInputError(

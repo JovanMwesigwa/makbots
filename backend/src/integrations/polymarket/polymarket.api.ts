@@ -1,27 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import { IntegrationApiError, ToolInputError } from '../integration-tools.js';
 import type {
-  BookLevel,
-  GammaEvent,
-  GammaMarket,
-} from './polymarket-markets.js';
+  HistoryRange,
+  OrderBook,
+  PricePoint,
+} from '../predictions/prediction-venue.js';
+import type { GammaEvent, GammaMarket } from './polymarket-markets.js';
 
 const GAMMA = 'https://gamma-api.polymarket.com';
 const CLOB = 'https://clob.polymarket.com';
 const DATA = 'https://data-api.polymarket.com';
-
-export interface OrderBook {
-  bids: BookLevel[];
-  asks: BookLevel[];
-}
-
-export interface PricePoint {
-  /** Unix seconds. */
-  timestamp: number;
-  price: number;
-}
-
-export type HistoryRange = '1d' | '1w' | '1m' | 'max';
 
 /** Bucket sizes per range: about 100–150 points each (Polymarket's floors: 300 s for 1w, 600 s for 1m and max). */
 const BUCKET: Record<HistoryRange, number> = {
@@ -86,7 +74,7 @@ export class PolymarketApi {
   async market(id: string): Promise<GammaMarket> {
     if (!/^\d{1,12}$/.test(id))
       throw new ToolInputError(
-        'A Polymarket market id is a number, as polymarket_search gives it.',
+        'A Polymarket market id is a number, as prediction_search gives it.',
       );
     return this.get<GammaMarket>(`${GAMMA}/markets/${id}`);
   }

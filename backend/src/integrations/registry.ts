@@ -13,6 +13,7 @@ import { JUPITER } from './jupiter/jupiter.integration.js';
 import { ZEROX } from './zerox/zerox.integration.js';
 import { COW } from './cow/cow.integration.js';
 import { HYPERLIQUID } from './hyperliquid/hyperliquid.integration.js';
+import { LIMITLESS } from './limitless/limitless.integration.js';
 import { POLYMARKET } from './polymarket/polymarket.integration.js';
 import { GOOGLE_CALENDAR } from './google-calendar/google-calendar.integration.js';
 import { toolsOf, type Integration } from './integration.js';
@@ -44,6 +45,7 @@ export const INTEGRATIONS: readonly Integration[] = [
   HYPERLIQUID,
   // Prediction markets, read-only and on paper.
   POLYMARKET,
+  LIMITLESS,
 ];
 
 export const INTEGRATION_KEYS = INTEGRATIONS.map((i) => i.key);

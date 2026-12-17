@@ -1215,7 +1215,7 @@ function groupParts(parts: Part[]): PartGroup[] {
 }
 
 /** Each kind of tool's icon, the same in the tool list and on approvals. */
-function toolIcon(name: string): React.ReactNode {
+function toolIcon(name: string, venue?: string): React.ReactNode {
   if (name === "calendar_create_event" || name === "calendar_offer_times") return <CalendarPlusIcon />;
   if (name === "calendar_update_event") return <CalendarSyncIcon />;
   if (name === "calendar_delete_event") return <CalendarX2Icon />;
@@ -1241,6 +1241,8 @@ function toolIcon(name: string): React.ReactNode {
   if (name.startsWith("cow_")) return <AppMark appKey="cow" className="size-4" />;
   if (name.startsWith("hyperliquid_")) return <AppMark appKey="hyperliquid" className="size-4" />;
   if (name.startsWith("polymarket_")) return <AppMark appKey="polymarket" className="size-4" />;
+  // Shared by every prediction venue: its venue's mark, or the bets mark across several.
+  if (name.startsWith("prediction_")) return <AppMark appKey={venue ?? "prediction_bets"} className="size-4" />;
   if (name === "find_best_swap") return <ArrowLeftRightIcon />;
   if (name.startsWith("wallet_")) return <WalletIcon />;
   if (name === "remember") return <BookmarkIcon />;
@@ -1384,6 +1386,12 @@ function resultOf(tool: string, output: unknown): { result?: string; error?: str
   return {};
 }
 
+/** A prediction tool's venue ("limitless"), from its input or answer. */
+const venueOf = (value: unknown): string | undefined => {
+  const venue = (value as { venue?: unknown } | null | undefined)?.venue;
+  return typeof venue === "string" ? venue : undefined;
+};
+
 /**
  * A tool call as the chat shows it: what it did, about what, and how it
  * went, in plain words. Never its raw input or output: that's for the
@@ -1402,7 +1410,7 @@ function toolCall(part: ToolPart): ToolCallItem {
     state: part.state,
     result,
     error: part.state === "output-error" ? "Couldn't do it" : error,
-    icon: toolIcon(tool),
+    icon: toolIcon(tool, venueOf(part.input) ?? venueOf(part.output)),
   };
 }
 
@@ -1487,7 +1495,7 @@ function approvalCall(
     // Things the agent may do without asking (not what can't be undone, which is held to allow).
     canAlwaysAllow:
       approval.status === "pending" && approval.routine === true && !IRREVERSIBLE.has(tool),
-    icon: toolIcon(tool),
+    icon: toolIcon(tool, venueOf(approval.input)),
     requester,
     // Teammates who have the access: the task can go to them instead.
     alternatives: (

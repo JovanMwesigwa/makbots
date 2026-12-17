@@ -939,6 +939,9 @@ export interface PredictionTeam {
 }
 
 export interface PredictionEvent {
+  /** Its venue's key and name; missing on Polymarket's older cards. */
+  venue?: string
+  venueName?: string
   id: string
   slug: string | null
   title: string
@@ -954,8 +957,19 @@ export interface PredictionEvent {
 }
 
 /** A (paper) position on a prediction market, with its value now while open. */
+/** A prediction venue (Polymarket, Limitless…), and whether it takes live bets. */
+export interface PredictionVenue {
+  key: string
+  name: string
+  live: boolean
+  categories: string[]
+}
+
 export interface PredictionPosition {
   id: string
+  /** Its venue's key ("polymarket", "limitless") and name. */
+  venue: string
+  venueName: string
   /** The agent it's for: who placed it, or whose card it was placed from. */
   agentId: string
   marketId: string

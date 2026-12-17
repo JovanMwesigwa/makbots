@@ -45,7 +45,7 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
   },
   {
     usage: '/opportunities predictions [category or topic] [how many]',
-    does: 'a brief of the prediction markets worth a look today on Polymarket (polymarket_opportunities: a category (sports, crypto, politics, tech, commodities or weather) is category, any other words are the topic (query); 5 unless a number from 1 to 10 is given), shown as cards with why each was picked. Then two or three sentences: which stands out and why, with odds as "the market gives it 62%", never as facts.',
+    does: 'a brief of the prediction markets worth a look today on every prediction venue the agent has (Polymarket, Limitless), or the one named (venue) (prediction_opportunities: a category (sports, crypto, politics, finance, tech, commodities or weather) is category, any other words are the topic (query); 5 unless a number from 1 to 10 is given), shown as cards with why each was picked. Then two or three sentences: which stands out and why, with odds as "the market gives it 62%", never as facts.',
   },
   {
     usage: '/opportunities [perps] [market…] [1h|4h|1d]',
@@ -75,11 +75,11 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
   },
   {
     usage: '/odds [category] [how many] [topic]',
-    does: 'show prediction markets on Polymarket as cards the user can bet on from (polymarket_search). A category (sports, crypto, politics, tech, commodities or weather) lists the most traded today in it (category), a number from 1 to 10 is how many (limit: 10 when a category is given without one), any other words are the topic (query); nothing: the most traded today. Then a line or two: what the market expects and what stands out, as "the market gives it 62%", never as a fact.',
+    does: 'show prediction markets on every prediction venue the agent has (Polymarket, Limitless), or the one named (venue), as cards the user can bet on from (prediction_search). A category (sports, crypto, politics, finance, tech, commodities or weather) lists the most traded today in it (category), a number from 1 to 10 is how many (limit: 10 when a category is given without one), any other words are the topic (query); nothing: the most traded today. Then a line or two: what the market expects and what stands out, as "the market gives it 62%", never as a fact.',
   },
   {
     usage: '/trending [perps|predictions] [how many]',
-    does: 'what is trending today, as cards. "perps": the Hyperliquid markets moving most in 24 hours (hyperliquid_markets with sortBy "change" and limit). "predictions": the most traded prediction markets on Polymarket today (polymarket_search with no query, and limit). Neither: both, perps first. A number from 1 to 10 is how many of each (5 if none). Then a line or two: what stands out across them, with prediction odds as "the market gives it 62%", never as a fact. Skip a side whose app isn\'t connected, and say which app would show it.',
+    does: 'what is trending today, as cards. "perps": the Hyperliquid markets moving most in 24 hours (hyperliquid_markets with sortBy "change" and limit). "predictions": the most traded prediction markets today (prediction_search with no query, and limit). Neither: both, perps first. A number from 1 to 10 is how many of each (5 if none). Then a line or two: what stands out across them, with prediction odds as "the market gives it 62%", never as a fact. Skip a side whose app isn\'t connected, and say which app would show it.',
   },
   {
     usage: '/schedule <what> <when>',
@@ -88,12 +88,12 @@ export const SLASH_COMMANDS: { usage: string; does: string }[] = [
 ];
 
 const HYPERLIQUID = ['hyperliquid_'];
-const POLYMARKET = ['polymarket_'];
+const PREDICTIONS = ['prediction_'];
 
 /**
  * The tools a shortcut may use (by name prefix), so a "/ideas SOL" sent
  * in a chat that was about prediction markets reads Hyperliquid alone,
- * not Polymarket as well. Null: a shortcut that isn't narrowed (wallet
+ * not the prediction markets as well. Null: a shortcut that isn't narrowed (wallet
  * ones, /schedule), or not a shortcut.
  */
 export function slashToolPrefixes(text: string): string[] | null {
@@ -101,15 +101,17 @@ export function slashToolPrefixes(text: string): string[] | null {
   const has = (word: string) => args.includes(word);
   switch (command) {
     case '/odds':
-      return POLYMARKET;
+      return PREDICTIONS;
     case '/trending':
       return has('perps') && !has('predictions')
         ? HYPERLIQUID
         : has('predictions') && !has('perps')
-          ? POLYMARKET
-          : [...HYPERLIQUID, ...POLYMARKET];
+          ? PREDICTIONS
+          : [...HYPERLIQUID, ...PREDICTIONS];
     case '/opportunities':
-      return has('predictions') || has('prediction') ? POLYMARKET : HYPERLIQUID;
+      return has('predictions') || has('prediction')
+        ? PREDICTIONS
+        : HYPERLIQUID;
     case '/price':
     case '/chart':
     case '/ideas':
