@@ -6,6 +6,7 @@ import { ArrowUpRightIcon, MessageSquareIcon, ReceiptTextIcon, XIcon } from "luc
 import { useAgent } from "@/components/agents/use-workspace"
 import { TokenLogo } from "@/components/apps/crypto-logos"
 import { CancelOrderButton, ORDER_STATUS, fromNow, on, useOrders } from "@/components/apps/orders-center"
+import { FinishedGroup } from "@/components/apps/finished-group"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { displayName } from "@/lib/agents"
@@ -72,11 +73,17 @@ export function AgentOrders({ agentId, pane, onClose }: { agentId: string; pane:
               )}
             </Group>
             {closed.length > 0 && (
-              <Group label="Recent" count={closed.length}>
-                {closed.slice(0, HISTORY).map((order) => (
-                  <OrderItem key={order.id} order={order} pane={pane} organisationId={organisationId} />
-                ))}
-              </Group>
+              <FinishedGroup
+                title={`Recent · ${closed.length}`}
+                active={open.length}
+                headerClassName="px-4 py-3 t-meta text-g-3"
+              >
+                <ul className="flex flex-col divide-y divide-border/60">
+                  {closed.slice(0, HISTORY).map((order) => (
+                    <OrderItem key={order.id} order={order} pane={pane} organisationId={organisationId} />
+                  ))}
+                </ul>
+              </FinishedGroup>
             )}
           </>
         )}

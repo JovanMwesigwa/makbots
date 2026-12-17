@@ -59,7 +59,7 @@ export async function tradingScope(
   };
 }
 
-/** Tools that read: offered in every mode. */
+/** Tools that read: offered in every mode, on every venue (reading trades nothing). */
 const READ: Record<VenueKind, string[]> = {
   perps: [
     'hyperliquid_markets',
@@ -103,12 +103,17 @@ const LIVE: Record<VenueKind, string[]> = {
 /** Always kept: asking the user for access, or to connect an app. */
 const ASKING = ['request_access', 'request_connect', 'request_setup'];
 
-/** The tools a trading playbook's chat may use, of those it has. */
+/**
+ * The tools a trading playbook's chat may use, of those it has: every
+ * market to read (the user asks about any there, e.g. /opportunities
+ * perps in a prediction digest's chat), and trades only on its own venues,
+ * as its mode allows.
+ */
 export function scopedTools(scope: TradingScope, names: string[]): string[] {
   const allowed = new Set([
     ...ASKING,
+    ...Object.values(READ).flat(),
     ...scope.venues.flatMap((v) => [
-      ...READ[v],
       ...(scope.mode === 'practice' ? PAPER[v] : []),
       ...(scope.mode === 'live' ? LIVE[v] : []),
     ]),
@@ -159,5 +164,5 @@ export function scopeNote(scope: TradingScope): string {
           ? 'It trades on paper: hyperliquid_create_strategy with paper true (a trigger level just past the price fills it almost at once), never a live order.'
           : 'It trades on paper: prediction_paper_buy and prediction_paper_sell, never a live bet.'
         : 'It trades with the user\'s real money, within their trading rules (the tools check them, and ask the user when their autonomy is "ask").';
-  return `\n\n## This chat is a trading playbook\nThis chat belongs to the user's playbook "${scope.name}" on ${venue}. ${how}${size} Only this playbook's tools are here.`;
+  return `\n\n## This chat is a trading playbook\nThis chat belongs to the user's playbook "${scope.name}" on ${venue}. ${how}${size} You can still read any market here (Hyperliquid perps and prediction markets) when the user asks: only trading is held to this playbook. Answer what the user asks now, even if it isn't what the playbook is about.`;
 }

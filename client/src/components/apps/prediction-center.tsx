@@ -6,6 +6,7 @@ import { PredictionPositionRow } from "@/components/agents/prediction-cards"
 import { LimitlessAccountSection } from "@/components/apps/limitless-live"
 import { LIMITLESS_ON } from "@/lib/prediction-platforms"
 import { PolymarketAccountSection, PredictionRulesSection } from "@/components/apps/prediction-live"
+import { FinishedGroup } from "@/components/apps/finished-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorInfo } from "@/lib/api/errors"
 import { useTRPC } from "@/trpc/client"
@@ -92,17 +93,19 @@ export function BetsList({ agentId, venue, empty }: { agentId?: string; venue?: 
         </div>
       )}
       {closed.length > 0 && (
-        <div className="overflow-hidden rounded-(--g-r-xl) bg-background shadow-xs ring-1 ring-border/70">
-          <div className="flex justify-between px-4 pt-3 text-[12px] text-g-3 tabular-nums">
-            <span>Closed · latest {closed.length}</span>
-            <span>{signedMoney(Math.round(result * 100) / 100)}</span>
-          </div>
-          <ul className="divide-y divide-border/60">
+        <FinishedGroup
+          title={`Closed · latest ${closed.length}`}
+          aside={signedMoney(Math.round(result * 100) / 100)}
+          active={open.length}
+          className="overflow-hidden rounded-(--g-r-xl) bg-background shadow-xs ring-1 ring-border/70"
+          headerClassName="px-4 py-3 text-[12px] text-g-3"
+        >
+          <ul className="divide-y divide-border/60 border-t border-border/60">
             {closed.map((p) => (
               <PredictionPositionRow key={p.id} position={p} />
             ))}
           </ul>
-        </div>
+        </FinishedGroup>
       )}
     </div>
   )

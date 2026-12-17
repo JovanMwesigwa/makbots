@@ -403,22 +403,41 @@ describe('trading scope', () => {
     'request_access',
   ];
 
-  it('offers only the playbook venue tools its mode allows', () => {
+  it('reads every market, and trades only as its venue and mode allow', () => {
     expect(scopedTools(scope('inform'), names)).toEqual([
       'hyperliquid_candles',
+      'prediction_search',
       'request_access',
     ]);
     expect(scopedTools(scope('practice'), names)).toEqual([
       'hyperliquid_candles',
       'hyperliquid_create_strategy',
+      'prediction_search',
       'request_access',
     ]);
     expect(scopedTools(scope('live'), names)).toEqual([
       'hyperliquid_candles',
       'hyperliquid_create_strategy',
       'hyperliquid_open_position',
+      'prediction_search',
       'request_access',
     ]);
+    // A prediction digest's chat reads perps (/opportunities perps), never trades them.
+    const digest = { ...scope('inform'), venues: ['predictions' as const] };
+    expect(
+      scopedTools(digest, [
+        'hyperliquid_opportunities',
+        'hyperliquid_open_position',
+        'prediction_bet',
+      ]),
+    ).toEqual(['hyperliquid_opportunities']);
+    const paper = { ...scope('practice'), venues: ['predictions' as const] };
+    expect(
+      scopedTools(paper, [
+        'hyperliquid_create_strategy',
+        'prediction_paper_buy',
+      ]),
+    ).toEqual(['prediction_paper_buy']);
   });
 
   it('holds each trade to the mode and size in code', () => {

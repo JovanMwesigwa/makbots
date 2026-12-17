@@ -9,6 +9,7 @@ import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useWorkspace } from "@/components/agents/use-workspace"
 import { AppMark } from "@/components/apps/apps-catalog"
 import { REFRESH_MS, money, price, signed } from "@/components/apps/perps"
+import { FinishedGroup } from "@/components/apps/finished-group"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { PaperTabs } from "@/components/ui/paper-tabs"
@@ -236,10 +237,13 @@ export function StrategiesCenter() {
             </div>
           )}
           {finished.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <h3 className="t-caption text-g-4">Finished · {finished.length}</h3>
-              {rows(finished)}
-            </div>
+            <FinishedGroup
+              title={`Finished · ${finished.length}`}
+              active={live.length}
+              headerClassName="rounded-md py-1 t-caption text-g-4"
+            >
+              <div className="flex flex-col gap-1 pt-1">{rows(finished)}</div>
+            </FinishedGroup>
           )}
         </>
       )}
