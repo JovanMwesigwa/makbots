@@ -633,6 +633,8 @@ export interface StepApp {
   direct: boolean
   /** The agent has tools for it, so it can be told what to do with it. */
   tools: boolean
+  /** Set up for the user; else it's offered to set up in Apps first (Telegram not paired yet). */
+  ready?: boolean
 }
 
 /** POST /organisations/:id/playbooks/:id/run: what running it now did. */

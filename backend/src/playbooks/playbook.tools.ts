@@ -142,7 +142,7 @@ const NAME: ToolProp = {
 const STEPS: ToolProp = {
   type: 'array',
   description:
-    'What happens after each report, in order (replaces the ones it has; [] for none). Each an app of the user\'s, from playbook_catalog\'s "apps", and what you do with it. An app marked direct with an empty instruction just gets the report (no AI).',
+    'What happens after each report, in order (replaces the ones it has; [] for none). Each an app of the user\'s, from playbook_catalog\'s "apps" marked ready (one not ready, e.g. Telegram not paired yet, the user sets up in Apps first: say so), and what you do with it. An app marked direct with an empty instruction just gets the report (no AI).',
   items: {
     type: 'object',
     properties: {

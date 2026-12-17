@@ -9,7 +9,9 @@ import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
@@ -67,6 +69,9 @@ export function DeliveryFields({
 }) {
   const trpc = useTRPC()
   const apps = useQuery(trpc.playbooks.apps.queryOptions({ organisationId }))
+  // Ready ones to add; the ones that tell you things (Telegram, Slack, email), to set up first.
+  const ready = apps.data?.filter((a) => a.ready !== false) ?? []
+  const toSetUp = apps.data?.filter((a) => a.ready === false) ?? []
   const infoOf = (key: string): StepApp =>
     apps.data?.find((a) => a.key === key) ?? { key, name: appName(key), direct: false, tools: true }
   const set = (i: number, step: PlaybookStep) => onChange(value.map((s, j) => (j === i ? step : s)))
@@ -138,13 +143,30 @@ export function DeliveryFields({
                 <Spinner /> Loading your apps
               </div>
             )}
-            {apps.data?.length === 0 && <p className="px-2 py-1.5 t-meta text-g-3">No apps connected yet.</p>}
-            {apps.data?.map((app) => (
+            {apps.data && ready.length === 0 && (
+              <p className="px-2 py-1.5 t-meta text-g-3">No apps set up yet.</p>
+            )}
+            {ready.map((app) => (
               <DropdownMenuItem key={app.key} onClick={() => onChange([...value, { app: app.key, instruction: "" }])}>
                 <AppIcon appKey={app.key} className="size-4 rounded-[4px]" />
                 {app.name}
               </DropdownMenuItem>
             ))}
+            {toSetUp.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Set up first</DropdownMenuLabel>
+                  {toSetUp.map((app) => (
+                    <DropdownMenuItem key={app.key} render={<Link href={`/apps/${app.key}`} />}>
+                      <AppIcon appKey={app.key} className="size-4 rounded-[4px] opacity-70" />
+                      <span className="flex-1 text-g-2">{app.name}</span>
+                      <span className="t-meta text-g-3">Set up</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem render={<Link href="/apps" />}>
               <PlusIcon />

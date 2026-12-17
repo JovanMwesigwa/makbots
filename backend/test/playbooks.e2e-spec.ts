@@ -726,7 +726,7 @@ describe('Playbooks (e2e)', () => {
       })
       .expect(400);
     expect(refused.body.message).toBe(
-      "Gmail isn't connected yet. Connect it in Apps first.",
+      "Gmail isn't set up yet. Set it up in Apps first.",
     );
     // Gmail connected, and a paired Telegram (faked): both offered.
     const user = await prisma.user.findFirstOrThrow({
@@ -752,9 +752,24 @@ describe('Playbooks (e2e)', () => {
       },
     });
     expect((await me.get('/apps').expect(200)).body).toEqual([
-      { key: 'gmail', name: 'Gmail', direct: false, tools: true },
-      { key: 'telegram', name: 'Telegram', direct: true, tools: false },
+      { key: 'gmail', name: 'Gmail', direct: false, tools: true, ready: true },
+      {
+        key: 'telegram',
+        name: 'Telegram',
+        direct: true,
+        tools: false,
+        ready: true,
+      },
+      // Not paired yet: offered, to set up in Apps first.
+      { key: 'slack', name: 'Slack', direct: true, tools: true, ready: false },
     ]);
+    expect(
+      (
+        await me
+          .post({ ...check, steps: [{ app: 'slack', instruction: '' }] })
+          .expect(400)
+      ).body.message,
+    ).toBe("Slack isn't set up yet. Set it up in Apps first.");
     // An app the agent has tools for needs saying what to do; Telegram doesn't take it.
     expect(
       (

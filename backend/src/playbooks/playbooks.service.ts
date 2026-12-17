@@ -56,8 +56,12 @@ import {
   stepsOf,
   type PlaybookStep,
   type StepApp,
+  type StepAppChoice,
 } from './playbook-steps.js';
 import { PriceFeeds, type FeedToken } from './price-feeds.js';
+
+/** The kinds of app that tell people things: offered as steps even before they're set up. */
+const TELLING: string[] = ['chat', 'email'];
 
 /** Playbooks a user may have in one organisation. */
 const MAX_PLAYBOOKS = 20;
@@ -103,10 +107,33 @@ export class PlaybooksService {
     private readonly feeds: PlaybookTradingFeeds,
   ) {}
 
-  /** The apps steps after a report can use: the user's connected and paired ones. */
-  async apps(user: PublicUser, organisationId: string) {
+  /**
+   * The apps steps after a report can use: the user's connected and paired
+   * ones (ready), then the ones that tell people things (Telegram, Slack,
+   * email) not set up yet, to set up in Apps, so they're never missing.
+   */
+  async apps(
+    user: PublicUser,
+    organisationId: string,
+  ): Promise<StepAppChoice[]> {
     await this.member(user, organisationId);
-    return this.stepApps(user.id, organisationId);
+    const ready = await this.stepApps(user.id, organisationId);
+    const has = new Set(ready.map((a) => a.key));
+    const direct = new Set(this.notifiers.all().map((n) => n.key));
+    const toSetUp = new Map<string, StepAppChoice>();
+    for (const app of [
+      ...this.notifiers.all(),
+      ...INTEGRATIONS.filter((i) => TELLING.includes(i.category)),
+    ])
+      if (!has.has(app.key) && !toSetUp.has(app.key))
+        toSetUp.set(app.key, {
+          key: app.key,
+          name: app.name,
+          direct: direct.has(app.key),
+          tools: INTEGRATIONS.some((i) => i.key === app.key),
+          ready: false,
+        });
+    return [...ready.map((a) => ({ ...a, ready: true })), ...toSetUp.values()];
   }
 
   private async stepApps(
@@ -156,7 +183,7 @@ export class PlaybooksService {
       const app = apps.find((a) => a.key === step.app);
       if (!app)
         throw new BadRequestException(
-          `${INTEGRATIONS.find((i) => i.key === step.app)?.name ?? 'That app'} isn't connected yet. Connect it in Apps first.`,
+          `${INTEGRATIONS.find((i) => i.key === step.app)?.name ?? this.notifiers.all().find((n) => n.key === step.app)?.name ?? 'That app'} isn't set up yet. Set it up in Apps first.`,
         );
       if (step.instruction && !app.tools)
         throw new BadRequestException(
