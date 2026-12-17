@@ -100,6 +100,7 @@ const AGENT = "This agent"
 
 /** The trading playbooks /automate offers first (the backend's trading-playbooks.ts), with what to watch. */
 const AUTOMATE_PLAYBOOKS: PromptCommand[] = [
+  { id: "digest", label: "opportunity digest", hint: "<morning|noon|evening> <category>", description: "The best trade opportunities, at the times you pick", icon: <LightbulbIcon />, example: "/automate opportunity digest morning evening crypto" },
   { id: "trend", label: "trend rider", hint: "<market>", description: "Go with a market's trend when it turns", icon: <TrendingUpIcon />, example: "/automate trend rider BTC" },
   { id: "funding", label: "funding harvester", hint: "<market>", description: "Take the side funding pays when it's crowded", icon: <PercentIcon />, example: "/automate funding harvester ETH" },
   { id: "move", label: "big move", hint: "<market>", description: "Ride or fade a market's big moves", icon: <ActivityIcon />, example: "/automate big move SOL" },

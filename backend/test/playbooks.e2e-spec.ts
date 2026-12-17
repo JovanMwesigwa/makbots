@@ -177,6 +177,7 @@ describe('Playbooks (e2e)', () => {
       'safety_net',
       'morning_brief',
       'price_check',
+      'opportunity_digest',
       'trend_rider',
       'funding_harvest',
       'move_watch',
@@ -887,5 +888,38 @@ describe('Playbooks (e2e)', () => {
     expect(await tradingScope(prisma, row.conversationId)).toMatchObject({
       mode: 'practice',
     });
+  });
+
+  it('an opportunity digest informs only, at the times picked', async () => {
+    const me = await account('playbooks-digest');
+    const { body: made } = await me
+      .post({
+        agentId: me.agentId,
+        template: 'opportunity_digest',
+        settings: {
+          times: ['morning', 'evening'],
+          category: 'sports',
+          markets: 'both',
+          timeZone: 'UTC',
+        },
+      })
+      .expect(201);
+    expect(made).toMatchObject({
+      name: 'Opportunity digest · Sports',
+      mode: 'inform',
+      modes: ['inform'],
+      venue: 'both',
+      sentence:
+        'Every morning (8:00) and evening (18:00), send me the best sports trade opportunities on perps and prediction markets.',
+    });
+    // Sports have no perps: its chat gets prediction markets only.
+    const row = await prisma.playbook.findUniqueOrThrow({
+      where: { id: made.id },
+    });
+    expect(await tradingScope(prisma, row.conversationId)).toMatchObject({
+      mode: 'inform',
+      venues: ['predictions'],
+    });
+    await me.patch(`/${made.id}`, { mode: 'live' }).expect(400);
   });
 });

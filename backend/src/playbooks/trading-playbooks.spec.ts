@@ -68,6 +68,7 @@ describe('trading playbooks', () => {
   it('lists them in the catalog with their venue and all three modes', () => {
     const trading = catalog().filter((t) => t.category === 'trade');
     expect(trading.map((t) => t.key)).toEqual([
+      'opportunity_digest',
       'trend_rider',
       'funding_harvest',
       'move_watch',
@@ -78,7 +79,11 @@ describe('trading playbooks', () => {
       'odds_brief',
     ]);
     for (const t of trading)
-      expect(t.modes).toEqual(['inform', 'practice', 'live']);
+      expect(t.modes).toEqual(
+        t.key === 'opportunity_digest'
+          ? ['inform']
+          : ['inform', 'practice', 'live'],
+      );
     expect(catalog().find((t) => t.key === 'weekly_buy')?.modes).toEqual([
       'practice',
     ]);
@@ -240,11 +245,86 @@ describe('trading playbooks', () => {
   });
 });
 
+describe('opportunity digest', () => {
+  const t = named('opportunity_digest');
+
+  it('says when and what, in words', () => {
+    const s = t.settle({
+      times: ['evening', 'morning'],
+      category: 'sports',
+      markets: 'predictions',
+      timeZone: 'Africa/Kampala',
+    });
+    expect(s.times).toEqual(['morning', 'evening']);
+    expect(sentence(t, s)).toBe(
+      'Every morning (8:00) and evening (18:00), send me the best sports trade opportunities on prediction markets.',
+    );
+    expect(t.nameOf!(s)).toBe('Opportunity digest · Sports');
+  });
+
+  it("refuses categories a market doesn't have", () => {
+    expect(() => t.settle({ category: 'sports', markets: 'perps' })).toThrow(
+      /Perps have crypto, stocks and commodities/,
+    );
+    expect(() =>
+      t.settle({ category: 'stocks', markets: 'predictions' }),
+    ).toThrow(/no stocks category/);
+    expect(() => t.settle({ times: [] })).toThrow(SettingsProblem);
+  });
+
+  it('goes once at each time picked, in the user’s time zone', async () => {
+    // 08:10 in Kampala (UTC+3).
+    const at = new Date('2026-12-18T05:10:00Z');
+    const s = t.settle({
+      times: ['morning', 'noon'],
+      timeZone: 'Africa/Kampala',
+    });
+    const first = await t.trading.check({
+      settings: s,
+      state: { sent: [] },
+      now: at,
+      feeds: feeds(),
+    });
+    expect(first.signal?.headline).toBe('Your morning opportunities');
+    const again = await t.trading.check({
+      settings: s,
+      state: first.state,
+      now: new Date('2026-12-18T05:40:00Z'),
+      feeds: feeds(),
+    });
+    expect(again.signal).toBeNull();
+    const nine = await t.trading.check({
+      settings: s,
+      state: first.state,
+      now: new Date('2026-12-18T06:10:00Z'),
+      feeds: feeds(),
+    });
+    expect(nine.signal).toBeNull();
+  });
+
+  it('asks for cards from the markets picked, and never trades', async () => {
+    const both = t.settle({ category: 'crypto' });
+    const job = t.trading.job(both, 'inform', {
+      headline: 'x',
+      lines: [],
+      facts: [],
+    });
+    expect(job).toContain(
+      'hyperliquid_opportunities for the busiest crypto markets',
+    );
+    expect(job).toContain('prediction_opportunities in the "crypto" category');
+    expect(job).toContain("Don't trade");
+    const sports = t.settle({ category: 'sports' });
+    expect(t.trading.venues!(sports)).toEqual(['predictions']);
+  });
+});
+
 describe('trading scope', () => {
   const scope = (mode: TradingScope['mode']): TradingScope => ({
     playbookId: 'p',
     name: 'Trend rider · BTC',
     venue: 'perps',
+    venues: ['perps'],
     mode,
     maxUsd: 50,
   });

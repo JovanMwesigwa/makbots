@@ -26,7 +26,10 @@ import {
  * through the user's trading rules and approvals, as every order does.
  */
 
-export type TradingVenue = 'perps' | 'predictions';
+/** What a trading playbook trades or reads: perps, prediction markets, or both. */
+export type TradingVenue = 'perps' | 'predictions' | 'both';
+/** One venue's tools. */
+export type VenueKind = 'perps' | 'predictions';
 type Json = Record<string, unknown>;
 type Mode = 'inform' | 'practice' | 'live';
 
@@ -69,6 +72,10 @@ export interface CheckContext {
 
 export interface TradingSpec {
   venue: TradingVenue;
+  /** The venues its chat may use, from its settings (one that covers both may be set to one). */
+  venues?(settings: Json): VenueKind[];
+  /** The modes it runs in, when not all three (e.g. one that only informs). */
+  modes?: Mode[];
   /** Checked when it starts (the market is real), and the state it watches from. */
   begin(settings: Json, feeds: TradingFeeds): Promise<Json>;
   /** Its trigger: a signal when it fires, and its new state either way. */
@@ -175,7 +182,7 @@ const signed = (n: number, digits = 1) =>
 const chance = (p: number) => `${Math.round(p * 100)}%`;
 
 /** What the agent is asked to do with a trade, by mode. */
-function act(mode: Mode, venue: TradingVenue, sizeUsd: number, trade: string) {
+function act(mode: Mode, venue: VenueKind, sizeUsd: number, trade: string) {
   const size = usd(sizeUsd);
   if (mode === 'inform')
     return `Don't trade: tell me whether you would ${trade}, and why, in a few lines.`;
@@ -905,7 +912,222 @@ const oddsBrief: TradingTemplate = {
   },
 };
 
+/** Times of day an opportunity digest can go out, at these local hours. */
+const SLOTS = { morning: 8, noon: 12, evening: 18 } as const;
+type Slot = keyof typeof SLOTS;
+const SLOT_NAMES = Object.keys(SLOTS) as Slot[];
+
+/** Its categories: Hyperliquid's (crypto, stocks, commodities) and prediction markets' (PREDICTION_CATEGORIES). */
+const PERPS_CATEGORIES = ['crypto', 'stocks', 'commodities'];
+const DIGEST_CATEGORIES = [
+  'any',
+  'crypto',
+  'stocks',
+  'commodities',
+  'sports',
+  'politics',
+  'tech',
+  'finance',
+  'weather',
+] as const;
+type DigestCategory = (typeof DIGEST_CATEGORIES)[number];
+const CATEGORY_WORDS: Record<DigestCategory, string> = {
+  any: 'any',
+  crypto: 'crypto',
+  stocks: 'stocks',
+  commodities: 'commodities',
+  sports: 'sports',
+  politics: 'politics',
+  tech: 'tech',
+  finance: 'finance',
+  weather: 'weather',
+};
+const DIGEST_MARKETS = {
+  both: 'perps and prediction markets',
+  perps: 'perps',
+  predictions: 'prediction markets',
+} as const;
+
+/** The local hour and date in a time zone. */
+function localNow(now: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)!.value;
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    hour: Number(get('hour')),
+  };
+}
+
+/** The venues a digest reads: perps only have crypto, stocks and commodities. */
+const digestVenues = (s: Json): VenueKind[] => {
+  const category = s.category as DigestCategory;
+  const perps =
+    s.markets !== 'predictions' &&
+    (category === 'any' || PERPS_CATEGORIES.includes(category));
+  const predictions = s.markets !== 'perps' && category !== 'stocks';
+  return [
+    ...(perps ? (['perps'] as const) : []),
+    ...(predictions ? (['predictions'] as const) : []),
+  ];
+};
+
+const opportunityDigest: TradingTemplate = {
+  key: 'opportunity_digest',
+  name: 'Opportunity digest',
+  category: 'trade',
+  risk: 'low',
+  summary:
+    'The best trade opportunities in the markets you pick, every morning, noon or evening.',
+  sentence:
+    'Every {times}, send me the best {category} trade opportunities on {markets}.',
+  fields: [
+    {
+      key: 'times',
+      label: 'when',
+      kind: 'choices',
+      options: SLOT_NAMES,
+      optionLabels: {
+        morning: 'morning (8:00)',
+        noon: 'noon (12:00)',
+        evening: 'evening (18:00)',
+      },
+      default: ['morning'],
+    },
+    {
+      key: 'category',
+      label: 'the category',
+      kind: 'choice',
+      options: DIGEST_CATEGORIES,
+      optionLabels: CATEGORY_WORDS,
+      default: 'any',
+    },
+    {
+      key: 'markets',
+      label: 'the markets',
+      kind: 'choice',
+      options: Object.keys(DIGEST_MARKETS),
+      optionLabels: DIGEST_MARKETS,
+      default: 'both',
+    },
+  ],
+  flow: {
+    when: 'Every morning, noon or evening, as you pick',
+    check: 'Nothing: it always goes at those times',
+    act: 'Your agent picks the best setups and markets to watch, shown as cards you can trade from with one tap',
+    after: 'Again at the next time you picked',
+  },
+  limits: [
+    'Never trades on its own',
+    'You start any opportunity from its card, on paper or live',
+  ],
+  practice: 'Nothing to practise: it only tells you.',
+  trades: false,
+  settle(input) {
+    const times = input.times === undefined ? ['morning'] : input.times;
+    if (
+      !Array.isArray(times) ||
+      !times.length ||
+      times.some((t) => !SLOT_NAMES.includes(t as Slot))
+    )
+      throw new SettingsProblem('Pick morning, noon or evening, or a few.');
+    const category = input.category ?? 'any';
+    if (!DIGEST_CATEGORIES.includes(category as DigestCategory))
+      throw new SettingsProblem(
+        `Pick a category: ${DIGEST_CATEGORIES.join(', ')}.`,
+      );
+    const markets = input.markets ?? 'both';
+    if (!(typeof markets === 'string' && markets in DIGEST_MARKETS))
+      throw new SettingsProblem('Pick perps, prediction markets, or both.');
+    const settings = {
+      // In the day's order, whatever order they were picked in.
+      times: SLOT_NAMES.filter((t) => times.includes(t)),
+      category,
+      markets,
+      timeZone: zoneOf(input),
+    };
+    if (!digestVenues(settings).length)
+      throw new SettingsProblem(
+        markets === 'perps'
+          ? `Perps have crypto, stocks and commodities, not ${category as string}: pick one of those, or add prediction markets.`
+          : 'Prediction markets have no stocks category: pick finance, or add perps.',
+      );
+    return settings;
+  },
+  // Looks every half hour; goes once at each time picked (checked in its trigger).
+  timing: (_s, start) => interval({ everyMinutes: 30 }, start),
+  tokens: () => [],
+  begin: async () => ({}),
+  run: () => {
+    throw new Error('Trading playbooks run through their check');
+  },
+  nameOf: (s) =>
+    s.category === 'any'
+      ? 'Opportunity digest'
+      : `Opportunity digest · ${cap(s.category as string)}`,
+  trading: {
+    venue: 'both',
+    venues: digestVenues,
+    modes: ['inform'],
+    begin: async () => ({ sent: [] }),
+    check({ settings, state, now }) {
+      const { date, hour } = localNow(now, settings.timeZone as string);
+      const sent = (state.sent ?? []) as string[];
+      const slot = (settings.times as Slot[]).find(
+        (t) => SLOTS[t] === hour && !sent.includes(`${date} ${t}`),
+      );
+      if (!slot) return Promise.resolve({ state, signal: null });
+      const what = CATEGORY_WORDS[settings.category as DigestCategory];
+      return Promise.resolve({
+        // The last few, so each time goes once a day.
+        state: { sent: [...sent, `${date} ${slot}`].slice(-9) },
+        signal: {
+          headline: `Your ${slot} opportunities`,
+          lines: [
+            {
+              label: 'Markets',
+              value:
+                DIGEST_MARKETS[settings.markets as keyof typeof DIGEST_MARKETS],
+            },
+            { label: 'Category', value: what },
+          ],
+          facts: [
+            `The ${slot} digest of ${what === 'any' ? '' : `${what} `}trade opportunities.`,
+          ],
+        },
+      });
+    },
+    job(s) {
+      const category = s.category as DigestCategory;
+      const venues = digestVenues(s);
+      const steps: string[] = [];
+      if (venues.includes('perps'))
+        steps.push(
+          category === 'any'
+            ? 'hyperliquid_opportunities for the whole market'
+            : category === 'crypto'
+              ? 'hyperliquid_opportunities for the busiest crypto markets'
+              : `hyperliquid_markets to find the ${category} markets, then hyperliquid_opportunities with the busiest few of them`,
+        );
+      if (venues.includes('predictions'))
+        steps.push(
+          category === 'any'
+            ? 'prediction_opportunities with no category'
+            : `prediction_opportunities in the "${category}" category`,
+        );
+      return `Send me the trade opportunities worth a look now, as cards: ${steps.join(', and ')}. Then, in two or three lines, what stands out and why. Don't trade: I start what I like from the cards. Never promise any will work.`;
+    },
+  },
+};
+
 export const TRADING_TEMPLATES: readonly TradingTemplate[] = [
+  opportunityDigest,
   trendRider,
   fundingHarvest,
   moveWatch,
@@ -928,7 +1150,14 @@ export const templateNamed = (key: string): PlaybookTemplate | undefined =>
 
 /** The modes a playbook can run in: trading ones all three, the others practice. */
 export const modesOf = (t: PlaybookTemplate): Mode[] =>
-  isTrading(t) ? ['inform', 'practice', 'live'] : ['practice'];
+  isTrading(t)
+    ? (t.trading.modes ?? ['inform', 'practice', 'live'])
+    : ['practice'];
+
+/** The venues a trading playbook's chat may use, with these settings. */
+export const venuesOf = (t: TradingTemplate, settings: Json): VenueKind[] =>
+  t.trading.venues?.(settings) ??
+  (t.trading.venue === 'both' ? ['perps', 'predictions'] : [t.trading.venue]);
 
 /** The catalog as the app shows it: the trading playbooks with their venue and modes. */
 export const catalog = (): (PlaybookInfo & {
@@ -963,7 +1192,13 @@ export function tradingRequest(
   signal: Signal,
 ): string {
   const modeWords =
-    mode === 'inform' ? 'informs only' : mode === 'practice' ? 'paper' : 'live';
+    template.trading.modes?.length === 1
+      ? 'tells me only'
+      : mode === 'inform'
+        ? 'informs only'
+        : mode === 'practice'
+          ? 'paper'
+          : 'live';
   return [
     `My playbook “${name}” (${modeWords}) fired: ${signal.headline}.`,
     ...signal.facts,

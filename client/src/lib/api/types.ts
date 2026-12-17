@@ -521,12 +521,14 @@ export interface PlaybookField {
   key: string
   label: string
   /** market: a Hyperliquid market ("BTC"); text: a few words (a topic, a list of markets), maybe empty. */
-  kind: "usd" | "percent" | "token" | "tokens" | "weekday" | "time" | "interval" | "market" | "text"
+  kind: "usd" | "percent" | "token" | "tokens" | "weekday" | "time" | "interval" | "market" | "text" | "choice" | "choices"
   min?: number
   /** text: the most characters. */
   maxLength?: number
   /** text: what the sentence says when it's empty, e.g. "the busiest markets". */
   blank?: string
+  /** choice(s): each option in words. */
+  optionLabels?: Record<string, string>
   max?: number
   maxItems?: number
   /** token(s): the tokens; interval: the minutes to pick from. */
@@ -561,7 +563,7 @@ export type PlaybookToken = "ETH" | "BTC" | "SOL"
 
 /** inform: reads the markets and tells you, never trades; practice: paper; live: real money, within the agent's rules. */
 export type PlaybookMode = "inform" | "practice" | "live"
-export type PlaybookVenue = "perps" | "predictions"
+export type PlaybookVenue = "perps" | "predictions" | "both"
 
 /** A playbook the agent offers in the chat (playbook_offer), filled in, not started. */
 export interface PlaybookOffer {

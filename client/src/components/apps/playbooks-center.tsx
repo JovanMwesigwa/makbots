@@ -249,7 +249,7 @@ function GalleryRow({
   const kind = playbook.custom
     ? "Yours"
     : playbook.venue
-      ? `${VENUE_WORDS[playbook.venue]} · inform, paper or live`
+      ? `${VENUE_WORDS[playbook.venue]} · ${playbook.modes.length > 1 ? "inform, paper or live" : "tells you only"}`
       : playbook.trades
         ? "Practice first"
         : "Reads prices only"
@@ -306,6 +306,13 @@ function valueWords(f: PlaybookField, v: unknown): string {
     }
     case "market":
       return String(v || "…").toUpperCase()
+    case "choice":
+      return f.optionLabels?.[String(v)] ?? String(v)
+    case "choices": {
+      const list = ((v as string[]) ?? []).map((o) => f.optionLabels?.[o] ?? o)
+      if (list.length < 2) return list[0] ?? "…"
+      return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`
+    }
     case "text":
       return String(v ?? "").trim() || f.blank || "…"
     default:

@@ -338,7 +338,12 @@ export class PlaybooksService {
       );
     const settings = settled(template, dto.settings ?? {});
     const modes = modesOf(template);
-    const mode = dto.mode && modes.includes(dto.mode) ? dto.mode : 'practice';
+    const mode =
+      dto.mode && modes.includes(dto.mode)
+        ? dto.mode
+        : modes.includes('practice')
+          ? 'practice'
+          : modes[0];
     return {
       agentId: dto.agentId,
       template: template.key,
@@ -739,11 +744,17 @@ export class PlaybooksService {
     user: PublicUser,
     agentId: string,
     template: PlaybookTemplate,
-    wanted: TradingMode = 'practice',
+    asked?: TradingMode,
   ): Promise<PlaybookMode> {
-    if (!modesOf(template).includes(wanted))
+    const modes = modesOf(template);
+    // Practice unless asked, or its own mode when it has only one (a digest informs).
+    const wanted =
+      asked ?? (modes.includes('practice') ? 'practice' : modes[0]);
+    if (!modes.includes(wanted))
       throw new BadRequestException(
-        'This playbook runs in practice mode only.',
+        modes.length === 1
+          ? `This playbook runs in ${modes[0] === 'inform' ? 'inform' : 'practice'} mode only.`
+          : `This playbook runs in ${modes.join(', ')} mode.`,
       );
     if (wanted === 'live' && isTrading(template)) {
       const where = { userId: user.id, agentId };

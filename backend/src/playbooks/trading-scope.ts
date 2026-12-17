@@ -2,7 +2,9 @@ import { ToolInputError } from '../integrations/integration-tools.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import {
   tradingTemplateNamed,
+  venuesOf,
   type TradingVenue,
+  type VenueKind,
 } from './trading-playbooks.js';
 
 /** How a trading playbook acts: tells the user, trades on paper, or with real money. */
@@ -19,6 +21,8 @@ export interface TradingScope {
   playbookId: string;
   name: string;
   venue: TradingVenue;
+  /** The venues its chat may use. */
+  venues: VenueKind[];
   mode: TradingMode;
   /** The most one trade may be, in USD (a perps position's value; a bet's cost). */
   maxUsd: number;
@@ -49,13 +53,14 @@ export async function tradingScope(
     playbookId: row.id,
     name: row.title ?? template.nameOf?.(settings) ?? template.name,
     venue: template.trading.venue,
+    venues: venuesOf(template, settings),
     mode: modeWord(row.mode),
     maxUsd: Number(settings.sizeUsd) || 0,
   };
 }
 
 /** Tools that read: offered in every mode. */
-const READ: Record<TradingVenue, string[]> = {
+const READ: Record<VenueKind, string[]> = {
   perps: [
     'hyperliquid_markets',
     'hyperliquid_candles',
@@ -77,13 +82,13 @@ const READ: Record<TradingVenue, string[]> = {
 };
 
 /** Tools that trade on paper. */
-const PAPER: Record<TradingVenue, string[]> = {
+const PAPER: Record<VenueKind, string[]> = {
   perps: ['hyperliquid_create_strategy', 'hyperliquid_cancel_strategy'],
   predictions: ['prediction_paper_buy', 'prediction_paper_sell'],
 };
 
 /** Tools that trade with real money (never funds or rules: those stay the user's). */
-const LIVE: Record<TradingVenue, string[]> = {
+const LIVE: Record<VenueKind, string[]> = {
   perps: [
     'hyperliquid_open_position',
     'hyperliquid_create_strategy',
@@ -102,9 +107,11 @@ const ASKING = ['request_access', 'request_connect', 'request_setup'];
 export function scopedTools(scope: TradingScope, names: string[]): string[] {
   const allowed = new Set([
     ...ASKING,
-    ...READ[scope.venue],
-    ...(scope.mode === 'practice' ? PAPER[scope.venue] : []),
-    ...(scope.mode === 'live' ? LIVE[scope.venue] : []),
+    ...scope.venues.flatMap((v) => [
+      ...READ[v],
+      ...(scope.mode === 'practice' ? PAPER[v] : []),
+      ...(scope.mode === 'live' ? LIVE[v] : []),
+    ]),
   ]);
   return names.filter((name) => allowed.has(name));
 }
@@ -140,15 +147,17 @@ export function checkTrade(
 
 /** What the agent is told in a trading playbook's chat. */
 export function scopeNote(scope: TradingScope): string {
-  const venue =
-    scope.venue === 'perps' ? 'Hyperliquid perps' : 'prediction markets';
+  const venue = scope.venues
+    .map((v) => (v === 'perps' ? 'Hyperliquid perps' : 'prediction markets'))
+    .join(' and ');
+  const size = scope.maxUsd > 0 ? ` At most $${scope.maxUsd} a trade.` : '';
   const how =
     scope.mode === 'inform'
       ? "It only informs: read the markets and tell the user what you see and what you'd do, never trade."
       : scope.mode === 'practice'
-        ? scope.venue === 'perps'
+        ? scope.venues.includes('perps')
           ? 'It trades on paper: hyperliquid_create_strategy with paper true (a trigger level just past the price fills it almost at once), never a live order.'
           : 'It trades on paper: prediction_paper_buy and prediction_paper_sell, never a live bet.'
         : 'It trades with the user\'s real money, within their trading rules (the tools check them, and ask the user when their autonomy is "ask").';
-  return `\n\n## This chat is a trading playbook\nThis chat belongs to the user's playbook "${scope.name}" on ${venue}. ${how} At most $${scope.maxUsd} a trade. Only this playbook's tools are here.`;
+  return `\n\n## This chat is a trading playbook\nThis chat belongs to the user's playbook "${scope.name}" on ${venue}. ${how}${size} Only this playbook's tools are here.`;
 }

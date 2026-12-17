@@ -39,7 +39,11 @@ export const MODES: Record<
 }
 
 /** Perps or prediction markets, in words. */
-export const VENUE_WORDS = { perps: "Perps", predictions: "Prediction markets" } as const
+export const VENUE_WORDS = {
+  perps: "Perps",
+  predictions: "Prediction markets",
+  both: "Perps and prediction markets",
+} as const
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
@@ -347,7 +351,10 @@ export function FieldControl({
   onChange: (value: string | number | string[]) => void
 }) {
   const label = fieldLabel(field)
-  const options = (field.options ?? []).map((o) => ({ value: String(o), label: String(o) }))
+  const options = (field.options ?? []).map((o) => {
+    const words = field.optionLabels?.[String(o)] ?? String(o)
+    return { value: String(o), label: words[0].toUpperCase() + words.slice(1) }
+  })
   switch (field.kind) {
     case "usd":
     case "percent":
@@ -372,7 +379,10 @@ export function FieldControl({
     case "token":
       return <SelectField id={id} label={label} value={value as string} options={options} onChange={onChange} />
     case "tokens":
+    case "choices":
       return <ToggleChips label={label} value={(value as string[]) ?? []} options={options} onChange={onChange} />
+    case "choice":
+      return <SelectField id={id} label={label} value={value as string} options={options} onChange={onChange} />
     case "market":
     case "text":
       return (

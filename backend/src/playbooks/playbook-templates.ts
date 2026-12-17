@@ -27,11 +27,17 @@ export interface PlaybookField {
     /** A Hyperliquid market's name, e.g. "BTC" or "xyz:GOLD". */
     | 'market'
     /** A few words, e.g. a topic or a list of markets; may be empty. */
-    | 'text';
+    | 'text'
+    /** One of its options. */
+    | 'choice'
+    /** Some of its options (at least one). */
+    | 'choices';
   /** text: the most characters. */
   maxLength?: number;
   /** text: the words the sentence says when it's left empty, e.g. "the busiest markets". */
   blank?: string;
+  /** choice(s): each option in words, e.g. { both: "perps and prediction markets" }. */
+  optionLabels?: Record<string, string>;
   min?: number;
   max?: number;
   /** For tokens: the most that can be picked. */
@@ -692,6 +698,10 @@ export function describe(
         return (v as string[]).join(' and ');
       case 'text':
         return (v as string) || (f.blank ?? '');
+      case 'choice':
+        return f.optionLabels?.[v as string] ?? String(v);
+      case 'choices':
+        return andList((v as string[]).map((o) => f.optionLabels?.[o] ?? o));
       default:
         return String(v);
     }
