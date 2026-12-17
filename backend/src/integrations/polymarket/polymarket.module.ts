@@ -10,7 +10,10 @@ import { PolymarketActions } from './polymarket.actions.js';
 import { PolymarketCardBets } from './polymarket-card-bets.js';
 import { PolymarketClob } from './polymarket-clob.js';
 import { PolymarketLive } from './polymarket-live.js';
-import { PolymarketSettleFunction } from './polymarket-settle.js';
+import {
+  PolymarketSettleFunction,
+  PolymarketSettler,
+} from './polymarket-settle.js';
 import { Polymarket, PolymarketSettleQueue } from './polymarket.service.js';
 import { PolymarketTools } from './polymarket.tools.js';
 
@@ -33,6 +36,7 @@ import { PolymarketTools } from './polymarket.tools.js';
     PolymarketCardBets,
     PolymarketTools,
     PolymarketActions,
+    PolymarketSettler,
     PolymarketSettleFunction,
   ],
   exports: [PolymarketSettleFunction],

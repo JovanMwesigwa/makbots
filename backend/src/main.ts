@@ -34,6 +34,7 @@ async function bootstrap() {
         app.get(PerpsWatchFunction).fn,
         app.get(PerpsStrategiesFunction).fn,
         app.get(PolymarketSettleFunction).fn,
+        app.get(PolymarketSettleFunction).sweep,
       ],
     }),
   );
