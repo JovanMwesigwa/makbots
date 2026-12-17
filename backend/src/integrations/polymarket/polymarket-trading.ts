@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { encodeFunctionData, erc20Abi, type Address } from 'viem';
 import { SecretsService } from '../../common/secrets/secrets.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { fromUnits, toUnits } from '../amounts.js';
-import { ToolInputError } from '../integration-tools.js';
+import { SetupChecks } from '../grants/setup-checks.js';
+import { NeedsSetupError, ToolInputError } from '../integration-tools.js';
 import type {
   LiveAccount,
   LiveDeposits,
@@ -41,7 +42,7 @@ const round = (n: number, decimals: number) =>
   Math.round(n * 10 ** decimals) / 10 ** decimals;
 
 const NO_ACCOUNT =
-  "The user hasn't connected their Polymarket account for live bets. They connect it in Apps → Polymarket with a Builder API key they make on polymarket.com (Settings → Builders); paper bets work without it.";
+  'Live bets go from your own Polymarket account: connect it with a Builder API key you make on polymarket.com (Settings → Builders). Paper bets work without it.';
 
 /** What's stored to approve a deposit: the amount and network, and the bridge card. */
 export interface DepositApproval {
@@ -59,7 +60,7 @@ export interface DepositApproval {
  * are the shared core's (../predictions/prediction-live.ts).
  */
 @Injectable()
-export class PolymarketTrading implements LiveVenue {
+export class PolymarketTrading implements LiveVenue, OnModuleInit {
   readonly minBetUsd = MIN_LIVE_BET_USD;
   readonly fundsWords = 'the Polymarket account';
   readonly fundsSymbol = 'pUSD';
@@ -87,7 +88,22 @@ export class PolymarketTrading implements LiveVenue {
     private readonly wallets: Wallets,
     private readonly dapps: DappWallets,
     private readonly clob: PolymarketClob,
+    private readonly setups: SetupChecks,
   ) {}
+
+  /** A setup request (NeedsSetupError) is done once the account is connected. */
+  onModuleInit() {
+    this.setups.register('polymarket', {
+      what: 'your Polymarket account for live bets',
+      ready: async (userId) =>
+        !!(
+          await this.prisma.polymarketAccount.findUnique({
+            where: { userId },
+            select: { depositWallet: true },
+          })
+        )?.depositWallet,
+    });
+  }
 
   /** The account, ready to trade: Polymarket must take orders from where makbots' server is. */
   async open(userId: string): Promise<LiveAccount> {
@@ -323,7 +339,8 @@ export class PolymarketTrading implements LiveVenue {
     const row = await this.prisma.polymarketAccount.findUnique({
       where: { userId },
     });
-    if (!row?.depositWallet) throw new ToolInputError(NO_ACCOUNT);
+    if (!row?.depositWallet)
+      throw new NeedsSetupError('polymarket', NO_ACCOUNT);
     const bridge =
       row.bridgeAddress ?? (await this.bridgeFor(userId, row.depositWallet));
     const network =
@@ -397,11 +414,13 @@ export class PolymarketTrading implements LiveVenue {
     const row = await this.prisma.polymarketAccount.findUnique({
       where: { userId },
     });
-    if (!row?.depositWallet) throw new ToolInputError(NO_ACCOUNT);
+    if (!row?.depositWallet)
+      throw new NeedsSetupError('polymarket', NO_ACCOUNT);
     const addresses = await this.wallets.addresses(userId);
     if (!addresses || addresses.evm.toLowerCase() !== row.signer)
-      throw new ToolInputError(
-        "The Privy wallet that signs for the Polymarket account isn't connected any more. The user connects it again in Apps → Wallet, then Polymarket in Apps → Polymarket.",
+      throw new NeedsSetupError(
+        'polymarket',
+        "The Privy wallet that signs for your Polymarket account isn't connected any more: connect the wallet again, then your Polymarket account.",
       );
     const account = await this.clob.open(
       this.signerFor(userId, addresses.evm),

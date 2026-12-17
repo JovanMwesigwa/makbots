@@ -51,13 +51,14 @@ export function PolymarketAccountSection() {
       ) : account.data.connected ? (
         <ConnectedAccount account={account.data} />
       ) : (
-        <ConnectForm />
+        <PolymarketConnectForm />
       )}
     </section>
   )
 }
 
-function ConnectForm() {
+/** The Builder key form: on the Polymarket page, and in a chat's setup card (which carries on once it's connected). */
+export function PolymarketConnectForm({ onConnected }: { onConnected?: () => void }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const id = React.useId()
@@ -69,6 +70,7 @@ function ConnectForm() {
       onSuccess: async () => {
         await queryClient.invalidateQueries(trpc.polymarket.account.queryFilter())
         toast.add({ title: "Polymarket connected", type: "success" })
+        onConnected?.()
       },
     }),
   )

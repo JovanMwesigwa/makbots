@@ -71,6 +71,23 @@ export type PositionsAnswer = Venue & { open: PredictionPosition[]; closed: Pred
 
 type Answer = Record<string, unknown> | null | undefined
 
+
+/** Whether a venue takes live bets, and whether the user's own account there is ready for them. */
+export function useLiveVenue(venue: string) {
+  const trpc = useTRPC()
+  const venues = useQuery({ ...trpc.predictions.venues.queryOptions(), staleTime: 60_000 })
+  const takesLive = venues.data?.some((v) => v.key === venue && v.live) ?? false
+  const polymarket = useQuery({ ...trpc.polymarket.account.queryOptions(), enabled: takesLive && venue === "polymarket" })
+  const limitless = useQuery({ ...trpc.limitless.account.queryOptions(), enabled: takesLive && venue === "limitless" })
+  const ready =
+    venue === "polymarket"
+      ? polymarket.data?.connected === true && polymarket.data.ready
+      : venue === "limitless"
+        ? limitless.data?.connected === true
+        : false
+  return { takesLive, ready }
+}
+
 export function oddsOf(output: unknown): OddsAnswer | null {
   const o = output as Answer
   return o?.shown && (typeof o.venue === "string" || Array.isArray(o.venues)) && Array.isArray(o.events)
@@ -114,13 +131,13 @@ export function chanceText(price: number) {
   return `${Number(pct.toFixed(pct >= 10 ? 0 : 1))}%`
 }
 const usdFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
-const money = (n: number) => usdFormat.format(n)
+export const money = (n: number) => usdFormat.format(n)
 const signedMoney = (n: number) => `${n > 0 ? "+" : ""}${money(n)}`
 const compactUsd = (n: number) =>
   `$${new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n)}`
-const dateText = (iso: string | null) =>
+export const dateText = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : null
-const cents = (price: number) => `${Number((price * 100).toFixed(1))}¢`
+export const cents = (price: number) => `${Number((price * 100).toFixed(1))}¢`
 
 function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -236,7 +253,7 @@ function Mark({ look, size = "size-6" }: { look: Look; size?: string }) {
   )
 }
 
-const PRESS =
+export const PRESS =
   "outline-hidden transition-[filter,transform,box-shadow] duration-150 hover:brightness-110 focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-[0.97]"
 
 /**
@@ -381,8 +398,8 @@ function MarketOutcomes({
 
 // ---- The bet: amount, what it risks and could pay, the signals, and paper or live ----
 
-const AMOUNTS = [5, 10, 25, 50]
-const AMOUNT = /^\d{1,5}(\.\d{1,2})?$/
+export const AMOUNTS = [5, 10, 25, 50]
+export const AMOUNT = /^\d{1,5}(\.\d{1,2})?$/
 
 type Tone = "good" | "bad" | "warn" | "plain"
 
@@ -548,15 +565,14 @@ function BetTicket({
   const [amount, setAmount] = React.useState("10")
   const [confirmLive, setConfirmLive] = React.useState(false)
   const [needsAccount, setNeedsAccount] = React.useState(false)
-  // Live bets: Polymarket's so far (its own account); other venues, practice only.
-  const takesLive = venue === "polymarket"
-  const account = useQuery({ ...trpc.polymarket.account.queryOptions(), enabled: takesLive })
-  const canLive = takesLive && account.data?.connected === true && account.data.ready
+  // Live bets: where the venue takes them, from the user's own account there.
+  const { takesLive, ready: canLive } = useLiveVenue(venue)
   const place = useMutation(
     trpc.predictions.bet.mutationOptions({
       onSuccess: async () => {
         await queryClient.invalidateQueries(trpc.predictions.positions.queryFilter())
         await queryClient.invalidateQueries(trpc.polymarket.account.queryFilter())
+        await queryClient.invalidateQueries(trpc.limitless.account.queryFilter())
       },
     }),
   )
@@ -694,9 +710,9 @@ function BetTicket({
       {!takesLive && <p className="text-[12.5px] text-g-3">Live bets on {venueName} are coming; practice bets work now.</p>}
       {takesLive && needsAccount && !canLive && (
         <p className="text-[12.5px] text-g-2">
-          Live bets use your own Polymarket account.{" "}
-          <Link href="/apps/polymarket" className="text-primary hover:underline">
-            Connect it in Apps → Polymarket
+          Live bets use your own {venueName} account.{" "}
+          <Link href={`/apps/${venue}`} className="text-primary hover:underline">
+            Set it up in Apps → {venueName}
           </Link>
           ; practice bets work now.
         </p>

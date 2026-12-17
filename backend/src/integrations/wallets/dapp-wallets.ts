@@ -22,7 +22,11 @@ import {
   tokensOn,
   type TokenToAdd,
 } from '../altana/altana-settings.js';
-import { IntegrationApiError, ToolInputError } from '../integration-tools.js';
+import {
+  IntegrationApiError,
+  NeedsAccessError,
+  ToolInputError,
+} from '../integration-tools.js';
 import { RELAY_DESTINATIONS } from '../relay/relay-network.js';
 import { SpendingService } from '../spending/spending.service.js';
 import { EvmChains, evmClient, NATIVE_TOKEN } from '../wallet/evm-chains.js';
@@ -215,14 +219,17 @@ export class DappWallets {
       const altanaOnes = ALTANA_CHAINS.filter((c) =>
         dapp.networks.altana.includes(c.key),
       ).map((c) => c.name);
+      if (!where.length && wanted !== 'altana')
+        throw new NeedsAccessError(
+          'wallet',
+          wanted === 'privy'
+            ? `Connect your Privy wallet to use ${dapp.name}.`
+            : `${dapp.name} works from your Altana or Privy wallet, and neither is connected on a network it runs on: connect your Privy wallet to use it.`,
+        );
       throw new ToolInputError(
         where.length
           ? `${dapp.runs ?? `${dapp.name} runs`} ${where.join('; ')}.`
-          : wanted === 'altana'
-            ? `The Altana wallet isn't connected, or none of ${altanaOnes.join(', ') || 'its networks'} is turned on for it (the user turns one on in the Altana app).`
-            : wanted === 'privy'
-              ? "The Privy wallet isn't connected: the user connects it in Apps → Wallet."
-              : `${dapp.name} works from the user's Altana or Privy wallet, and neither is connected on a network it runs on. The user connects one on the Apps page.`,
+          : `The Altana wallet isn't connected, or none of ${altanaOnes.join(', ') || 'its networks'} is turned on for it (the user turns one on in the Altana app).`,
       );
     }
     if (here.length > 1)
@@ -381,8 +388,9 @@ export class DappWallets {
   ): Promise<DappWallet> {
     const own = await this.privy.addresses(userId);
     if (!own)
-      throw new ToolInputError(
-        "The Privy wallet isn't connected: the user connects it in Apps → Wallet.",
+      throw new NeedsAccessError(
+        'wallet',
+        'Connect your Privy wallet to use it here.',
       );
     const network = WALLET_NETWORKS.find((n) => n.key === chain.key)!;
     const wallet = getAddress(own.evm);

@@ -18,6 +18,9 @@ const INTERVAL: Record<HistoryRange, string> = {
   max: 'all',
 };
 
+/** How long an order book is reused. */
+const BOOK_KEPT_MS = 3_000;
+
 const SLUG = /^[a-z0-9][a-z0-9-]{0,119}$/i;
 
 /**
@@ -85,11 +88,25 @@ export class LimitlessApi {
     return this.get<LimitlessMarket>(`/markets/${encodeURIComponent(slug)}`);
   }
 
-  /** A market's order book (its Yes side). */
-  async book(slug: string): Promise<LimitlessBook> {
-    return this.get<LimitlessBook>(
+  /** Books asked for in the last few seconds: a market's Yes and No are one book. */
+  private readonly books = new Map<
+    string,
+    { at: number; book: Promise<LimitlessBook> }
+  >();
+
+  /** A market's order book (its Yes side), the same answer for a few seconds. */
+  book(slug: string): Promise<LimitlessBook> {
+    const now = Date.now();
+    const kept = this.books.get(slug);
+    if (kept && now - kept.at < BOOK_KEPT_MS) return kept.book;
+    for (const [key, k] of this.books)
+      if (now - k.at >= BOOK_KEPT_MS) this.books.delete(key);
+    const book = this.get<LimitlessBook>(
       `/markets/${encodeURIComponent(slug)}/orderbook`,
     );
+    this.books.set(slug, { at: now, book });
+    book.catch(() => this.books.delete(slug));
+    return book;
   }
 
   /** A market's Yes price over a range, oldest first. */

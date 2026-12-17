@@ -37,11 +37,22 @@ export interface LimitlessMarket {
   volumeFormatted?: string;
   automationType?: string;
   orderInGroup?: number;
+  /** How it's decided, in Limitless's words. */
+  description?: string | null;
   /** A group's market, fetched on its own: its group's slug. */
   groupSlug?: string | null;
   /** A group's markets. */
   markets?: LimitlessMarket[];
   properties?: { propertyKeySlug?: string; value?: string[] }[];
+  /** Its condition in the Conditional Tokens contract: redeeming it. */
+  conditionId?: string | null;
+  /** The contracts its orders go through (a market's, not a group's). */
+  venue?: {
+    exchange?: string;
+    adapter?: string | null;
+    feeModule?: string | null;
+    feeModuleType?: string | null;
+  } | null;
 }
 
 /** An order book as Limitless answers it: the Yes side, sizes in millionths of a share. */
@@ -129,6 +140,7 @@ export function marketOf(
     winner: winner >= 0 ? outcomes[winner].name : null,
     payouts,
     kind: null,
+    rules: m.description?.trim() || group?.description?.trim() || null,
   };
 }
 

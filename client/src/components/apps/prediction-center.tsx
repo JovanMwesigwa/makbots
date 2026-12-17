@@ -3,6 +3,8 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { PredictionPositionRow } from "@/components/agents/prediction-cards"
+import { LimitlessAccountSection } from "@/components/apps/limitless-live"
+import { LIMITLESS_ON } from "@/lib/prediction-platforms"
 import { PolymarketAccountSection, PredictionRulesSection } from "@/components/apps/prediction-live"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorInfo } from "@/lib/api/errors"
@@ -13,17 +15,18 @@ const signedMoney = (n: number) =>
   `${n > 0 ? "+" : ""}${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n)}`
 
 /** The prediction venues' apps (each with a page like this). */
-export const PREDICTION_VENUES = new Set(["polymarket", "limitless"])
+export const PREDICTION_VENUES = new Set(LIMITLESS_ON ? ["polymarket", "limitless"] : ["polymarket"])
 
 /**
- * A prediction venue's page: where it takes live bets (Polymarket), the
- * user's account there and agents' betting rules; then its bets.
+ * A prediction venue's page: the user's account there for live bets and
+ * agents' betting rules; then its bets.
  */
 export function PredictionCenter({ venue, venueName, connected }: { venue: string; venueName: string; connected: boolean }) {
   return (
     <>
       {connected && venue === "polymarket" && <PolymarketAccountSection />}
-      {connected && venue === "polymarket" && <PredictionRulesSection venue={venue} venueName={venueName} />}
+      {connected && venue === "limitless" && <LimitlessAccountSection />}
+      {connected && <PredictionRulesSection venue={venue} venueName={venueName} />}
       <BetsCenter venue={venue} />
     </>
   )

@@ -38,6 +38,7 @@ import { isBusy, useRun } from "@/stores/session-store";
 import { AppMark } from "@/components/apps/apps-catalog";
 import { PlaybookReport } from "@/components/apps/playbooks-center";
 import { ConnectRequest } from "@/components/agents/connect-request";
+import { SetupRequest } from "@/components/agents/setup-request";
 import {
   BridgeApproval,
   PositionApproval,
@@ -84,6 +85,7 @@ import {
   type PositionsAnswer,
   type PredictionMarketAnswer,
 } from "@/components/agents/prediction-cards"
+import { CompareCard, compareOf, type CompareAnswer } from "@/components/agents/compare-cards"
 import { ChatSenderProvider } from "@/components/agents/chat-sender";
 import {
   BetApproval,
@@ -830,6 +832,8 @@ function AgentTurn({
             <BookCard key={index} book={group.book} />
           ) : group.kind === "account" ? (
             <AccountCard key={index} account={group.account} />
+          ) : group.kind === "compare" ? (
+            <CompareCard key={index} answer={group.answer} card={{ messageId: message.id, toolCallId: group.toolCallId }} />
           ) : group.kind === "odds" ? (
             <OddsCard key={index} odds={group.odds} card={{ messageId: message.id, toolCallId: group.toolCallId }} />
           ) : group.kind === "prediction" ? (
@@ -866,6 +870,15 @@ function AgentTurn({
               returnTo={returnTo}
               onDecide={decide}
               repos={group.repos}
+            />
+          ) : group.kind === "setup" ? (
+            <SetupRequest
+              key={group.approval.approvalId}
+              approval={group.approval}
+              integration={group.integration}
+              agentName={sender}
+              agentAvatar={senderAvatar}
+              onDecide={decide}
             />
           ) : group.kind === "approvals" ? (
             <AIToolApproval
@@ -968,6 +981,7 @@ type PartGroup =
   | { kind: "opportunities"; brief: OpportunitiesAnswer; toolCallId: string }
   | { kind: "book"; book: BookAnswer }
   | { kind: "odds"; odds: OddsAnswer; toolCallId: string }
+  | { kind: "compare"; answer: CompareAnswer; toolCallId: string }
   | { kind: "prediction"; answer: PredictionMarketAnswer; toolCallId: string }
   | { kind: "bet"; bet: BetAnswer }
   | { kind: "positions"; positions: PositionsAnswer }
@@ -982,6 +996,8 @@ type PartGroup =
   | { kind: "account"; account: AccountAnswer }
   /** An agent asking to connect an app (request_connect): a card of its own. */
   | { kind: "connect"; approval: ApprovalOutput; integration: string; repos?: boolean }
+  /** An account on a connected app to set up there and then (request_setup). */
+  | { kind: "setup"; approval: ApprovalOutput; integration: string }
   /** A task handed to a teammate (hand_off). */
   | { kind: "handoff"; handoff: HandedOver }
   /** A playbook's report (a `data-playbook` part): what it did, as a card. */
@@ -1105,14 +1121,17 @@ function groupParts(parts: Part[]): PartGroup[] {
       groups.push({ kind: "handoff", handoff });
       continue;
     }
+    // The app: the request's own (asked for by any tool), else the call's.
     const integration =
-      isToolUIPart(part) &&
-      (part.input as { integration?: unknown } | undefined)?.integration;
+      (approval?.input as { integration?: unknown } | undefined)?.integration ??
+      (isToolUIPart(part) && (part.input as { integration?: unknown } | undefined)?.integration);
     if (
       approval?.action === "request_connect" &&
       typeof integration === "string"
     ) {
       groups.push({ kind: "connect", approval, integration });
+    } else if (approval?.action === "request_setup" && typeof integration === "string") {
+      groups.push({ kind: "setup", approval, integration });
     } else if (approval?.action === "github_choose_repos") {
       // No repositories visible: the same card, to choose some on GitHub.
       groups.push({ kind: "connect", approval, integration: "github", repos: true });
@@ -1184,6 +1203,8 @@ function groupParts(parts: Part[]): PartGroup[] {
       groups.push({ kind: "book", book: bookOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && strategyStartedOf(part.output)) {
       groups.push({ kind: "strategy", started: strategyStartedOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && compareOf(part.output)) {
+      groups.push({ kind: "compare", answer: compareOf(part.output)!, toolCallId: part.toolCallId });
     } else if (isToolUIPart(part) && part.state === "output-available" && oddsOf(part.output)) {
       groups.push({ kind: "odds", odds: oddsOf(part.output)!, toolCallId: part.toolCallId });
     } else if (isToolUIPart(part) && part.state === "output-available" && predictionMarketOf(part.output)) {

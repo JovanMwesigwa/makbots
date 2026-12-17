@@ -1,4 +1,5 @@
 import Image from "next/image"
+import { LIMITLESS_ON } from "@/lib/prediction-platforms"
 import type { IconType } from "react-icons"
 import { LuCalendarClock, LuTicket, LuZap } from "react-icons/lu"
 import { FaSlack } from "react-icons/fa"
@@ -81,7 +82,7 @@ export interface AppPermission {
   walletKey?: boolean
 }
 
-export const APPS: AppInfo[] = [
+const ALL_APPS: AppInfo[] = [
   {
     key: "google_calendar",
     name: "Google Calendar",
@@ -412,18 +413,26 @@ export const APPS: AppInfo[] = [
     dapp: true,
     name: "Limitless",
     description:
-      "Prediction markets on Base about crypto prices, football and other sports, politics and finance: see what the market expects and how its odds moved, and practise with pretend money.",
+      "Prediction markets on Base about crypto prices, football and other sports, politics and finance: see what the market expects and how its odds moved, practise with pretend money, and place live bets from your own Limitless account.",
     category: "trading",
     capabilities: [
       "Find markets about any topic, or what's trending, with each outcome's odds",
       "An outcome's price history and the best bid and ask",
       "Practice bets with pretend money, filled at the real order book and settled when the market is decided",
+      "Live bets from your own Limitless account, made in a click for your Privy wallet, within the betting rules you set",
     ],
-    safeguard: "Practice bets move no money. Live bets on Limitless are coming.",
+    safeguard:
+      "Practice bets move no money. Live bets come from your own Privy wallet on Base, which signs each one, only within the betting rules you set for each agent (on autopilot, or with your approval each time).",
     connectReason: "so agents can read prediction markets",
     permissions: [
       { key: "read", label: "See markets and odds", description: "Markets, their odds and history" },
       { key: "paper", label: "Practice bets", description: "Placed and sold when you ask; no money moves", requires: ["read"] },
+      {
+        key: "trade",
+        label: "Live bets",
+        description: "Real bets within your rules (on autopilot, or with your approval each time), and selling them",
+        requires: ["read"],
+      },
     ],
   },
   {
@@ -494,6 +503,9 @@ export const APPS: AppInfo[] = [
     safeguard: "Practice bets move no money. Live bets need the venue's account (Polymarket) and the agent's betting rules.",
   },
 ]
+
+/** Every app there is (Limitless only when it's on: LIMITLESS_ON). */
+export const APPS: AppInfo[] = ALL_APPS.filter((a) => LIMITLESS_ON || a.key !== "limitless")
 
 /**
  * The apps that really connect: the account each goes through

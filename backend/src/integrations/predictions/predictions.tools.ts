@@ -5,7 +5,12 @@ import { ApprovalsService } from '../../tools/approvals.service.js';
 import { currentReply } from '../../tools/reply-context.js';
 import { objectSchema } from '../../tools/tool-schema.js';
 import { GrantsService } from '../grants/grants.service.js';
-import { IntegrationTools, ToolInputError } from '../integration-tools.js';
+import {
+  IntegrationTools,
+  NeedsAccessError,
+  ToolInputError,
+} from '../integration-tools.js';
+import { PredictionCompare } from './prediction-compare.js';
 import { PredictionLive } from './prediction-live.js';
 import { AUTONOMY, RULES_CEILING_USD } from './prediction-rules.js';
 import { PredictionSettler } from './prediction-settle.js';
@@ -22,22 +27,33 @@ import {
   Predictions,
   type VenueEvent,
 } from './predictions.service.js';
-import { PREDICTION_VENUE_KEYS } from './prediction-permissions.js';
+import {
+  LIMITLESS_ON,
+  PREDICTION_PERMISSIONS,
+  PREDICTION_VENUE_KEYS,
+  PREDICTION_VENUE_NAMES,
+} from './prediction-permissions.js';
+
+/** The tools that move money: only on a venue that takes live bets. */
+const MONEY_TOOLS: readonly string[] = [
+  ...PREDICTION_PERMISSIONS.trade,
+  ...PREDICTION_PERMISSIONS.funds,
+];
 
 const MAX_EVENTS = 10;
+/** Shared events compared at most. */
+const MAX_COMPARED = 5;
 
 /** The venues' keys, for the tools' schemas (PredictionVenues checks them against the venues there are). */
 const VENUE = {
   type: 'string',
   enum: [...PREDICTION_VENUE_KEYS],
-  description:
-    'The venue: "polymarket" or "limitless", as prediction_search gives it. Leave out when the agent can use only one.',
+  description: `The venue: ${PREDICTION_VENUE_KEYS.map((k) => `"${k}"`).join(' or ')}, as prediction_search gives it. Leave out when the agent can use only one.`,
 } as const;
 
 const MARKET_ID = {
   type: 'string',
-  description:
-    'The market\'s id on its venue, as prediction_search gives it (Polymarket: a number, e.g. "516710"; Limitless: a slug, e.g. "sevilla-1797238803293")',
+  description: `The market's id on its venue, as prediction_search gives it (Polymarket: a number, e.g. "516710"${LIMITLESS_ON ? '; Limitless: a slug, e.g. "sevilla-1797238803293"' : ''})`,
   maxLength: 120,
 } as const;
 
@@ -55,6 +71,7 @@ export class PredictionTools {
     private readonly approvals: ApprovalsService,
     private readonly runner: IntegrationTools,
     private readonly settler: PredictionSettler,
+    private readonly compareService: PredictionCompare,
   ) {}
 
   @AgentFunction({
@@ -190,6 +207,135 @@ export class PredictionTools {
         opportunities: true,
         ...found,
       };
+    });
+  }
+
+  @AgentFunction({
+    name: 'prediction_compare',
+    description: `Lines up the same prediction markets across the venues the agent can use (Polymarket, Limitless…): events about a topic (or the most traded in a category: ${PREDICTION_CATEGORIES.join(', ')}) found on each venue and matched in code (a match by its teams, a price ladder by its thresholds, else by title, ending within two days), each shared bet with every venue's price and what buying costs there now (its best ask), the cheapest marked, and how far apart they are in points. Shown to the user as a card they can bet from at the best price. Also lists what only one venue has. Matches are proposals: before calling two markets the same bet, check both rules (each quote's rules, or prediction_market) — another price source or cutoff makes them different bets. ${ODDS} For what a given amount buys on each, use prediction_best_price.`,
+    inputSchema: objectSchema<{
+      query?: string;
+      category?: PredictionCategory;
+      limit?: number;
+    }>(
+      {
+        query: {
+          type: 'string',
+          description:
+            'The topic in a few words, e.g. "sevilla", "bitcoin december". Leave out for the most traded in a category.',
+          maxLength: 120,
+        },
+        category: {
+          type: 'string',
+          enum: [...PREDICTION_CATEGORIES],
+          description:
+            'With no topic: compare the most traded now in this category.',
+        },
+        limit: {
+          type: 'integer',
+          description: `How many shared events, 1 to ${MAX_COMPARED}. 3 if not given.`,
+        },
+      },
+      [],
+    ),
+  })
+  compare(
+    input: { query?: string; category?: PredictionCategory; limit?: number },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('prediction_compare', ctx, async () => {
+      const query = input.query?.trim() || undefined;
+      const category = PREDICTION_CATEGORIES.find((c) => c === input.category);
+      if (!query && !category)
+        throw new ToolInputError(
+          'Give a topic (query) or a category to compare.',
+        );
+      if (this.venues.keys().length < 2)
+        throw new ToolInputError(
+          `Comparing prices needs a second prediction platform, and makbots has only ${PREDICTION_VENUE_NAMES} for now.`,
+        );
+      const venues = await this.venuesFor('prediction_compare');
+      if (venues.length < 2) {
+        const other = this.venues.keys().find((k) => k !== venues[0])!;
+        throw new NeedsAccessError(
+          other,
+          `To compare prices on ${this.venues.get(other).name} with ${this.venues.get(venues[0]).name}'s.`,
+          { tool: 'prediction_compare' },
+        );
+      }
+      const limit = Math.min(
+        Math.max(Math.floor(input.limit ?? 3), 1),
+        MAX_COMPARED,
+      );
+      const found = await this.compareService.compare(
+        venues,
+        query,
+        query ? undefined : category,
+        limit,
+      );
+      return {
+        shown:
+          "The user sees these side by side on a card and can bet at the best price from it. Don't repeat the prices: say where the odds differ most and whether the rules match.",
+        venues,
+        query: query ?? null,
+        category: query ? null : (category ?? null),
+        ...found,
+        note: found.comparisons.length
+          ? 'Matched in code by teams, thresholds, title and end date: read both rules before treating them as the same bet.'
+          : 'No event was found on more than one venue for this.',
+      };
+    });
+  }
+
+  @AgentFunction({
+    name: 'prediction_best_price',
+    description:
+      "What an amount buys of the same bet on each venue now, walked through each venue's order book as a bet would fill: shares, average price, whether the book runs out, and what it pays if it wins, most shares first. The first is the best price for that amount (a cheaper top price can fill worse on a thin book). Places nothing: bet on the best venue next (prediction_paper_buy or prediction_bet with its venue, market and outcome). The legs come from prediction_compare.",
+    inputSchema: objectSchema<{
+      legs: { venue: string; marketId: string; outcome: string }[];
+      amountUsd: number;
+    }>(
+      {
+        legs: {
+          type: 'array',
+          minItems: 2,
+          maxItems: 4,
+          description:
+            'The same bet on each venue: its venue, market id and outcome, as prediction_compare gives them.',
+          items: {
+            type: 'object',
+            properties: {
+              venue: VENUE,
+              marketId: MARKET_ID,
+              outcome: {
+                type: 'string',
+                description: 'The outcome on that venue ("Yes", "No", a team)',
+                maxLength: 80,
+              },
+            },
+            required: ['venue', 'marketId', 'outcome'],
+            additionalProperties: false,
+          },
+        },
+        amountUsd: {
+          type: 'number',
+          description: `Dollars to bet, ${MIN_BET_USD} to ${MAX_BET_USD}.`,
+        },
+      },
+      ['legs', 'amountUsd'],
+    ),
+  })
+  bestPrice(
+    input: {
+      legs: { venue: string; marketId: string; outcome: string }[];
+      amountUsd: number;
+    },
+    ctx: AgentFunctionContext,
+  ) {
+    return this.runner.run('prediction_best_price', ctx, async () => {
+      for (const leg of input.legs ?? [])
+        await this.venuesFor('prediction_best_price', leg.venue);
+      return this.compareService.bestPrice(input.legs ?? [], input.amountUsd);
     });
   }
 
@@ -600,17 +746,33 @@ export class PredictionTools {
       this.venues.keys(),
     );
     if (!named) {
-      if (!allowed.length)
-        throw new ToolInputError(
-          'The agent has no prediction market venue it can use for this: the user gives it access in Apps.',
+      if (!allowed.length) {
+        const first = this.venues.get(this.venues.keys()[0]);
+        throw new NeedsAccessError(
+          first.key,
+          `For what you asked on ${first.name}.`,
+          {
+            tool,
+          },
         );
+      }
       return allowed;
     }
     const venue = this.venues.get(named);
-    if (!allowed.includes(venue.key))
-      throw new ToolInputError(
-        `The agent can't do this on ${venue.name}: the user connects ${venue.name} and gives the agent access in Apps → ${venue.name}${allowed.length ? `. It can on ${allowed.map((k) => this.venues.get(k).name).join(', ')}` : ''}.`,
+    if (!allowed.includes(venue.key)) {
+      // A venue without live bets has no permission for them to ask for.
+      if (!venue.live && MONEY_TOOLS.includes(tool))
+        throw new ToolInputError(
+          `${venue.name} doesn't take live bets through makbots yet: practice bets work there.`,
+        );
+      throw new NeedsAccessError(
+        venue.key,
+        `For what you asked on ${venue.name}.`,
+        {
+          tool,
+        },
       );
+    }
     return [venue.key];
   }
 

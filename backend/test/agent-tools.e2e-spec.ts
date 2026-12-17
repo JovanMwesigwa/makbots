@@ -256,7 +256,7 @@ describe('Agent tools (e2e)', () => {
     });
     // Notion doesn't exist.
     expect(model.lastCall?.instructions).toContain(
-      "aren't connected yet, so you can't use them: notion",
+      "These tools of yours aren't connected yet: notion. If a request needs one, ask for it with request_connect",
     );
   });
 

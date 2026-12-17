@@ -1,3 +1,4 @@
+import { LIMITLESS_ON } from './predictions/prediction-permissions.js';
 import { GITHUB } from './github/github.integration.js';
 import { GMAIL } from './gmail/gmail.integration.js';
 import { LINEAR } from './linear/linear.integration.js';
@@ -45,7 +46,8 @@ export const INTEGRATIONS: readonly Integration[] = [
   HYPERLIQUID,
   // Prediction markets, read-only and on paper.
   POLYMARKET,
-  LIMITLESS,
+  // Off for now (LIMITLESS_ON).
+  ...(LIMITLESS_ON ? [LIMITLESS] : []),
 ];
 
 export const INTEGRATION_KEYS = INTEGRATIONS.map((i) => i.key);

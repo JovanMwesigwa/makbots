@@ -5,6 +5,7 @@
  * never sent.
  */
 
+import { LIMITLESS_ON } from "@/lib/prediction-platforms"
 import {
   ActivityIcon,
   ArrowDownToLineIcon,
@@ -38,6 +39,7 @@ import {
   ZapIcon,
 } from "lucide-react"
 
+import { AppMark } from "@/components/apps/apps-catalog"
 import { ChainLogo } from "@/components/apps/crypto-logos"
 import type { PromptCommand } from "@/components/kokonutui/ai-prompt"
 import type { PerpMarket } from "@/lib/api/types"
@@ -93,7 +95,7 @@ const TRADING = "Trading"
 const PREDICTIONS = "Prediction markets"
 const AGENT = "This agent"
 
-/** Polymarket's categories for /odds: the most traded today in each (the backend's PREDICTION_CATEGORIES). */
+/** Prediction markets' categories for /odds: the most traded today in each (the backend's PREDICTION_CATEGORIES). */
 const ODDS_CATEGORIES: PromptCommand[] = [
   { id: "sports", label: "sports", description: "Games and matches", icon: <TrophyIcon /> },
   { id: "crypto", label: "crypto", description: "Bitcoin, Ether and other coins' prices", icon: <BitcoinIcon /> },
@@ -101,13 +103,65 @@ const ODDS_CATEGORIES: PromptCommand[] = [
   { id: "tech", label: "tech", description: "AI, companies and launches", icon: <CpuIcon /> },
   { id: "commodities", label: "commodities", description: "Gold, oil and other commodities", icon: <GemIcon /> },
   { id: "weather", label: "weather", description: "Temperatures in cities around the world", icon: <CloudSunIcon /> },
+  { id: "finance", label: "finance", description: "Stocks, rates and the economy", icon: <ChartLineIcon /> },
 ].map((c) => ({ ...c, hint: "[1-10]", example: `/odds ${c.label} 10`, group: "Categories" }))
+
+/**
+ * The prediction market platforms, to pick one for a command (only its
+ * markets, even if the agent has others), each by its logo and name, with
+ * the categories it has. The backend's prediction venues.
+ */
+const ALL_PLATFORMS: { id: string; name: string; about: string; categories: string[] }[] = [
+  {
+    id: "polymarket",
+    name: "Polymarket",
+    about: "practice and live bets",
+    categories: ["sports", "crypto", "politics", "tech", "commodities", "weather", "finance"],
+  },
+  { id: "limitless", name: "Limitless", about: "practice and live bets, on Base", categories: ["sports", "crypto", "politics", "finance"] },
+]
+const PLATFORMS = ALL_PLATFORMS.filter((p) => LIMITLESS_ON || p.id !== "limitless")
+/** "[platform] " in a hint, when there's more than one to pick. */
+const PLATFORM_HINT = PLATFORMS.length > 1 ? "[platform] " : ""
+
+/**
+ * Each platform as an option after `command` ("/odds limitless"), its
+ * categories next unless `alone`: shown by its logo and name, so it's
+ * clear which platform's markets will come back.
+ */
+function platformOptions(command: string, alone = false): PromptCommand[] {
+  // One platform: nothing to pick.
+  if (PLATFORMS.length < 2) return []
+  return PLATFORMS.map((p) => ({
+    id: p.id,
+    label: p.id,
+    hint: alone ? "[1-10]" : "[category] [1-10] or [topic]",
+    title: p.name,
+    description: `Only ${p.name}'s markets · ${p.about}`,
+    keywords: [p.name],
+    example: alone ? `${command} ${p.id} 5` : `${command} ${p.id} ${p.categories[0]}`,
+    icon: <AppMark appKey={p.id} className="size-4" />,
+    group: "Platform",
+    ...(!alone && {
+      options: ODDS_CATEGORIES.filter((c) => p.categories.includes(c.id)).map((c) => ({
+        ...c,
+        example: `${command} ${p.id} ${c.label}`,
+      })),
+    }),
+  }))
+}
 
 /** What /trending can show: Hyperliquid's biggest movers, Polymarket's most traded, or both. */
 const TRENDING: PromptCommand[] = [
   { id: "perps", label: "perps", description: "Hyperliquid's biggest movers today", icon: <ChartCandlestickIcon /> },
-  { id: "predictions", label: "predictions", description: "Polymarket's most traded today", icon: <VoteIcon /> },
-].map((c) => ({ ...c, hint: "[1-10]", example: `/trending ${c.label} 5`, group: "Trending" }))
+  {
+    id: "predictions",
+    label: "predictions",
+    description: "Prediction markets' most traded today",
+    icon: <VoteIcon />,
+    options: platformOptions("/trending predictions", true),
+  },
+].map((c) => ({ ...c, hint: c.id === "predictions" ? `${PLATFORM_HINT}[1-10]` : "[1-10]", example: `/trending ${c.label} 5`, group: "Trending" }))
 
 /**
  * Which /opportunities brief: Hyperliquid's setups (the default), on
@@ -129,11 +183,14 @@ function opportunityOptions(markets: PromptCommand[]): PromptCommand[] {
     {
       id: "predictions",
       label: "predictions",
-      hint: "[category|topic] [1-10]",
-      description: "Polymarket: big moves, closing soon, coin flips",
+      hint: `${PLATFORM_HINT}[category|topic] [1-10]`,
+      description: "Prediction markets: big moves, closing soon, coin flips",
       example: "/opportunities predictions crypto",
       icon: <VoteIcon />,
-      options: ODDS_CATEGORIES.map((c) => ({ ...c, example: `/opportunities predictions ${c.label}` })),
+      options: [
+        ...platformOptions("/opportunities predictions"),
+        ...ODDS_CATEGORIES.map((c) => ({ ...c, example: `/opportunities predictions ${c.label}` })),
+      ],
     },
   ].map((c) => ({ ...c, group: "Brief" }))
 }
@@ -355,7 +412,7 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       // The same command as Trading's, listed here too: "/opportunities predictions".
       id: "opportunities-predictions",
       label: "opportunities",
-      hint: "predictions [category|topic] [1-10]",
+      hint: `predictions ${PLATFORM_HINT}[category|topic] [1-10]`,
       description: "Prediction markets worth a look today, and why",
       example: "/opportunities predictions sports",
       icon: <SunriseIcon />,
@@ -375,13 +432,28 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
     {
       id: "odds",
       label: "odds",
-      hint: "[category] [1-10] or [topic]",
-      description: "Prediction markets on Polymarket, to bet on from the card",
+      hint: `${PLATFORM_HINT}[category] [1-10] or [topic]`,
+      description: "Prediction markets' odds, to bet on from the card",
       example: "/odds sports 5",
       icon: <VoteIcon />,
-      options: ODDS_CATEGORIES,
+      options: [...platformOptions("/odds"), ...ODDS_CATEGORIES],
       group: PREDICTIONS,
     },
+    // Comparing needs two platforms.
+    ...(PLATFORMS.length > 1
+      ? [
+          {
+            id: "compare",
+            label: "compare",
+            hint: "<topic or category>",
+            description: "The same markets on every platform, side by side, and the best price",
+            example: "/compare bitcoin",
+            icon: <ArrowLeftRightIcon />,
+            options: ODDS_CATEGORIES.map((c) => ({ ...c, hint: undefined, example: `/compare ${c.label}` })),
+            group: PREDICTIONS,
+          },
+        ]
+      : []),
     {
       id: "bets",
       label: "bets",

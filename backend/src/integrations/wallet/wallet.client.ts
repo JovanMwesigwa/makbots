@@ -13,6 +13,12 @@ import { NotConnectedError } from '../connections/connections.service.js';
 import { IntegrationApiError } from '../integration-tools.js';
 import { COW_CHAIN_IDS, COW_SETTLEMENT } from '../cow/cow-network.js';
 import { HYPERLIQUID_SIGNING } from '../hyperliquid/hyperliquid-network.js';
+import { LIMITLESS_ON } from '../predictions/prediction-permissions.js';
+import {
+  LIMITLESS_CHAIN_ID,
+  LIMITLESS_EXCHANGES,
+  LIMITLESS_SIGN_IN,
+} from '../limitless/limitless-contracts.js';
 import {
   CLOB_AUTH,
   POLYMARKET_CHAIN_ID,
@@ -635,6 +641,19 @@ export class Wallets {
   }
 
   /**
+   * Signs a message (personal_sign) as the user's EVM wallet: the policy
+   * lets it sign only Limitless's sign-in message.
+   */
+  async signMessage(userId: string, message: string): Promise<`0x${string}`> {
+    await this.policyCurrent(userId);
+    const { privy, id } = await this.walletOf(userId);
+    const signed = await this.call(() =>
+      privy.wallets().ethereum().signMessage(id, { message }),
+    );
+    return signed.signature as `0x${string}`;
+  }
+
+  /**
    * Puts the policy on the wallet again, now: after the user's Polymarket
    * Deposit Wallet is made, so the wallet may sign its batches.
    */
@@ -912,6 +931,35 @@ function polymarketRules(depositWallet?: string) {
 }
 
 /**
+ * Limitless, on Base: its sign-in message (proving the wallet owns the
+ * user's Limitless account, as it's made) and orders to its exchanges.
+ */
+function limitlessRules() {
+  return [
+    {
+      name: 'Limitless sign-in',
+      method: 'personal_sign' as const,
+      action: 'ALLOW' as const,
+      conditions: [
+        {
+          field_source: 'message' as const,
+          field: 'content' as const,
+          operator: 'starts_with' as const,
+          value: LIMITLESS_SIGN_IN,
+        },
+      ],
+    },
+    ...LIMITLESS_EXCHANGES.flatMap((venue, i) =>
+      typedDataRules(
+        `Limitless orders, exchange ${i + 1}`,
+        venue.exchange,
+        LIMITLESS_CHAIN_ID,
+      ),
+    ),
+  ];
+}
+
+/**
  * The wallet's policy in the user's app: it may send only on makbots'
  * networks. One per app, kept up to date: found again by its name and its
  * networks updated (connecting again, or new keys), else made.
@@ -995,6 +1043,8 @@ async function policyIn(privy: PrivyClient, depositWallet?: string) {
       ],
     },
     ...polymarketRules(depositWallet),
+    // Off for now (LIMITLESS_ON): bump POLICY_VERSION when it's turned on.
+    ...(LIMITLESS_ON ? limitlessRules() : []),
   ];
   for await (const found of privy.policies().list())
     if (found.name === POLICY_NAME && found.chain_type === 'ethereum')
