@@ -113,6 +113,19 @@ export interface PerpOrder {
 }
 
 /** The account: what it's worth, what's free to trade or withdraw, its positions and orders. */
+/** A fill on the account, as the watcher reads it to tell how a position closed. */
+export interface PerpFill {
+  price: number;
+  size: number;
+  /** Realised P&L of the fill (0 on an opening one). */
+  closedPnl: number;
+  fee: number;
+  orderId: number;
+  /** It opened or added to the position ("Open Long"…), rather than reducing it. */
+  opening: boolean;
+  liquidation: boolean;
+}
+
 export interface PerpAccount {
   address: string;
   link: string;
@@ -809,7 +822,7 @@ export class Hyperliquid {
     return account;
   }
 
-  /** The account's fills on a market since a time, oldest first: price, realised result, fee, and whether it was a liquidation. */
+  /** The account's fills on a market since a time, oldest first: price, size, realised result, fee, the order it was, and whether it opened or was a liquidation. */
   async fillsSince(userId: string, market: string, since: Date) {
     const user = await this.address(userId);
     const fills = await this.call(() =>
@@ -820,14 +833,37 @@ export class Hyperliquid {
     return fills
       .filter((f) => f.coin === market)
       .sort((a, b) => a.time - b.time)
-      .map((f) => ({
+      .map((f): PerpFill => ({
         price: Number(f.px),
+        size: Number(f.sz),
         closedPnl: Number(f.closedPnl),
         fee: Number(f.fee),
+        orderId: f.oid,
+        opening: /^open/i.test(f.dir),
         liquidation:
           !!(f as { liquidation?: unknown }).liquidation ||
           /liquidat/i.test(f.dir),
       }));
+  }
+
+  /** Funding on a market since a time, in USD: positive received, negative paid. */
+  async fundingSince(userId: string, market: string, since: Date) {
+    const user = await this.address(userId);
+    const rows = await this.call(() =>
+      this.api.info().userFunding({ user, startTime: since.getTime() }),
+    );
+    return rows
+      .filter((r) => r.delta.coin === market)
+      .reduce((total, r) => total + Number(r.delta.usdc), 0);
+  }
+
+  /** An order's kind, as Hyperliquid names it ("Take Profit Market", "Stop Market", "Market"…); null if unknown. */
+  async orderKind(userId: string, orderId: number): Promise<string | null> {
+    const user = await this.address(userId);
+    const res = await this.call(() =>
+      this.api.info().orderStatus({ user, oid: orderId }),
+    );
+    return res.status === 'order' ? res.order.order.orderType : null;
   }
 
   /** The account and the agent's rules, for the agent. */

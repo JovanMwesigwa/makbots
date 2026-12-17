@@ -50,6 +50,7 @@ import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
 import type {
   Agent,
+  ClosedPerp,
   PerpAccount,
   PerpExchange,
   PerpMarket,
@@ -479,26 +480,96 @@ function OrderRow({ order, compact }: { order: PerpOrder; compact: boolean }) {
   )
 }
 
-type Tab = "positions" | "orders"
+type Tab = "positions" | "orders" | "closed"
+
+/** How a position closed, in words and a colour: take profit green, stop loss and liquidation red. */
+const CLOSED_BY: Record<NonNullable<ClosedPerp["closedBy"]>, [string, string]> = {
+  take_profit: ["Take profit", "var(--g-st-done-text)"],
+  stop_loss: ["Stop loss", "var(--g-danger)"],
+  liquidated: ["Liquidated", "var(--g-danger)"],
+  closed: ["Closed", "#8A8F98"],
+}
+
+/** A price without its "$", or "--" when unknown. */
+const bare = (n: number | null) => (n === null ? "--" : price(n).slice(1))
+
+/** The latest closed positions, refreshed now and then and whenever one closes. */
+function useClosedPositions(openCount: number) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const query = useQuery({ ...trpc.hyperliquid.closedPositions.queryOptions(), refetchInterval: REFRESH_MS * 4 })
+  // The watcher records a close within a couple of minutes of it: look again when the count drops.
+  const seen = React.useRef(openCount)
+  React.useEffect(() => {
+    if (openCount < seen.current) void queryClient.invalidateQueries(trpc.hyperliquid.closedPositions.queryFilter())
+    seen.current = openCount
+  }, [openCount, queryClient, trpc])
+  return query
+}
+
+/** One closed position: how it ended, the result after fees and funding, entry and exit, and when. */
+function ClosedRow({ position: p, compact }: { position: ClosedPerp; compact: boolean }) {
+  const [label, color] = CLOSED_BY[p.closedBy ?? "closed"]
+  const when = p.closedAt ? new Date(p.closedAt) : null
+  return (
+    <li className="flex flex-col gap-3 py-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="t-title text-g-1">{p.market}</span>
+            <SideBadge isLong={p.side === "long"} />
+            <span
+              className="inline-flex h-6 shrink-0 items-center rounded-(--g-r-2xs) px-2 text-[12px] font-semibold"
+              style={{ backgroundColor: `color-mix(in srgb, ${color} 16%, transparent)`, color }}
+            >
+              {label}
+            </span>
+          </span>
+          {when && (
+            <span className="t-meta text-g-3">
+              {when.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          <span className="t-meta text-g-3">Result</span>
+          <span className={cn("text-[19px] leading-6 font-semibold tabular-nums", p.pnlUsd === null ? "text-g-4" : tone(p.pnlUsd))}>
+            {p.pnlUsd === null ? "--" : signed(p.pnlUsd)}
+          </span>
+        </div>
+      </div>
+
+      <dl className={cn("grid gap-x-3 gap-y-2", compact ? "grid-cols-2" : "grid-cols-4")}>
+        <Stat label="Entry → exit" value={`${bare(p.entryPrice)} → ${bare(p.exitPrice)}`} />
+        <Stat label={`Size (${unitOf(p.market)})`} value={p.size ?? "--"} end={compact} />
+        <Stat label="Fees" value={p.feesUsd === null ? "--" : money(-p.feesUsd)} />
+        <Stat label="Funding" value={p.fundingUsd === null ? "--" : signed(p.fundingUsd)} end />
+      </dl>
+    </li>
+  )
+}
 
 /**
- * Positions and waiting orders in tabs, with Close All, a summary of the
- * open positions (long / short value, margin, unrealized P&L), and a row
- * for each.
+ * Positions, waiting orders and closed positions in tabs, with Close All,
+ * a summary of the open positions (long / short value, margin, unrealized
+ * P&L), and a row for each.
  */
 export function PositionsAndOrders({ account, compact = false }: { account: PerpAccount; compact?: boolean }) {
   const [tab, setTab] = React.useState<Tab>("positions")
+  const closed = useClosedPositions(account.positions.length)
+  const closedList = closed.data ?? []
   const longs = account.positions.filter((p) => p.isLong).reduce((t, p) => t + p.valueUsd, 0)
   const shorts = account.positions.filter((p) => !p.isLong).reduce((t, p) => t + p.valueUsd, 0)
   const unrealised = account.positions.reduce((t, p) => t + p.unrealizedPnl, 0)
   const tabs: { value: Tab; label: string; count: number }[] = [
     { value: "positions", label: "Positions", count: account.positions.length },
     { value: "orders", label: "Orders", count: account.orders.length },
+    { value: "closed", label: "Closed", count: closedList.length },
   ]
   return (
     <div className="flex flex-col">
       <div className="flex items-end justify-between gap-3 border-b border-border/70">
-        <div role="tablist" aria-label="Positions and orders" className="flex gap-5">
+        <div role="tablist" aria-label="Positions, orders and closed positions" className="flex gap-5">
           {tabs.map((t) => (
             <button
               key={t.value}
@@ -543,7 +614,21 @@ export function PositionsAndOrders({ account, compact = false }: { account: Perp
         </dl>
       )}
 
-      {(tab === "positions" ? account.positions : account.orders).length === 0 ? (
+      {tab === "closed" ? (
+        closed.isPending ? (
+          <Skeleton className="mt-3 h-24 rounded-lg" />
+        ) : closed.isError ? (
+          <p className="py-8 text-center t-side text-g-3">{errorInfo(closed.error).message}</p>
+        ) : closedList.length === 0 ? (
+          <p className="py-8 text-center t-side text-g-3">No closed positions yet.</p>
+        ) : (
+          <ul className="flex flex-col divide-y divide-border/60">
+            {closedList.map((p) => (
+              <ClosedRow key={p.id} position={p} compact={compact} />
+            ))}
+          </ul>
+        )
+      ) : (tab === "positions" ? account.positions : account.orders).length === 0 ? (
         <p className="py-8 text-center t-side text-g-3">
           {tab === "positions" ? "No open positions." : "No waiting orders."}
         </p>

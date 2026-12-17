@@ -66,6 +66,8 @@ type Position = {
 };
 let positions: Position[] = [];
 let fills: Record<string, unknown>[] = [];
+let funding: Record<string, unknown>[] = [];
+
 let withdrawable = '1000';
 const exchanged: { action: Record<string, unknown>; signature: unknown }[] = [];
 
@@ -238,6 +240,34 @@ function info(payload: Record<string, unknown>) {
       return [];
     case 'userFillsByTime':
       return fills;
+    case 'userFunding':
+      return funding;
+    case 'orderStatus':
+      return {
+        status: 'order',
+        order: {
+          order: {
+            coin: 'BTC',
+            side: 'A',
+            limitPx: '95000',
+            sz: '0',
+            oid: payload.oid,
+            timestamp: Date.now(),
+            origSz: '0.005',
+            triggerCondition: 'N/A',
+            isTrigger: false,
+            triggerPx: '0',
+            children: [],
+            isPositionTpsl: false,
+            reduceOnly: true,
+            orderType: 'Market',
+            tif: 'FrontendMarket',
+            cloid: null,
+          },
+          status: 'filled',
+          statusTimestamp: Date.now(),
+        },
+      };
     case 'l2Book':
       return {
         coin: payload.coin,
@@ -529,6 +559,7 @@ describe('Hyperliquid perps (e2e)', () => {
   beforeEach(() => {
     positions = [];
     fills = [];
+    funding = [];
     withdrawable = '1000';
     exchanged.length = 0;
     irisAsked.length = 0;
@@ -796,8 +827,40 @@ describe('Hyperliquid perps (e2e)', () => {
     // The key is used again, not approved again.
     expect(signed).toHaveLength(1);
 
-    // The watcher sees it closed and the agent says so in the chat.
+    // The watcher sees it closed and the agent says so in the chat: the
+    // result counts both fees and the funding paid while it was open.
+    funding = [
+      {
+        time: Date.now(),
+        hash: `0x${'00'.repeat(32)}`,
+        delta: {
+          type: 'funding',
+          coin: 'BTC',
+          usdc: '-0.1',
+          szi: '0.005',
+          fundingRate: '0.0000125',
+          nSamples: null,
+        },
+      },
+    ];
     fills = [
+      {
+        coin: 'BTC',
+        px: '100000',
+        sz: '0.005',
+        side: 'B',
+        time: Date.now() - 1000,
+        startPosition: '0',
+        dir: 'Open Long',
+        closedPnl: '0',
+        hash: `0x${'00'.repeat(32)}`,
+        oid: 8,
+        crossed: true,
+        fee: '0.25',
+        tid: 0,
+        feeToken: 'USDC',
+        twapId: null,
+      },
       {
         coin: 'BTC',
         px: '100500',
@@ -819,8 +882,26 @@ describe('Hyperliquid perps (e2e)', () => {
     expect(await app.get(PerpsWatcher).check(me.userId)).toBeNull();
     const after = await c.settled(id, 4);
     expect(after[3].parts[0].text).toBe(
-      'My long on BTC closed at $100,500. Result: +$2.25, fees included.',
+      'My long on BTC closed at $100,500 (entry $100,000). Result: +$1.90 (fees $0.50, funding -$0.10).',
     );
+    // Kept for the app's Closed list.
+    const closed = await http()
+      .get('/integrations/hyperliquid/positions/closed')
+      .auth(me.token, { type: 'bearer' })
+      .expect(200);
+    expect(closed.body).toMatchObject([
+      {
+        market: 'BTC',
+        side: 'long',
+        closedBy: 'closed',
+        entryPrice: 100000,
+        exitPrice: 100500,
+        size: 0.005,
+        pnlUsd: 1.9,
+        feesUsd: 0.5,
+        fundingUsd: -0.1,
+      },
+    ]);
   });
 
   it('answers quotes, the order book and the account as numbers the chat shows as cards', async () => {

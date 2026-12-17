@@ -35,6 +35,7 @@ import {
   type Interval,
 } from './hyperliquid-candles.js';
 import { PerpsStrategies } from './perps-strategies.js';
+import { PerpsWatcher } from './perps-watch.js';
 import { BadRequestException } from '@nestjs/common';
 
 /**
@@ -49,7 +50,14 @@ export class HyperliquidController {
     private readonly hyperliquid: Hyperliquid,
     private readonly rules: PerpsRulesService,
     private readonly strategies: PerpsStrategies,
+    private readonly watcher: PerpsWatcher,
   ) {}
+
+  /** The latest closed positions opened through makbots, with how each turned out. */
+  @Get('positions/closed')
+  closedPositions(@CurrentUser() user: PublicUser) {
+    return this.watcher.closed(user.id);
+  }
 
   /** The account now (null without a Privy wallet). */
   @Get('account')

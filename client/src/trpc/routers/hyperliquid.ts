@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import type {
   AgentPerpsRules,
+  ClosedPerp,
   CandleBar,
   CandleSummary,
   IdeaLivePlan,
@@ -42,6 +43,11 @@ export const hyperliquidRouter = createTRPCRouter({
   /** GET /integrations/hyperliquid/account: null without a Privy wallet. */
   account: protectedProcedure.query(({ ctx }) =>
     backend<{ account: PerpAccount | null }>("/integrations/hyperliquid/account", { token: ctx.accessToken }),
+  ),
+
+  /** GET /integrations/hyperliquid/positions/closed: the latest closed positions, with how each turned out. */
+  closedPositions: protectedProcedure.query(({ ctx }) =>
+    backend<ClosedPerp[]>("/integrations/hyperliquid/positions/closed", { token: ctx.accessToken }),
   ),
 
   /** GET /integrations/hyperliquid/markets/all: every exchange's markets, and the exchanges' names. */
