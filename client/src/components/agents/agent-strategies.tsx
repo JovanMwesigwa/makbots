@@ -5,6 +5,7 @@ import { ArrowUpRightIcon, XIcon, ZapIcon } from "lucide-react"
 
 import { useAgent } from "@/components/agents/use-workspace"
 import { LIVE, StrategyRow, useStrategies } from "@/components/apps/strategies-center"
+import { FinishedGroup } from "@/components/apps/finished-group"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { displayName } from "@/lib/agents"
@@ -76,10 +77,13 @@ export function AgentStrategies({ agentId, onClose }: { agentId: string; onClose
               </div>
             )}
             {finished.length > 0 && (
-              <div className="flex flex-col gap-1">
-                <h3 className="t-caption text-g-4">Finished · {finished.length}</h3>
-                {rows(finished)}
-              </div>
+              <FinishedGroup
+                title={`Finished · ${finished.length}`}
+                active={running.length}
+                headerClassName="rounded-md py-1 t-caption text-g-4"
+              >
+                <div className="flex flex-col gap-1 pt-1">{rows(finished)}</div>
+              </FinishedGroup>
             )}
           </>
         )}

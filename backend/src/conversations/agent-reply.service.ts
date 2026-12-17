@@ -305,21 +305,21 @@ export class AgentReplyService {
               .join(' '),
           )
         : null;
-    // A trading playbook's chat: only its tools, held to its mode (trading-scope.ts).
+    // A trading playbook's chat: its tools, held to its mode (trading-scope.ts);
+    // then a shortcut narrows those, as in any chat.
     const scope = await tradingScope(this.prisma, conversationId);
+    const offered = scope ? scopedTools(scope, tools.names) : tools.names;
     const usable = await this.approvals.usable(
       ctx.user,
       ctx.organisationId,
-      scope
-        ? scopedTools(scope, tools.names)
-        : shortcut
-          ? tools.names.filter(
-              (name) =>
-                shortcut.some((prefix) => name.startsWith(prefix)) ||
-                name === 'request_access' ||
-                name === 'request_connect',
-            )
-          : tools.names,
+      shortcut
+        ? offered.filter(
+            (name) =>
+              shortcut.some((prefix) => name.startsWith(prefix)) ||
+              name === 'request_access' ||
+              name === 'request_connect',
+          )
+        : offered,
     );
     // Replies a teammate wrote are marked as theirs, so the agent doesn't take them for its own.
     const names = new Map([
