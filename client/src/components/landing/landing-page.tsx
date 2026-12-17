@@ -4,6 +4,7 @@ import {
   Check,
   CandlestickChart,
   Download,
+  FlaskConical,
   Gauge,
   KeyRound,
   Landmark,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Target,
+  Trophy,
   Waypoints,
 } from "lucide-react"
 
@@ -37,7 +39,7 @@ const CREW = [
 /** The AI providers an organisation can connect with its own key (backend/src/ai/ai-providers.ts). */
 const PROVIDERS = ["Claude", "OpenAI", "Gemini", "Mistral", "Grok", "DeepSeek", "Groq", "OpenRouter", "Together AI"]
 
-/** What agents trade, and where (Hyperliquid, the swap apps, CoW Protocol). */
+/** What agents trade, and where (Hyperliquid, Polymarket, the swap apps, CoW Protocol). */
 const MARKETS = [
   {
     Icon: CandlestickChart,
@@ -48,6 +50,16 @@ const MARKETS = [
     Icon: Layers,
     title: "Stocks, gold and pre-IPO",
     body: "Hyperliquid's other exchanges, from one search: Tesla, gold, silver, FX, even Anthropic and OpenAI.",
+  },
+  {
+    Icon: Trophy,
+    title: "Prediction markets",
+    body: "Bet on games, elections, crypto and more on Polymarket. Agents find the markets worth a look and show the odds.",
+  },
+  {
+    Icon: FlaskConical,
+    title: "Practise first",
+    body: "Try any bet or strategy on paper, at real prices, before a real dollar goes in.",
   },
   {
     Icon: ArrowLeftRight,
@@ -66,12 +78,12 @@ const EDGE = [
   {
     Icon: MessageSquareText,
     title: "One message to a full order",
-    body: "Say \u201clong BTC, $500 at 5x, stop at 95k\u201d or type /long. The agent builds the ticket: size, leverage, liquidation price, stop-loss and take-profit.",
+    body: "Say \u201clong BTC, $500 at 5x, stop at 95k\u201d or \u201c$10 on Liverpool to win\u201d. The agent builds the ticket: size, leverage, stop-loss and take-profit, or the odds and what you'd win.",
   },
   {
     Icon: ShieldCheck,
     title: "Nothing opens without you",
-    body: "Every new position waits on a ticket you can change, then opens exactly as you approved it. Close, or set a stop, in one tap.",
+    body: "Every new position waits on a ticket you can change, then opens exactly as you approved it. Bets go straight through only within the limits you set. Close, or sell, in one tap.",
   },
   {
     Icon: Gauge,
@@ -91,7 +103,7 @@ const EDGE = [
   {
     Icon: Sparkles,
     title: "Live markets, never made up",
-    body: "Prices, order books and funding come straight from the exchange, shown as cards in the chat. Agents don\u2019t guess a number.",
+    body: "Prices, order books, funding and odds come straight from the exchange, shown as cards in the chat. Agents don\u2019t guess a number.",
   },
 ]
 
@@ -104,6 +116,7 @@ const ONCHAIN = [
 /** The protocols and wallets agents work with (LIVE_APPS), and the chains they're on. */
 const PROTOCOLS = [
   { key: "hyperliquid", name: "Hyperliquid" },
+  { key: "polymarket", name: "Polymarket" },
   { key: "uniswap", name: "Uniswap" },
   { key: "aave", name: "Aave" },
   { key: "relay", name: "Relay" },
@@ -139,6 +152,7 @@ const APPS = [
 const CONTROL = [
   "Approve every new position, and change its size, leverage, stop-loss or take-profit first",
   "Trading rules for each agent: most leverage, largest trade and allowed markets",
+  "Betting limits for each agent: per bet, per day and in open bets",
   "A spending limit for each agent, checked on every payment",
   "Every step an agent takes is in its chat, to read back",
 ]
@@ -146,15 +160,19 @@ const CONTROL = [
 const FAQ = [
   {
     q: "What is Makbots?",
-    a: "AI agents that trade with you. Tell one what you want; it reads the markets, sets up the order on Hyperliquid, Uniswap, CoW Protocol or Jupiter, and opens it when you approve, from wallets you control. They also pay, lend and bridge, and handle work like support and partnerships.",
+    a: "AI agents that trade with you. Tell one what you want; it reads the markets, sets up the order on Hyperliquid, Polymarket, Uniswap, CoW Protocol or Jupiter, and opens it when you approve, from wallets you control. They also pay, lend and bridge, and handle work like support and partnerships.",
   },
   {
     q: "What can I trade?",
-    a: "Perpetuals on Hyperliquid (crypto, plus stocks, gold, silver, FX and pre-IPO markets on its other exchanges), spot swaps through Uniswap, 0x, Relay and Jupiter, and limit orders through CoW Protocol.",
+    a: "Perpetuals on Hyperliquid (crypto, plus stocks, gold, silver, FX and pre-IPO markets on its other exchanges), prediction markets on Polymarket, spot swaps through Uniswap, 0x, Relay and Jupiter, and limit orders through CoW Protocol.",
+  },
+  {
+    q: "How do prediction market bets work?",
+    a: "Ask about a game, an election or a price, and the agent shows the markets and their odds. Bet on paper to practise, or live from your own Polymarket account, which you connect with your own Builder key. Bets settle by themselves when the market is decided, and you see what you won.",
   },
   {
     q: "Does the AI trade on its own?",
-    a: "No. The agent prepares each new position as a ticket and waits for you. Code checks it against your rules, then opens exactly what you approved. Market data comes straight from the exchange.",
+    a: "Not unless you let it. The agent prepares each new position as a ticket and waits for you. For bets, you can set limits: bets within them go straight through, anything bigger asks. Code checks every order against your rules. Market data comes straight from the exchange.",
   },
   {
     q: "Which AI models can I use?",
@@ -273,8 +291,9 @@ export function LandingPage() {
                 </span>
               </h1>
               <p {...reveal(2)} className="max-w-[600px] t-lead text-g-2">
-                Tell an agent what you want. It reads the markets, sets up the trade on Hyperliquid, Uniswap, CoW or
-                Jupiter, and opens it when you approve. From your own wallets, within rules you set.
+                Tell an agent what you want. It reads the markets, sets up the trade or the bet on Hyperliquid,
+                Polymarket, Uniswap, CoW or Jupiter, and places it when you approve. From your own wallets, within rules
+                you set.
               </p>
               <div {...reveal(3)}>
                 <DownloadButton />
@@ -282,7 +301,7 @@ export function LandingPage() {
             </div>
             <div {...reveal(5)} className="flex w-full flex-col items-center gap-3">
               <AppPreview />
-              <p className="t-meta text-g-3">This is Makbots. Click around: check a price, read the order book, approve a trade.</p>
+              <p className="t-meta text-g-3">This is Makbots. Click around: check a price, read the order book, find a bet, approve a trade.</p>
             </div>
           </section>
 
@@ -308,9 +327,9 @@ export function LandingPage() {
             <SectionHead
               eyebrow="Markets"
               title="Everything you trade, in one chat"
-              body="Perps, stocks, gold and spot, across exchanges and chains, from the same conversation."
+              body="Perps, prediction markets, stocks, gold and spot, across exchanges and chains, from the same conversation."
             />
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {MARKETS.map(({ Icon, title, body }, index) => (
                 <article key={title} {...reveal(index)} className={`group flex flex-col gap-3 p-5 ${CARD}`}>
                   <span className="flex size-10 items-center justify-center rounded-(--g-r-lg) bg-(--g-accent-soft) text-(--g-accent-text) transition-transform duration-300 group-hover:scale-110 group-hover:rotate-[-8deg]">

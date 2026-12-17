@@ -5,6 +5,7 @@ import { ArrowUp, Check, ChevronDown, ChevronRight, Columns2, Ellipsis, LayoutGr
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { BookCard, QuotesCard, type BookAnswer, type Quotes } from "@/components/agents/market-cards"
+import { OddsCard, type OddsAnswer } from "@/components/agents/prediction-cards"
 import { AppMark } from "@/components/apps/apps-catalog"
 import { cn } from "@/lib/utils"
 
@@ -33,7 +34,7 @@ interface Trade {
 }
 type Message =
   | { from: "you"; text: string }
-  | { from: string; text: string; tools?: Tool[]; trade?: Trade; quotes?: Quotes; book?: BookAnswer }
+  | { from: string; text: string; tools?: Tool[]; trade?: Trade; quotes?: Quotes; book?: BookAnswer; odds?: OddsAnswer }
 interface Suggestion {
   prompt: string
   reply: Extract<Message, { tools?: Tool[] }>
@@ -73,6 +74,58 @@ const QUOTES: Quotes = {
     { market: "xyz:GOLD", price: 2648.3, change24hPercent: 0.84, fundingHourlyPercent: 0.0011, volume24hUsd: 41_200_000, maxLeverage: 20 },
     { market: "xyz:TSLA", price: 431.62, change24hPercent: -1.92, fundingHourlyPercent: -0.0004, volume24hUsd: 18_700_000, maxLeverage: 10 },
     { market: "xyz:ANT", price: 312.4, change24hPercent: 3.37, fundingHourlyPercent: 0.0025, volume24hUsd: 6_300_000, maxLeverage: 5 },
+  ],
+}
+
+/** A binary market for the preview's odds card: Yes at `yes`, No the rest. */
+const yesNo = (id: string, question: string, yes: number, volumeUsd: number, endDate: string) => ({
+  id,
+  question,
+  slug: null,
+  label: null,
+  outcomes: [
+    { name: "Yes", price: yes, tokenId: `${id}-yes` },
+    { name: "No", price: Math.round((1 - yes) * 100) / 100, tokenId: `${id}-no` },
+  ],
+  volumeUsd,
+  volume24hUsd: volumeUsd / 6,
+  liquidityUsd: volumeUsd / 20,
+  dayChange: null,
+  endDate,
+  closed: false,
+  winner: null,
+  kind: null,
+})
+
+/** Markets worth a look, as the app's prediction_opportunities card shows them (an example). */
+const ODDS: OddsAnswer = {
+  venue: "polymarket",
+  venueName: "Polymarket",
+  query: null,
+  opportunities: true,
+  events: [
+    {
+      id: "lp-1",
+      slug: null,
+      title: "Will Liverpool beat Arsenal on Sunday?",
+      url: "https://polymarket.com",
+      endDate: "2026-12-20T18:30:00Z",
+      volumeUsd: 2_400_000,
+      volume24hUsd: 410_000,
+      markets: [yesNo("lp-1m", "Will Liverpool beat Arsenal on Sunday?", 0.45, 2_400_000, "2026-12-20T18:30:00Z")],
+      why: ["Liverpool's odds rose 8 points this week", "$410K traded today, so it's easy to get in and out"],
+    },
+    {
+      id: "lp-2",
+      slug: null,
+      title: "Will Bitcoin close above $100,000 on Friday?",
+      url: "https://polymarket.com",
+      endDate: "2026-12-19T23:59:00Z",
+      volumeUsd: 5_100_000,
+      volume24hUsd: 880_000,
+      markets: [yesNo("lp-2m", "Will Bitcoin close above $100,000 on Friday?", 0.31, 5_100_000, "2026-12-19T23:59:00Z")],
+      why: ["BTC is 4% below the line with three days to go", "Decided in 3 days"],
+    },
   ],
 }
 
@@ -120,6 +173,15 @@ const CHATS: Chat[] = [
           tools: [{ app: "hyperliquid", label: "Read BTC's order book" }],
           text: "Tight: a $1 spread, and bids slightly outweigh asks near the price.",
           book: BOOK,
+        },
+      },
+      {
+        prompt: "Any good bets this week?",
+        reply: {
+          from: "mak",
+          tools: [{ app: "polymarket", label: "Found 2 markets worth a look" }],
+          text: "Two stand out on Polymarket. A **$10** bet on Liverpool at 45% would pay **$22.22** if they win. Want me to place it, on paper or live?",
+          odds: ODDS,
         },
       },
       {
@@ -385,6 +447,7 @@ function AgentMessage({ message, onPaid }: { message: Extract<Message, { tools?:
       {message.trade && <TradeCard trade={message.trade} onApprove={() => onPaid?.(message.trade!.sent)} />}
       {message.quotes && <QuotesCard quotes={message.quotes} />}
       {message.book && <BookCard book={message.book} />}
+      {message.odds && <OddsCard odds={message.odds} />}
     </div>
   )
 }
