@@ -73,7 +73,7 @@ export default async function Image() {
             </span>
           </div>
           <div style={{ display: "flex", marginTop: 26, fontSize: 27, lineHeight: 1.4, color: TEXT_2 }}>
-            Agents set up the trade on Hyperliquid, Uniswap, CoW or Jupiter. It opens when you approve.
+            Agents set up trades and bets on Hyperliquid, Polymarket, Uniswap and more. They go when you approve.
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 34 }}>
             {[base, eth, solana, arbitrum, polygon, celo].map((src, i) => (

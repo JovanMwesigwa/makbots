@@ -13,7 +13,7 @@ const bricolage = Bricolage_Grotesque({ variable: "--font-bricolage", subsets: [
 
 const TITLE = "Makbots · AI agents that trade with you"
 const DESCRIPTION =
-  "AI agents that trade with you: perps, stocks, gold and spot on Hyperliquid, Uniswap, CoW Protocol and Jupiter. Tell an agent what you want; it sets up the order and opens it when you approve, from wallets you control, within rules you set."
+  "AI agents that trade with you: perps, prediction markets, stocks, gold and spot on Hyperliquid, Polymarket, Uniswap, CoW Protocol and Jupiter. Tell an agent what you want; it sets up the order or the bet and places it when you approve, from wallets you control, within rules you set."
 /** Shorter, for link cards (X cuts long ones). */
 const SHARE_DESCRIPTION =
   "Tell an agent what you want. It reads the markets, sets up the trade, and opens it when you approve, from wallets you control."
