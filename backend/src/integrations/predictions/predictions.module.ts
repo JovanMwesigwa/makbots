@@ -55,6 +55,6 @@ import { PredictionTools } from './predictions.tools.js';
     PredictionActions,
     PredictionCardBets,
   ],
-  exports: [PredictionSettleFunction],
+  exports: [PredictionSettleFunction, PredictionVenues],
 })
 export class PredictionsModule {}

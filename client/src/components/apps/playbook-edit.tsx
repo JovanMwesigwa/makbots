@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { PencilIcon } from "lucide-react"
 
 import { PlaybookBuilder } from "@/components/apps/playbook-builder"
-import { FieldControl, fieldLabel, SettingRow, SettingRows } from "@/components/apps/playbook-controls"
+import { FieldControl, fieldLabel, MODES, Segmented, SettingRow, SettingRows } from "@/components/apps/playbook-controls"
 import { DeliveryFields, deliveryOf } from "@/components/apps/playbook-delivery"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { errorInfo } from "@/lib/api/errors"
-import type { Playbook } from "@/lib/api/types"
+import type { Playbook, PlaybookMode } from "@/lib/api/types"
 import { useTRPC } from "@/trpc/client"
 
 type Value = string | number | string[]
@@ -51,6 +51,8 @@ export function EditPlaybookDialog({
   )
 
   const [name, setName] = React.useState(playbook.name)
+  const [mode, setMode] = React.useState<PlaybookMode>(playbook.mode)
+  const trading = playbook.modes.length > 1
   const [values, setValues] = React.useState<Record<string, Value> | null>(null)
   const [steps, setSteps] = React.useState(() => deliveryOf(playbook))
   const [building, setBuilding] = React.useState(false)
@@ -83,6 +85,7 @@ export function EditPlaybookDialog({
       steps,
       ...(name.trim() !== playbook.name && { name: name.trim() }),
       ...(settingsChanged && { settings: values }),
+      ...(mode !== playbook.mode && { mode }),
     })
   }
 
@@ -130,6 +133,16 @@ export function EditPlaybookDialog({
                   </div>
                 ) : (
                   <SettingRows>
+                    {trading && (
+                      <SettingRow label="How it acts" hint={MODES[mode].hint}>
+                        <Segmented
+                          label="How it acts"
+                          value={mode}
+                          options={playbook.modes.map((m) => ({ value: m, label: MODES[m].label, icon: MODES[m].icon }))}
+                          onChange={setMode}
+                        />
+                      </SettingRow>
+                    )}
                     {info?.fields.map((field) => (
                       <SettingRow key={field.key} label={fieldLabel(field)} htmlFor={`edit-${field.key}`}>
                         <FieldControl

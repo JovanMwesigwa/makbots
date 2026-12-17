@@ -20,6 +20,7 @@ const ALWAYS = [
   'schedule_delete',
   'playbook_catalog',
   'playbook_start',
+  'playbook_offer',
   'playbook_create',
   'playbook_update',
   'playbook_list',

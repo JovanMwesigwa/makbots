@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   BookOpenIcon,
+  CandlestickChartIcon,
   ChevronDownIcon,
   MessageSquareIcon,
   PencilIcon,
@@ -29,9 +30,12 @@ import {
   PriceMoves,
   StatusBadge,
   SelectField,
+  MODES,
+  Segmented,
   SettingRow,
   SettingRows,
   StepTable,
+  VENUE_WORDS,
   WEEKDAYS,
 } from "@/components/apps/playbook-controls"
 import {
@@ -57,12 +61,13 @@ import { toast } from "@/components/ui/toast"
 import { useAnimation } from "@/hooks/use-animation"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
-import type { Agent, Playbook, PlaybookCard, PlaybookField, PlaybookInfo } from "@/lib/api/types"
+import type { Agent, Playbook, PlaybookCard, PlaybookField, PlaybookInfo, PlaybookMode } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 
 const CATEGORIES = [
   { id: "all", label: "All" },
+  { id: "trade", label: "Trade" },
   { id: "invest", label: "Invest" },
   { id: "protect", label: "Protect" },
   { id: "informed", label: "Stay informed" },
@@ -74,7 +79,9 @@ const ICONS: Record<PlaybookInfo["category"], React.ComponentType<{ className?: 
   invest: TrendingUpIcon,
   protect: ShieldIcon,
   informed: SunriseIcon,
+  trade: CandlestickChartIcon,
 }
+
 
 const PANEL =
   "h-(--collapsible-panel-height) overflow-hidden opacity-100 transition-[height,opacity] duration-250 ease-[cubic-bezier(0.32,0.72,0,1)] data-ending-style:h-0 data-ending-style:opacity-0 data-starting-style:h-0 data-starting-style:opacity-0 motion-reduce:transition-none"
@@ -139,8 +146,8 @@ export function PlaybooksCenter({ query }: { query: string }) {
               Playbooks
             </h2>
             <p className="t-side text-g-3">
-              Strategies an agent runs for you, ready-made or your own. Each starts in practice: real prices, pretend
-              trades.
+              Strategies an agent runs for you, ready-made or your own. Trading ones watch the markets and, when they
+              fire, your agent decides: it can just tell you, trade on paper, or trade live within your rules.
             </p>
           </div>
           <Button onClick={() => setBuilding("new")}>
@@ -157,9 +164,9 @@ export function PlaybooksCenter({ query }: { query: string }) {
           />
         </nav>
         {catalog.isPending ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-40 rounded-(--g-r-xl)" />
+          <div className="glass-card flex flex-col gap-1 rounded-(--g-r-2xl) border border-border p-2 shadow-xs">
+            {[0, 1, 2, 3].map((i) => (
+              <Skeleton key={i} className="h-16 rounded-(--g-r-xl)" />
             ))}
           </div>
         ) : catalog.isError ? (
@@ -169,9 +176,9 @@ export function PlaybooksCenter({ query }: { query: string }) {
             {q ? `No playbooks match “${query.trim()}”.` : "No playbooks here yet."}
           </p>
         ) : (
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="glass-card flex flex-col gap-1 rounded-(--g-r-2xl) border border-border p-2 shadow-xs">
             {shown.map((playbook, index) => (
-              <GalleryCard
+              <GalleryRow
                 key={playbook.key}
                 playbook={playbook}
                 index={index}
@@ -225,7 +232,8 @@ export function PlaybooksCenter({ query }: { query: string }) {
   )
 }
 
-function GalleryCard({
+/** A playbook in the gallery, as a row like the apps list: what it is, and Set up to start it. */
+function GalleryRow({
   playbook,
   index,
   using,
@@ -238,36 +246,43 @@ function GalleryCard({
 }) {
   const rise = useAnimation("rise", { index })
   const Icon = playbook.custom ? SparklesIcon : ICONS[playbook.category]
+  const kind = playbook.custom
+    ? "Yours"
+    : playbook.venue
+      ? `${VENUE_WORDS[playbook.venue]} · inform, paper or live`
+      : playbook.trades
+        ? "Practice first"
+        : "Reads prices only"
   return (
-    <li {...rise}>
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex h-full w-full flex-col gap-3 rounded-(--g-r-xl) border border-border bg-card p-4 text-left shadow-xs transition-[box-shadow,transform] outline-hidden hover:-translate-y-px hover:shadow-md focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-[0.99] motion-reduce:transition-none"
-      >
-        <span className="flex items-center gap-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-[30%] bg-primary/10 text-primary">
-            <Icon className="size-4.5" />
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="t-label text-g-1">{playbook.name}</span>
-            <span className="t-meta text-g-3">
-              {playbook.custom ? "Yours" : playbook.trades ? "Practice first" : "Reads prices only"}
-              {using > 0 && ` · ${using} running`}
-            </span>
-          </span>
+    <li
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-(--g-r-xl) px-3 py-3 transition-colors hover:bg-(--g-well) sm:flex-nowrap"
+      {...rise}
+    >
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-[30%] bg-primary/10 text-primary">
+        <Icon className="size-4.5" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="t-label text-g-1">{playbook.name}</span>
+        <span className="t-meta text-g-3 sm:truncate" title={plainSentence(playbook)}>
+          {playbook.summary}
         </span>
-        <span className="t-side text-g-2">{playbook.summary}</span>
-        {playbook.summary !== playbook.sentence && (
-          <span className="mt-auto t-meta text-g-3 italic">“{plainSentence(playbook)}”</span>
-        )}
-      </button>
+      </div>
+      <div className="ml-13 flex min-w-0 shrink-0 items-center gap-3 sm:ml-0">
+        <span className="max-w-72 truncate t-meta text-g-3">
+          {kind}
+          {using > 0 && ` · ${using} running`}
+        </span>
+        <Button variant="secondary" onClick={onOpen}>
+          <PlusIcon data-icon="inline-start" />
+          Set up
+        </Button>
+      </div>
     </li>
   )
 }
 
 /** The sentence with its values (its defaults, unless given), as words. */
-function plainSentence(playbook: PlaybookInfo, values?: Values): string {
+export function plainSentence(playbook: PlaybookInfo, values?: Values): string {
   return playbook.sentence.replace(/\{(\w+)\}/g, (_m, key: string) => {
     const f = playbook.fields.find((x) => x.key === key)
     return f ? valueWords(f, values?.[key] ?? f.default) : key
@@ -289,6 +304,10 @@ function valueWords(f: PlaybookField, v: unknown): string {
       const list = v as string[]
       return list.length ? list.join(" and ") : "…"
     }
+    case "market":
+      return String(v || "…").toUpperCase()
+    case "text":
+      return String(v ?? "").trim() || f.blank || "…"
     default:
       return String(v)
   }
@@ -368,6 +387,11 @@ function PlaybookRow({ playbook, organisationId }: { playbook: Playbook; organis
               <span className="flex items-center gap-2">
                 <span className="truncate t-label text-g-1">{playbook.name}</span>
                 <StatusBadge status={playbook.status} />
+                {playbook.venue && (
+                  <span className="shrink-0 rounded-full bg-(--g-tag) px-2 py-0.5 t-caption text-g-3">
+                    {MODES[playbook.mode].badge}
+                  </span>
+                )}
               </span>
               <span className="truncate t-meta text-g-3">
                 {playbook.sentence} · {name}
@@ -451,26 +475,42 @@ function PlaybookRow({ playbook, organisationId }: { playbook: Playbook; organis
   )
 }
 
-type Values = Record<string, string | number | string[]>
+export type Values = Record<string, string | number | string[]>
+
+/** What a start dialog opens with: from an offer in the chat, or a trade card's "Automate". */
+export interface StartPrefill {
+  values?: Values
+  mode?: PlaybookMode
+  agentId?: string
+  name?: string
+}
 
 const defaultsOf = (playbook: PlaybookInfo): Values =>
   Object.fromEntries(playbook.fields.map((f) => [f.key, f.default as string | number | string[]]))
 
-/** A playbook opened from the gallery: its sentence to fill in, how it works, and who runs it. */
-function StartDialog({
+/**
+ * A playbook opened from the gallery (or from the chat, filled in): its
+ * sentence to fill in, how it works, who runs it, and, for a trading one,
+ * how it acts (tell me, paper or live).
+ */
+export function StartDialog({
   playbook,
   agents,
   organisationId,
+  prefill,
   onClose,
+  onStarted,
   onEdit,
   onDeleted,
 }: {
   playbook: PlaybookInfo | null
   agents: Agent[]
   organisationId: string
+  prefill?: StartPrefill
   onClose: () => void
-  onEdit: (playbook: PlaybookInfo) => void
-  onDeleted: () => void
+  onStarted?: (playbook: Playbook) => void
+  onEdit?: (playbook: PlaybookInfo) => void
+  onDeleted?: () => void
 }) {
   const trpc = useTRPC()
   const cache = usePlaybooksCache(organisationId)
@@ -478,24 +518,31 @@ function StartDialog({
     trpc.playbooks.removeCustom.mutationOptions({
       onSuccess: () => {
         toast.add({ title: "Playbook deleted", description: "Ones already running carry on.", type: "success" })
-        onDeleted()
+        onDeleted?.()
       },
       onError: (e) => setError(errorInfo(e).message),
     }),
   )
-  const [values, setValues] = React.useState<Values>(() => (playbook ? defaultsOf(playbook) : {}))
-  const [agentId, setAgentId] = React.useState(agents[0]?.id ?? "")
+  const [values, setValues] = React.useState<Values>(() =>
+    playbook ? { ...defaultsOf(playbook), ...prefill?.values } : {},
+  )
+  const [agentId, setAgentId] = React.useState(prefill?.agentId ?? agents[0]?.id ?? "")
+  const [mode, setMode] = React.useState<PlaybookMode>(prefill?.mode ?? "practice")
   const [delivery, setDelivery] = React.useState(() => deliveryOf(null))
   const [error, setError] = React.useState<string | null>(null)
   const start = useMutation(
     trpc.playbooks.start.mutationOptions({
       onSuccess: (made) => {
         cache.put(made)
+        const who = displayName(made.agent.name)
         toast.add({
           title: `${made.name} started`,
-          description: `${displayName(made.agent.name)} runs it in practice and reports in its chat.`,
+          description: made.venue
+            ? `${who} ${made.mode === "inform" ? "tells you" : made.mode === "live" ? "trades live" : "trades on paper"} when it fires, in its chat.`
+            : `${who} runs it in practice and reports in its chat.`,
           type: "success",
         })
+        onStarted?.(made)
         onClose()
       },
       onError: (e) => setError(errorInfo(e).message),
@@ -503,6 +550,7 @@ function StartDialog({
   )
   if (!playbook) return <Dialog open={false} />
   const Icon = playbook.custom ? SparklesIcon : ICONS[playbook.category]
+  const trading = (playbook.modes ?? []).length > 1
   const agentName = displayName(agents.find((a) => a.id === agentId)?.name ?? "the agent")
   const also = deliveryWords(delivery, agentName)
   const steps = [
@@ -520,6 +568,8 @@ function StartDialog({
       agentId,
       template: playbook.key,
       ...(!playbook.custom && { settings: { ...values, timeZone: browserZone() } }),
+      ...(trading && { mode }),
+      ...(prefill?.name && { name: prefill.name }),
       steps: delivery,
     })
   }
@@ -557,9 +607,19 @@ function StartDialog({
                   />
                 </SettingRow>
               ))}
+              {trading && (
+                <SettingRow label="How it acts" hint={MODES[mode].hint}>
+                  <Segmented
+                    label="How it acts"
+                    value={mode}
+                    options={playbook.modes.map((m) => ({ value: m, label: MODES[m].label, icon: MODES[m].icon }))}
+                    onChange={setMode}
+                  />
+                </SettingRow>
+              )}
               <SettingRow
                 label="Who runs it"
-                hint={playbook.trades ? "In practice: nothing is spent" : undefined}
+                hint={playbook.trades && !trading ? "In practice: nothing is spent" : undefined}
                 htmlFor="playbook-agent"
               >
                 <SelectField
@@ -581,7 +641,7 @@ function StartDialog({
               rows={[
                 ...steps,
                 { label: "Limits", text: playbook.limits.join(" · ") },
-                { label: "Practice", text: playbook.practice },
+                trading ? { label: "Mode", text: MODES[mode].hint } : { label: "Practice", text: playbook.practice },
               ]}
             />
           </section>
@@ -601,7 +661,7 @@ function StartDialog({
           {error && <FieldError>{error}</FieldError>}
 
           <DialogFooter>
-            {playbook.custom && (
+            {playbook.custom && onEdit && (
               <div className="mr-auto flex gap-1">
                 <Button type="button" variant="ghost" onClick={() => onEdit(playbook)}>
                   <PencilIcon data-icon="inline-start" />
@@ -637,7 +697,7 @@ function StartDialog({
             </Button>
             <Button type="submit" disabled={start.isPending || !agentId}>
               {start.isPending ? <Spinner data-icon="inline-start" /> : <BookOpenIcon data-icon="inline-start" />}
-              {playbook.trades ? "Start practising" : "Start"}
+              {trading ? MODES[mode].start : playbook.trades ? "Start practising" : "Start"}
             </Button>
           </DialogFooter>
         </form>
@@ -648,6 +708,7 @@ function StartDialog({
 
 /** A playbook's report in the chat: its title, practice or live, and its figures. */
 export function PlaybookReport({ data }: { data: PlaybookCard & { name: string; mode: string } }) {
+  const mode = MODES[data.mode as PlaybookMode] ?? MODES.practice
   return (
     <div
       className={cn(
@@ -665,7 +726,7 @@ export function PlaybookReport({ data }: { data: PlaybookCard & { name: string; 
         />
         <span className="min-w-0 flex-1 truncate t-label text-g-1">{data.title}</span>
         <span className="shrink-0 rounded-full bg-(--g-tag) px-2 py-0.5 t-caption text-g-3">
-          {data.name} · {data.mode === "live" ? "Live" : "Practice"}
+          {data.name} · {mode.badge}
         </span>
       </div>
       {data.lines.length > 0 && (

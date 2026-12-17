@@ -86,6 +86,7 @@ import {
   type PredictionMarketAnswer,
 } from "@/components/agents/prediction-cards"
 import { CompareCard, compareOf, type CompareAnswer } from "@/components/agents/compare-cards"
+import { PlaybookOfferCard, playbookOfferOf } from "@/components/agents/playbook-offer"
 import { ChatSenderProvider } from "@/components/agents/chat-sender";
 import {
   BetApproval,
@@ -844,6 +845,8 @@ function AgentTurn({
             />
           ) : group.kind === "bet" ? (
             <BetCard key={index} bet={group.bet} />
+          ) : group.kind === "playbookOffer" ? (
+            <PlaybookOfferCard key={index} offer={group.offer} />
           ) : group.kind === "positions" ? (
             <PositionsCard key={index} positions={group.positions} />
           ) : group.kind === "betApproval" ? (
@@ -984,6 +987,8 @@ type PartGroup =
   | { kind: "compare"; answer: CompareAnswer; toolCallId: string }
   | { kind: "prediction"; answer: PredictionMarketAnswer; toolCallId: string }
   | { kind: "bet"; bet: BetAnswer }
+  /** A playbook the agent offers, filled in (playbook_offer): add it with a tap, or edit it first. */
+  | { kind: "playbookOffer"; offer: NonNullable<ReturnType<typeof playbookOfferOf>> }
   | { kind: "positions"; positions: PositionsAnswer }
   /** A live bet waiting for the user (the agent's rules say to ask). */
   | { kind: "betApproval"; approval: ApprovalOutput; proposal: NonNullable<ReturnType<typeof betApprovalOf>> }
@@ -1213,6 +1218,8 @@ function groupParts(parts: Part[]): PartGroup[] {
       groups.push({ kind: "positions", positions: positionsOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && betOf(part.output)) {
       groups.push({ kind: "bet", bet: betOf(part.output)! });
+    } else if (isToolUIPart(part) && part.state === "output-available" && playbookOfferOf(part.output)) {
+      groups.push({ kind: "playbookOffer", offer: playbookOfferOf(part.output)! });
     } else if (isToolUIPart(part) && part.state === "output-available" && perpAccountOf(part.output)) {
       groups.push({ kind: "account", account: perpAccountOf(part.output)! });
     } else if (approval && isToolUIPart(part)) {

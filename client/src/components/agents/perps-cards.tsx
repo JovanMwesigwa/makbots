@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronDownIcon, ShieldCheckIcon, ZapIcon } from "lucide-react"
 
 import { usePanelOpener } from "@/components/agents/panel-opener"
+import { AutomateButton } from "@/components/agents/playbook-offer"
 import { AppMark } from "@/components/apps/apps-catalog"
 import { RulesFields, rulesDraftOf, rulesFrom, type RulesDraft } from "@/components/apps/perps"
 import { StrategyStatus } from "@/components/apps/strategies-center"
@@ -450,6 +451,7 @@ export function StrategyCard({
           {live && live.status !== "active" ? (live.note ?? "Started") : "Watching the price every 15 seconds"}
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-0.5">
+          {live && <AutomateButton what={`this ${live.paper ? "paper " : ""}${live.side} strategy on ${live.market}`} />}
           {live && (live.status === "active" || live.status === "open") && (
             <TextButton disabled={cancel.isPending} onClick={() => cancel.mutate({ id: live.id })}>
               {live.status === "open" && !live.paper ? "Stop trailing" : "Cancel"}

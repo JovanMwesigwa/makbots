@@ -20,7 +20,15 @@ type Settings = {
   tokens?: string[];
   moveAlertPercent?: number;
   everyMinutes?: number;
+  market?: string;
+  markets?: string;
+  sizeUsd?: number;
+  fundingAprPercent?: number;
+  movePercent?: number;
+  topic?: string;
+  movePoints?: number;
 };
+type Mode = 'inform' | 'practice' | 'live';
 type Step = { app: string; instruction: string };
 
 const SETTINGS: Record<keyof Settings, ToolProp> = {
@@ -60,8 +68,52 @@ const SETTINGS: Record<keyof Settings, ToolProp> = {
   everyMinutes: {
     type: 'integer',
     description:
-      'price_check: how often, in whole minutes: any number from 5 to 10080 (a week), e.g. 10',
+      'price_check, trend_rider, value_hunter: how often, in whole minutes: any number from 5 to 10080 (a week), e.g. 10',
   },
+  market: {
+    type: 'string',
+    description:
+      'trend_rider, funding_harvest, move_watch: the Hyperliquid market, e.g. "BTC"',
+    maxLength: 32,
+  },
+  markets: {
+    type: 'string',
+    description:
+      'perps_brief: up to five Hyperliquid markets, e.g. "BTC, ETH, SOL"',
+    maxLength: 80,
+  },
+  sizeUsd: {
+    type: 'number',
+    description:
+      "Trading playbooks: the most one trade may be, in USD (a position's value, a bet's cost), 5 to 5000",
+  },
+  fundingAprPercent: {
+    type: 'number',
+    description:
+      'funding_harvest: the funding level, as a yearly rate in percent (either way), e.g. 50',
+  },
+  movePercent: {
+    type: 'number',
+    description: 'move_watch: how far the price moves, in percent, e.g. 3',
+  },
+  topic: {
+    type: 'string',
+    description:
+      'odds_mover, value_hunter, closing_soon, odds_brief: the prediction markets\' topic, e.g. "Fed rates", "Premier League"; empty for the busiest markets',
+    maxLength: 60,
+  },
+  movePoints: {
+    type: 'number',
+    description:
+      'odds_mover: how far the odds move, in percentage points, e.g. 10',
+  },
+};
+
+const MODE: ToolProp = {
+  type: 'string',
+  description:
+    'Trading playbooks only: "inform" (reads the markets and tells the user, never trades), "practice" (trades on paper, the default) or "live" (real money, within the agent\'s trading rules, which must be set first). Others run in practice.',
+  enum: ['inform', 'practice', 'live'],
 };
 
 const NAME: ToolProp = {
@@ -117,11 +169,18 @@ const which = objectSchema<Which>({ playbookId: PLAYBOOK_ID }, ['playbookId']);
 type StartInput = Settings & {
   template: string;
   name?: string;
+  mode?: Mode;
   steps?: Step[];
+};
+type OfferInput = Settings & {
+  template: string;
+  name?: string;
+  mode?: Mode;
 };
 type UpdateInput = Settings & {
   playbookId: string;
   name?: string;
+  mode?: Mode;
   steps?: Step[];
   definition?: string;
 };
@@ -150,7 +209,7 @@ export class PlaybookTools {
   @AgentFunction({
     name: 'playbook_catalog',
     description:
-      'The playbooks there are: ready-made strategies (a weekly buy, a safety net that sells on a big drop, a morning price brief, a price check every few minutes) that run on their own once started. Each has a key, what it does, its fill-in sentence and its fields with their defaults and limits. The user\'s own playbooks (keys "custom:…") come last; they have no fields, and start as they are. Also the apps the user can have used after each report ("apps"). Call it when the user wants something run for them regularly around crypto prices or buying, before playbook_start or playbook_create.',
+      'The playbooks there are: ready-made strategies (a weekly buy, a safety net that sells on a big drop, a morning price brief, a price check every few minutes) that run on their own once started, and trading playbooks (category "trade", venue perps or predictions: a trend rider, a funding harvester, a big-move watcher, a daily perps desk, an odds mover, a value hunter, markets closing soon, a daily odds desk): code watches for their trigger, then you read the markets and decide, in their mode (inform, practice on paper, or live). Each has a key, its modes, what it does, its fill-in sentence and its fields with their defaults and limits. The user\'s own playbooks (keys "custom:…") come last; they have no fields, and start as they are. Also the apps the user can have used after each report ("apps"). Call it when the user wants something run for them regularly around crypto prices or buying, before playbook_start or playbook_create.',
     inputSchema: objectSchema<Record<string, never>>({}, []),
   })
   async catalog() {
@@ -165,6 +224,8 @@ export class PlaybookTools {
         name: p.name,
         summary: p.summary,
         sentence: p.sentence,
+        ...('venue' in p && p.venue && { venue: p.venue }),
+        modes: p.modes,
         fields: p.fields.map((f) => ({
           key: f.key,
           kind: f.kind,
@@ -180,7 +241,7 @@ export class PlaybookTools {
   @AgentFunction({
     name: 'playbook_start',
     description:
-      'Starts a ready-made playbook (or one of the user\'s own, "custom:…") for the user, run by you, in practice mode: real prices, pretend trades, nothing spent. It reports in its own chat with you. Use the keys and fields from playbook_catalog; settings left out take their defaults; times are 24-hour "HH:MM" in the user\'s time zone; weekday is 0 (Sunday) to 6. When the user wants something no ready-made one does, use playbook_create. Confirm the settings with the user first.',
+      'Starts a ready-made playbook (or one of the user\'s own, "custom:…") for the user, run by you, in practice mode (real prices, pretend trades, nothing spent) unless a trading one is given another mode. It reports in its own chat with you; a trading one asks you there when its trigger fires. To suggest one rather than start it, use playbook_offer. Use the keys and fields from playbook_catalog; settings left out take their defaults; times are 24-hour "HH:MM" in the user\'s time zone; weekday is 0 (Sunday) to 6. When the user wants something no ready-made one does, use playbook_create. Confirm the settings with the user first.',
     inputSchema: objectSchema<StartInput>(
       {
         template: {
@@ -190,23 +251,63 @@ export class PlaybookTools {
           maxLength: 64,
         },
         name: NAME,
+        mode: MODE,
         steps: STEPS,
         ...SETTINGS,
       },
       ['template'],
     ),
   })
-  async start({ template, name, steps, ...settings }: StartInput) {
+  async start({ template, name, mode, steps, ...settings }: StartInput) {
     const { user, reply } = await this.caller();
     try {
       const p = await this.playbooks.start(user, reply.organisationId, {
         agentId: reply.agentId,
         template,
         name,
+        mode,
         steps,
         settings: { timeZone: reply.timeZone ?? 'UTC', ...settings },
       });
       return started(p);
+    } catch (error) {
+      return { error: problem(error) };
+    }
+  }
+
+  @AgentFunction({
+    name: 'playbook_offer',
+    description:
+      'Offers the user a playbook, filled in, as a card in the chat ("Turn this into a playbook?"): they add it with one tap, or edit it first; nothing starts until they do. Offer a trading one (category "trade" in playbook_catalog) after you place a trade or bet, open a paper one, or share ideas or odds, when what you did could repeat on its own: fill it from what just happened (the market, the size, the topic) and say why in one line. Also for /automate. Once per idea in a chat, never pushy, and not when the user turned one down. Practice (paper) unless the user asked for live or to just be told.',
+    inputSchema: objectSchema<OfferInput>(
+      {
+        template: {
+          type: 'string',
+          description:
+            'The playbook key from playbook_catalog, e.g. "trend_rider"',
+          maxLength: 64,
+        },
+        name: NAME,
+        mode: MODE,
+        ...SETTINGS,
+      },
+      ['template'],
+    ),
+  })
+  async offer({ template, name, mode, ...settings }: OfferInput) {
+    const { user, reply } = await this.caller();
+    try {
+      const offer = await this.playbooks.offer(user, reply.organisationId, {
+        agentId: reply.agentId,
+        template,
+        name,
+        mode,
+        settings: { timeZone: reply.timeZone ?? 'UTC', ...settings },
+      });
+      return {
+        playbookOffer: offer,
+        note: "The user sees it as a card with Add and Edit buttons. In one line, say what it would do and why it fits; don't repeat the card.",
+      };
     } catch (error) {
       return { error: problem(error) };
     }
@@ -266,11 +367,12 @@ export class PlaybookTools {
   @AgentFunction({
     name: 'playbook_update',
     description:
-      'Changes one of the user\'s playbooks as they ask, in plain words: its settings (the fields from playbook_catalog, e.g. everyMinutes 10 or a new time; the rest stay), its name, what happens after each report (steps), or, for one of their own ("custom:…" template), what it does (definition, in full). Done at once, from its next run: say what changed. Only what is given changes.',
+      'Changes one of the user\'s playbooks as they ask, in plain words: its settings (the fields from playbook_catalog, e.g. everyMinutes 10 or a new time; the rest stay), its name, its mode (trading ones: inform, practice or live), what happens after each report (steps), or, for one of their own ("custom:…" template), what it does (definition, in full). Done at once, from its next run: say what changed. Only what is given changes.',
     inputSchema: objectSchema<UpdateInput>(
       {
         playbookId: PLAYBOOK_ID,
         name: NAME,
+        mode: MODE,
         steps: STEPS,
         definition: {
           ...DEFINITION,
@@ -284,6 +386,7 @@ export class PlaybookTools {
   async update({
     playbookId,
     name,
+    mode,
     steps,
     definition,
     ...settings
@@ -299,12 +402,13 @@ export class PlaybookTools {
         user,
         reply.organisationId,
         playbookId,
-        { name, steps, settings: fields },
+        { name, mode, steps, settings: fields },
       );
       return {
         updated: true,
         name: p.name,
         sentence: p.sentence,
+        mode: p.mode,
         steps: p.steps,
         status: p.status,
         next: p.nextRunAt,
@@ -317,7 +421,7 @@ export class PlaybookTools {
   @AgentFunction({
     name: 'playbook_list',
     description:
-      "The user's playbooks (any agent's): id, name, the playbook it is (template), the sentence with its settings, what happens after each report, which agent runs it, mode (practice or live), status (active, paused or done), when it runs next and what it did last.",
+      "The user's playbooks (any agent's): id, name, the playbook it is (template), the sentence with its settings, what happens after each report, which agent runs it, mode (inform, practice or live), status (active, paused or done), when it runs next and what it did last.",
     inputSchema: objectSchema<Record<string, never>>({}, []),
   })
   async list() {

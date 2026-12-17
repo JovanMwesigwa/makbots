@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpenIcon, MessageSquareIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, SendIcon, XIcon } from "lucide-react"
 
 import { useAgent } from "@/components/agents/use-workspace"
-import { PriceMoves, StatusBadge } from "@/components/apps/playbook-controls"
+import { PriceMoves, MODES, StatusBadge } from "@/components/apps/playbook-controls"
 import { deliveryOf, deliveryWords } from "@/components/apps/playbook-delivery"
 import { EditPlaybookDialog } from "@/components/apps/playbook-edit"
 import { useRunPlaybookNow } from "@/components/apps/playbooks-center"
@@ -176,6 +176,11 @@ function PlaybookItem({
           <span className="flex items-center gap-1.5">
             <span className="truncate t-label text-g-1">{playbook.name}</span>
             <StatusBadge status={playbook.status} />
+            {playbook.venue && (
+              <span className="shrink-0 rounded-full bg-(--g-tag) px-2 py-0.5 t-caption text-g-3">
+                {MODES[playbook.mode].badge}
+              </span>
+            )}
           </span>
           {running && playbook.nextRunAt && <span className="t-meta text-g-4">Next {when(playbook.nextRunAt)}</span>}
         </div>

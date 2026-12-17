@@ -228,6 +228,16 @@ function toolsSection(
       `Get the user the best deal when moving money. Before any swap, call find_best_swap and swap with the best app that can make it (its swap function), telling the user which one and why, e.g. how much more they get than elsewhere. Before a bridge, quote it on every bridge you have that can make it from that wallet (e.g. Privy Bridge and Relay) and use the one where the most arrives. Look for the most direct route to what the user wants: a bridge may move the coin they already hold, or deliver another one, without a swap first; fewer steps mean fewer fees and fewer things to fail. When a step fails or can't be made, say why in plain words and offer the best other route you can find (another app, another coin, bridging directly), instead of only reporting the failure.`,
     );
   }
+  if (
+    tools.available.includes('playbook_offer') &&
+    tools.available.some(
+      (t) => t.startsWith('hyperliquid_') || t.startsWith('prediction_'),
+    )
+  ) {
+    lines.push(
+      `After you place a trade or bet, start a paper one, or share trade ideas or odds the user liked, and it could repeat on its own (the same market, topic or kind of setup), offer to make it a trading playbook with playbook_offer, filled in from what just happened: code watches for its trigger and you decide when it fires. Once per idea in a chat, and never again after the user turns one down.`,
+    );
+  }
   if (tools.requestable?.length && tools.available.includes('request_access')) {
     lines.push(
       `You don't have every permission on the user's connected apps. If a request needs one you lack, ask for it with request_access (saying why), or just call the function: without access, the call asks the user for it. Either way it answers "pending": the user sees a card to approve it, so stop there and write nothing after the call. Once you're told it was approved, call the function again and carry on. Access can change at any time, so never say an app isn't connected because a call needs access. Never claim you did something you lack the access for.`,

@@ -6,7 +6,7 @@ import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 
 const ids = { organisationId: z.uuid(), id: z.uuid() }
 /** The fill-in sentence's values: checked by the backend against the playbook. */
-const settings = z.record(z.string(), z.union([z.string().max(64), z.number(), z.array(z.string().max(16)).max(10)]))
+const settings = z.record(z.string(), z.union([z.string().max(120), z.number(), z.array(z.string().max(16)).max(10)]))
 
 const token = z.enum(["ETH", "BTC", "SOL"])
 /** After each report: the steps, each an app of the user's and what to do with it. */
@@ -67,7 +67,7 @@ export const playbooksRouter = createTRPCRouter({
       backend<Playbook[]>(`/organisations/${input.organisationId}/playbooks`, { token: ctx.accessToken }),
     ),
 
-  /** POST /organisations/:organisationId/playbooks: gives one to an agent, in practice mode. */
+  /** POST /organisations/:organisationId/playbooks: gives one to an agent (practice unless a trading one says otherwise). */
   start: protectedProcedure
     .input(
       z.object({
@@ -76,6 +76,8 @@ export const playbooksRouter = createTRPCRouter({
         template: z.string().min(1).max(64),
         settings: settings.optional(),
         name: z.string().max(80).optional(),
+        /** Trading ones: inform (never trades), practice (paper) or live (real money, within the agent's rules). */
+        mode: z.enum(["inform", "practice", "live"]).optional(),
         ...delivery,
       }),
     )
@@ -125,6 +127,8 @@ export const playbooksRouter = createTRPCRouter({
         /** For one of the user's own: what it does, in full (checked by the backend). */
         definition: z.record(z.string(), z.unknown()).optional(),
         name: z.string().max(80).optional(),
+        /** Trading ones: inform (never trades), practice (paper) or live (real money, within the agent's rules). */
+        mode: z.enum(["inform", "practice", "live"]).optional(),
         ...delivery,
       }),
     )

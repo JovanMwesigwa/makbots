@@ -1,3 +1,5 @@
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { checkTrade, tradingScope } from '../../playbooks/trading-scope.js';
 import { Injectable } from '@nestjs/common';
 import { AgentFunction, type AgentFunctionContext } from '@nestjs/ai';
 import { Can } from '@nestjs/authorization';
@@ -72,7 +74,17 @@ export class PredictionTools {
     private readonly runner: IntegrationTools,
     private readonly settler: PredictionSettler,
     private readonly compareService: PredictionCompare,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /** In a trading playbook's chat, a bet is held to the playbook in code (trading-scope.ts). */
+  private async playbookCheck(paper: boolean, amountUsd: number) {
+    const scope = await tradingScope(
+      this.prisma,
+      currentReply().conversationId,
+    );
+    checkTrade(scope, { paper, usd: amountUsd });
+  }
 
   @AgentFunction({
     name: 'prediction_search',
@@ -393,7 +405,7 @@ export class PredictionTools {
 
   @AgentFunction({
     name: 'prediction_paper_buy',
-    description: `A paper bet: no money moves. Buys an outcome with pretend dollars at what the venue's real order book would fill now (walking its asks), and keeps it until the user sells it or the market is decided: a winning share pays $1, a losing one $0. makbots settles it in code and you post the result here. Only when the user asks for this bet (the market, the outcome and the amount): never place one on your own. ${MIN_BET_USD} to ${MAX_BET_USD} USD. A second bet on the same outcome adds to the position.`,
+    description: `A paper bet: no money moves. Buys an outcome with pretend dollars at what the venue's real order book would fill now (walking its asks), and keeps it until the user sells it or the market is decided: a winning share pays $1, a losing one $0. makbots settles it in code and you post the result here. Only when the user asks for this bet (the market, the outcome and the amount), or a playbook of theirs asks you to decide one: never on your own otherwise. ${MIN_BET_USD} to ${MAX_BET_USD} USD. A second bet on the same outcome adds to the position.`,
     inputSchema: objectSchema<{
       venue?: string;
       marketId: string;
@@ -427,6 +439,7 @@ export class PredictionTools {
   ) {
     return this.runner.run('prediction_paper_buy', ctx, async () => {
       const reply = currentReply();
+      await this.playbookCheck(true, input.amountUsd);
       const venue = await this.venueFor('prediction_paper_buy', input.venue);
       const bought = await this.predictions.paperBuy(reply, {
         ...input,
@@ -556,6 +569,7 @@ export class PredictionTools {
   ) {
     return this.runner.run('prediction_bet', ctx, async () => {
       const reply = currentReply();
+      await this.playbookCheck(false, input.amountUsd);
       const venue = await this.venueFor('prediction_bet', input.venue);
       const ask = { ...input, venue };
       const review = await this.live.reviewBet(

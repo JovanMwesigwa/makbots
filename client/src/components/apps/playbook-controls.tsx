@@ -1,12 +1,45 @@
 "use client"
 
 import * as React from "react"
+import { EyeIcon, FlaskConicalIcon, ZapIcon } from "lucide-react"
 
+import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { TimePicker } from "@/components/ui/time-picker"
-import type { Playbook, PlaybookField } from "@/lib/api/types"
+import type { Playbook, PlaybookField, PlaybookMode } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
+
+/** How a trading playbook acts, for its picker, badges and buttons. */
+export const MODES: Record<
+  PlaybookMode,
+  { label: string; badge: string; hint: string; start: string; icon: React.ReactNode }
+> = {
+  inform: {
+    label: "Just tell me",
+    badge: "Informs",
+    hint: "Reads the markets and tells you what it would do. Never trades.",
+    start: "Start watching",
+    icon: <EyeIcon />,
+  },
+  practice: {
+    label: "Paper",
+    badge: "Practice",
+    hint: "Trades on paper at real prices. Nothing is spent.",
+    start: "Start on paper",
+    icon: <FlaskConicalIcon />,
+  },
+  live: {
+    label: "Live",
+    badge: "Live",
+    hint: "Trades your real money, within the agent's trading rules. Asks you first if its rules say so.",
+    start: "Start live",
+    icon: <ZapIcon />,
+  },
+}
+
+/** Perps or prediction markets, in words. */
+export const VENUE_WORDS = { perps: "Perps", predictions: "Prediction markets" } as const
 
 export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
@@ -340,6 +373,20 @@ export function FieldControl({
       return <SelectField id={id} label={label} value={value as string} options={options} onChange={onChange} />
     case "tokens":
       return <ToggleChips label={label} value={(value as string[]) ?? []} options={options} onChange={onChange} />
+    case "market":
+    case "text":
+      return (
+        <Input
+          id={id}
+          aria-label={label}
+          className={cn("w-full", field.kind === "market" && "uppercase placeholder:normal-case")}
+          maxLength={field.maxLength ?? 32}
+          placeholder={field.kind === "market" ? "BTC" : (field.blank ?? "")}
+          spellCheck={false}
+          value={(value as string) ?? ""}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      )
   }
 }
 

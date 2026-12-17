@@ -11,6 +11,7 @@ import {
   ArrowDownToLineIcon,
   ArrowLeftRightIcon,
   BookOpenIcon,
+  RepeatIcon,
   BookTextIcon,
   BrainIcon,
   HistoryIcon,
@@ -96,6 +97,17 @@ const WALLET = "Wallet"
 const TRADING = "Trading"
 const PREDICTIONS = "Prediction markets"
 const AGENT = "This agent"
+
+/** The trading playbooks /automate offers first (the backend's trading-playbooks.ts), with what to watch. */
+const AUTOMATE_PLAYBOOKS: PromptCommand[] = [
+  { id: "trend", label: "trend rider", hint: "<market>", description: "Go with a market's trend when it turns", icon: <TrendingUpIcon />, example: "/automate trend rider BTC" },
+  { id: "funding", label: "funding harvester", hint: "<market>", description: "Take the side funding pays when it's crowded", icon: <PercentIcon />, example: "/automate funding harvester ETH" },
+  { id: "move", label: "big move", hint: "<market>", description: "Ride or fade a market's big moves", icon: <ActivityIcon />, example: "/automate big move SOL" },
+  { id: "desk", label: "daily perps desk", hint: "<markets>", description: "Each morning, act on the best setup", icon: <SunriseIcon />, example: "/automate daily perps desk BTC ETH" },
+  { id: "odds-mover", label: "odds mover", hint: "<topic>", description: "Bet when odds jump on a topic", icon: <VoteIcon />, example: "/automate odds mover Fed rates" },
+  { id: "value", label: "value hunter", hint: "<topic>", description: "Look for mispriced odds every few hours", icon: <GemIcon />, example: "/automate value hunter Premier League" },
+  { id: "closing", label: "closing soon", hint: "<topic>", description: "A last look at markets about to be decided", icon: <TicketIcon />, example: "/automate closing soon elections" },
+].map((c) => ({ ...c, group: "Trading playbooks" }))
 
 /** Prediction markets' categories for /odds: the most traded today in each (the backend's PREDICTION_CATEGORIES). */
 const ODDS_CATEGORIES: PromptCommand[] = [
@@ -471,6 +483,16 @@ export function slashCommands(actions: SlashActions, markets?: PromptCommand[]):
       description: "Put a job on a schedule",
       example: "/schedule check my balances every Monday at 9am",
       icon: <CalendarClockIcon />,
+      group: AGENT,
+    },
+    {
+      id: "automate",
+      label: "automate",
+      hint: "[what]",
+      description: "Turn a trade, bet or idea into a playbook your agent runs",
+      example: "/automate this trade",
+      icon: <RepeatIcon />,
+      options: AUTOMATE_PLAYBOOKS,
       group: AGENT,
     },
     {

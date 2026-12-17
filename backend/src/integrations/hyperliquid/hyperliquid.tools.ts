@@ -1,3 +1,5 @@
+import { PrismaService } from '../../prisma/prisma.service.js';
+import { checkTrade, tradingScope } from '../../playbooks/trading-scope.js';
 import { Injectable } from '@nestjs/common';
 import { AgentFunction, type AgentFunctionContext } from '@nestjs/ai';
 import { Can } from '@nestjs/authorization';
@@ -278,7 +280,30 @@ export class HyperliquidTools {
     private readonly rules: PerpsRulesService,
     private readonly watcher: PerpsWatcher,
     private readonly strategies: PerpsStrategies,
+    private readonly prisma: PrismaService,
   ) {}
+
+  /**
+   * In a trading playbook's chat, a trade is held to the playbook in code:
+   * none when it only informs, paper only when it practises, never above
+   * its size (trading-scope.ts).
+   */
+  private async playbookCheck(
+    paper: boolean,
+    input: { market: string; sizeUsd?: string; size?: string },
+  ) {
+    const scope = await tradingScope(
+      this.prisma,
+      currentReply().conversationId,
+    );
+    if (!scope) return;
+    let usd = Number(input.sizeUsd);
+    if (!Number.isFinite(usd) && input.size) {
+      const m = await this.hyperliquid.market(input.market);
+      usd = Number(input.size) * (m.midPx ?? m.markPx);
+    }
+    checkTrade(scope, { paper, usd: Number.isFinite(usd) ? usd : 0 });
+  }
 
   /** Whether the agent acts on its own (autopilot, the default) or asks each time. */
   private async autopilot(userId: string, agentId: string) {
@@ -745,6 +770,7 @@ export class HyperliquidTools {
   open(input: OpenPositionInput, ctx: AgentFunctionContext) {
     return this.runner.run('hyperliquid_open_position', ctx, async () => {
       const reply = currentReply();
+      await this.playbookCheck(false, input);
       const review = await this.hyperliquid.reviewOpen(
         reply.userId,
         reply.agentId,
@@ -775,6 +801,7 @@ export class HyperliquidTools {
   createStrategy(input: StrategyInput, ctx: AgentFunctionContext) {
     return this.runner.run('hyperliquid_create_strategy', ctx, async () => {
       const reply = currentReply();
+      await this.playbookCheck(!!input.paper, input);
       const review = await this.strategies.review(
         reply.userId,
         reply.agentId,

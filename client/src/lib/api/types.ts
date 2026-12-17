@@ -520,8 +520,13 @@ export interface TeamChat {
 export interface PlaybookField {
   key: string
   label: string
-  kind: "usd" | "percent" | "token" | "tokens" | "weekday" | "time" | "interval"
+  /** market: a Hyperliquid market ("BTC"); text: a few words (a topic, a list of markets), maybe empty. */
+  kind: "usd" | "percent" | "token" | "tokens" | "weekday" | "time" | "interval" | "market" | "text"
   min?: number
+  /** text: the most characters. */
+  maxLength?: number
+  /** text: what the sentence says when it's empty, e.g. "the busiest markets". */
+  blank?: string
   max?: number
   maxItems?: number
   /** token(s): the tokens; interval: the minutes to pick from. */
@@ -533,7 +538,7 @@ export interface PlaybookField {
 export interface PlaybookInfo {
   key: string
   name: string
-  category: "invest" | "protect" | "informed"
+  category: "invest" | "protect" | "informed" | "trade"
   risk: "low" | "medium"
   summary: string
   /** The fill-in sentence: `{amountUsd}` marks a field. */
@@ -544,11 +549,34 @@ export interface PlaybookInfo {
   /** What practice mode does instead of trading. */
   practice: string
   trades: boolean
+  /** Trading ones: what they trade. */
+  venue?: PlaybookVenue
+  /** The modes it runs in: trading ones inform, practice or live; the others practice. */
+  modes: PlaybookMode[]
   /** One the user built: key "custom:<id>". */
   custom?: { id: string; definition: CustomPlaybookDefinition }
 }
 
 export type PlaybookToken = "ETH" | "BTC" | "SOL"
+
+/** inform: reads the markets and tells you, never trades; practice: paper; live: real money, within the agent's rules. */
+export type PlaybookMode = "inform" | "practice" | "live"
+export type PlaybookVenue = "perps" | "predictions"
+
+/** A playbook the agent offers in the chat (playbook_offer), filled in, not started. */
+export interface PlaybookOffer {
+  agentId: string
+  template: string
+  templateName: string
+  name: string
+  summary: string
+  sentence: string
+  settings: Record<string, unknown>
+  mode: PlaybookMode
+  modes: PlaybookMode[]
+  venue: PlaybookVenue | null
+  limits: string[]
+}
 
 /** A playbook the user builds: When → only if → do → then. */
 export interface CustomPlaybookDefinition {
@@ -625,7 +653,9 @@ export interface Playbook {
   sentence: string
   settings: Record<string, unknown>
   agent: { id: string; name: string; avatar: string | null; role: string }
-  mode: "practice" | "live"
+  mode: PlaybookMode
+  modes: PlaybookMode[]
+  venue: PlaybookVenue | null
   /** What happens after each report, in order. */
   steps: PlaybookStep[]
   /** Whether the user gave it a name of their own (name is then theirs). */

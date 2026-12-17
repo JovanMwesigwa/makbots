@@ -13,7 +13,11 @@ import { Notifiers } from '../conversations/notifiers.js';
 import { ConnectionsService } from '../integrations/connections/connections.service.js';
 import { isConnected, providersOf } from '../integrations/integration.js';
 import { INTEGRATIONS } from '../integrations/registry.js';
-import { MessageRole, MessageStatus } from '../generated/prisma/enums.js';
+import {
+  MessageRole,
+  MessageStatus,
+  PlaybookMode,
+} from '../generated/prisma/enums.js';
 import type { Playbook, Prisma } from '../generated/prisma/client.js';
 import { OrganisationPolicy } from '../organisations/organisation.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -29,13 +33,22 @@ import { CUSTOM, customInfo, settleDefinition } from './custom-playbook.js';
 import { PlaybookQueue, type PlaybookDue } from './playbook-queue.js';
 import {
   andList,
-  catalog,
   describe,
   SettingsProblem,
-  templateNamed,
   type PlaybookTemplate,
   type RunResult,
 } from './playbook-templates.js';
+import {
+  catalog,
+  isTrading,
+  modesOf,
+  templateNamed,
+  tradingRequest,
+  type TradingTemplate,
+} from './trading-playbooks.js';
+import { PlaybookTradingFeeds } from './trading-feeds.js';
+import { modeWord, type TradingMode } from './trading-scope.js';
+import { ToolInputError } from '../integrations/integration-tools.js';
 import {
   agentRequest,
   directSteps,
@@ -66,8 +79,11 @@ type Json = Record<string, unknown>;
  * Playbooks: ready-made strategies (the catalog, PLAYBOOK_TEMPLATES) a user
  * gives one of their agents, with their own settings. Deterministic code
  * runs them on their timetable, through Inngest (PlaybookRunFunction), and
- * each reports in its own conversation with the agent, as the agent. Only
- * practice mode for now: real prices, pretend trades.
+ * each reports in its own conversation with the agent, as the agent. The
+ * investing ones run in practice mode (real prices, pretend trades). The
+ * trading ones (trading-playbooks.ts) are agentic, trigger-gated: code
+ * watches for their trigger, then asks the agent in their chat, to inform,
+ * trade on paper or trade live (held to that in code: trading-scope.ts).
  */
 @Injectable()
 export class PlaybooksService {
@@ -84,6 +100,7 @@ export class PlaybooksService {
     private readonly chat: ChatService,
     private readonly users: UsersService,
     private readonly connections: ConnectionsService,
+    private readonly feeds: PlaybookTradingFeeds,
   ) {}
 
   /** The apps steps after a report can use: the user's connected and paired ones. */
@@ -160,7 +177,10 @@ export class PlaybooksService {
       where: { userId: user.id, organisationId },
       orderBy: { createdAt: 'desc' },
     });
-    return [...catalog(), ...own.map(customInfo)];
+    return [
+      ...catalog(),
+      ...own.map((c) => ({ ...customInfo(c), modes: ['practice'] })),
+    ];
   }
 
   /** Builds a playbook of the user's own, to give agents. */
@@ -259,6 +279,7 @@ export class PlaybooksService {
         `You can have up to ${MAX_PLAYBOOKS} playbooks. Stop one first.`,
       );
     const settings = settled(template, input);
+    const mode = await this.modeFor(user, dto.agentId, template, dto.mode);
     const delivery = await this.steps(user, organisationId, dto);
     const state = await this.begin(template, settings);
     const now = new Date();
@@ -271,6 +292,7 @@ export class PlaybooksService {
         agentId: dto.agentId,
         template: template.key,
         customId,
+        mode,
         title: titleOf(dto.name),
         ...delivery,
         settings: settings as Prisma.InputJsonValue,
@@ -292,6 +314,46 @@ export class PlaybooksService {
     return this.view(row, null);
   }
 
+  /**
+   * A playbook the agent offers in the chat ("Turn this into a playbook?"),
+   * filled in and checked, but not started: the user adds it with a tap,
+   * or edits it first. Nothing runs until then.
+   */
+  async offer(
+    user: PublicUser,
+    organisationId: string,
+    dto: {
+      agentId: string;
+      template: string;
+      settings?: Json;
+      mode?: TradingMode;
+      name?: string;
+    },
+  ) {
+    await this.conversations.agentFor(user, organisationId, dto.agentId);
+    const template = templateNamed(dto.template);
+    if (!template)
+      throw new BadRequestException(
+        "That playbook doesn't exist: pick one from playbook_catalog.",
+      );
+    const settings = settled(template, dto.settings ?? {});
+    const modes = modesOf(template);
+    const mode = dto.mode && modes.includes(dto.mode) ? dto.mode : 'practice';
+    return {
+      agentId: dto.agentId,
+      template: template.key,
+      templateName: template.name,
+      name: titleOf(dto.name) ?? nameOf(template, settings),
+      summary: template.summary,
+      sentence: template.sentenceOf?.(settings) ?? describe(template, settings),
+      settings,
+      mode,
+      modes,
+      venue: isTrading(template) ? template.trading.venue : null,
+      limits: template.limits,
+    };
+  }
+
   /** Pauses or resumes it, or changes its settings (which starts it afresh). */
   async update(
     user: PublicUser,
@@ -301,6 +363,9 @@ export class PlaybooksService {
   ) {
     const current = await this.owned(user, organisationId, id);
     const template = templateFor(current.template)!;
+    const mode = dto.mode
+      ? await this.modeFor(user, current.agentId, template, dto.mode)
+      : current.mode;
     const delivery = await this.steps(user, organisationId, dto);
     const now = new Date();
     let settings = current.settings as Json;
@@ -314,6 +379,9 @@ export class PlaybooksService {
     if (dto.settings) {
       settings = settled(template, { ...settings, ...dto.settings });
       if (template.key !== 'weekly_buy') state = await afresh();
+    } else if (dto.mode && dto.mode !== modeWord(current.mode)) {
+      // A trading one switched (e.g. paper to live) watches afresh.
+      if (isTrading(template)) state = await afresh();
     } else if (current.paused && !paused && state.triggeredAt) {
       // One that went off and stopped: resumed, it goes again.
       state = await afresh();
@@ -328,6 +396,7 @@ export class PlaybooksService {
       where: { id },
       data: {
         ...delivery,
+        mode,
         ...(dto.name !== undefined && { title: titleOf(dto.name) }),
         settings: settings as Prisma.InputJsonValue,
         state: state as Prisma.InputJsonValue,
@@ -449,6 +518,7 @@ export class PlaybooksService {
     playbook: Playbook,
   ): Promise<{ finished: boolean; text: string | null; failed: boolean }> {
     const template = templateFor(playbook.template)!;
+    if (isTrading(template)) return this.runTrading(playbook, template);
     const settings = playbook.settings as Json;
     const tokens = template.tokens(settings);
     let result: RunResult;
@@ -538,6 +608,8 @@ export class PlaybooksService {
     playbook: Playbook,
     template: PlaybookTemplate,
     result: Pick<RunResult, 'text' | 'card'>,
+    /** Its steps after it (a trading one asks the agent itself). */
+    then = true,
   ) {
     const id = playbook.conversationId;
     const name = playbook.title ?? nameOf(template, playbook.settings as Json);
@@ -549,7 +621,7 @@ export class PlaybooksService {
           playbookId: playbook.id,
           template: template.key,
           name,
-          mode: playbook.mode === 'LIVE' ? 'live' : 'practice',
+          mode: modeWord(playbook.mode),
           ...result.card,
         },
       },
@@ -593,7 +665,7 @@ export class PlaybooksService {
         .catch((error: unknown) =>
           this.logger.warn(`Playbook report not pushed: ${String(error)}`),
         );
-    await this.sendOn(playbook, name, result);
+    if (then) await this.sendOn(playbook, name, result);
   }
 
   /**
@@ -609,16 +681,7 @@ export class PlaybooksService {
   ) {
     const steps = stepsOf(playbook.steps);
     if (!steps.length) return;
-    const mode = playbook.mode === 'LIVE' ? '' : ' (practice)';
-    const lines = result.card.lines.map((l) => `${l.label}: ${l.value}`);
-    const text = [`${name}${mode}`, result.text, ...lines].join('\n');
-    for (const step of directSteps(steps))
-      await this.notifiers.send(
-        step.app,
-        playbook.userId,
-        playbook.organisationId,
-        text,
-      );
+    await this.sendDirect(playbook, name, result);
     const request = agentRequest(
       steps,
       (key) => INTEGRATIONS.find((i) => i.key === key)?.name ?? key,
@@ -645,8 +708,182 @@ export class PlaybooksService {
     }
   }
 
+  /** The report, sent on to the apps that just pass it on (the user's paired Telegram, Slack). */
+  private async sendDirect(
+    playbook: Playbook,
+    name: string,
+    result: Pick<RunResult, 'text' | 'card'>,
+  ) {
+    const steps = directSteps(stepsOf(playbook.steps));
+    if (!steps.length) return;
+    const mode = { live: '', practice: ' (practice)', inform: '' }[
+      modeWord(playbook.mode)
+    ];
+    const lines = result.card.lines.map((l) => `${l.label}: ${l.value}`);
+    const text = [`${name}${mode}`, result.text, ...lines].join('\n');
+    for (const step of steps)
+      await this.notifiers.send(
+        step.app,
+        playbook.userId,
+        playbook.organisationId,
+        text,
+      );
+  }
+
+  /**
+   * The mode it runs in: trading playbooks inform, practise or trade live;
+   * the others practise. Live needs the agent's trading rules first, which
+   * every live order is checked against.
+   */
+  private async modeFor(
+    user: PublicUser,
+    agentId: string,
+    template: PlaybookTemplate,
+    wanted: TradingMode = 'practice',
+  ): Promise<PlaybookMode> {
+    if (!modesOf(template).includes(wanted))
+      throw new BadRequestException(
+        'This playbook runs in practice mode only.',
+      );
+    if (wanted === 'live' && isTrading(template)) {
+      const where = { userId: user.id, agentId };
+      const rules =
+        template.trading.venue === 'perps'
+          ? await this.prisma.perpsRules.findFirst({ where })
+          : await this.prisma.predictionRules.findFirst({ where });
+      if (!rules)
+        throw new BadRequestException(
+          template.trading.venue === 'perps'
+            ? "Live trading needs this agent's trading rules first: ask it to set your perps rules (markets, leverage, sizes), then switch to live."
+            : "Live betting needs this agent's betting rules first: ask it to set your prediction rules (a bet, a day, all open bets), then switch to live.",
+        );
+    }
+    return wanted === 'live'
+      ? PlaybookMode.LIVE
+      : wanted === 'inform'
+        ? PlaybookMode.INFORM
+        : PlaybookMode.PRACTICE;
+  }
+
+  /**
+   * A trading playbook's run: code checks its trigger (no model); when it
+   * fires, it says so in its chat, and asks the agent there to read the
+   * markets and decide, within its job and mode (held in code:
+   * trading-scope.ts).
+   */
+  private async runTrading(
+    playbook: Playbook,
+    template: TradingTemplate,
+  ): Promise<{ finished: boolean; text: string | null; failed: boolean }> {
+    const settings = playbook.settings as Json;
+    const mode = modeWord(playbook.mode);
+    const name = playbook.title ?? nameOf(template, settings);
+    let checked: Awaited<ReturnType<TradingTemplate['trading']['check']>>;
+    try {
+      checked = await template.trading.check({
+        settings,
+        state: playbook.state as Json,
+        now: new Date(),
+        feeds: this.feeds,
+      });
+    } catch (error) {
+      this.logger.warn(`Playbook ${playbook.id} check: ${String(error)}`);
+      await this.prisma.playbookEvent.create({
+        data: {
+          playbookId: playbook.id,
+          kind: 'failed',
+          detail: { note: "Couldn't read the markets." },
+        },
+      });
+      return {
+        finished: false,
+        text: "Couldn't read the markets just now. Try again in a moment.",
+        failed: true,
+      };
+    }
+    const { signal } = checked;
+    const result = signal && {
+      text: `${signal.headline}. ${mode === 'inform' ? "I'm taking a look." : "I'm looking at whether to trade it."}`,
+      card: {
+        title: `${name}: ${signal.headline}`,
+        tone: 'alert' as const,
+        lines: signal.lines,
+      },
+    };
+    await this.prisma.$transaction(async (tx) => {
+      await tx.playbook.update({
+        where: { id: playbook.id },
+        data: {
+          state: checked.state as Prisma.InputJsonValue,
+          lastRunAt: new Date(),
+        },
+      });
+      if (result)
+        await tx.playbookEvent.create({
+          data: {
+            playbookId: playbook.id,
+            kind: 'alert',
+            detail: result as unknown as Prisma.InputJsonValue,
+          },
+        });
+    });
+    if (!signal || !result)
+      return { finished: false, text: null, failed: false };
+    await this.report(playbook, template, result, false);
+    await this.sendDirect(playbook, name, result);
+    const after = agentRequest(
+      stepsOf(playbook.steps),
+      (key) => INTEGRATIONS.find((i) => i.key === key)?.name ?? key,
+      name,
+      `${signal.headline}, and what you decided`,
+    );
+    const request = [
+      tradingRequest(template, name, settings, mode, signal),
+      ...(after ? ['', after] : []),
+    ].join('\n');
+    const user = await this.users.findById(playbook.userId);
+    try {
+      if (!user) throw new Error('No user');
+      await this.chat.send(
+        user,
+        playbook.organisationId,
+        playbook.agentId,
+        playbook.conversationId,
+        request,
+        settings.timeZone as string | undefined,
+      );
+    } catch (error) {
+      // Still answering the last one (or no model): this time is skipped.
+      this.logger.warn(
+        `Playbook ${playbook.id} agent not asked: ${String(error)}`,
+      );
+      await this.prisma.playbookEvent.create({
+        data: {
+          playbookId: playbook.id,
+          kind: 'skipped',
+          detail: {
+            note: "Your agent was still busy in this chat, so it didn't look this time.",
+          },
+        },
+      });
+    }
+    return { finished: false, text: result.text, failed: false };
+  }
+
   /** Its starting state: prices it needs are read now. */
   private async begin(template: PlaybookTemplate, settings: Json) {
+    if (isTrading(template))
+      try {
+        return await template.trading.begin(settings, this.feeds);
+      } catch (error) {
+        // A market that isn't there: the user can fix it.
+        if (error instanceof ToolInputError)
+          throw new BadRequestException(error.message);
+        this.logger.warn(`Trading playbook start: ${String(error)}`);
+        throw new ServiceUnavailableException(
+          "Couldn't read the markets just now. Try again in a moment.",
+        );
+      }
     try {
       return await template.begin(settings, async (token: FeedToken) => {
         const prices = await this.prices.prices([token]);
@@ -723,7 +960,11 @@ export class PlaybooksService {
       sentence: template.sentenceOf?.(settings) ?? describe(template, settings),
       settings,
       agent: row.agent,
-      mode: row.mode === 'LIVE' ? 'live' : 'practice',
+      mode: modeWord(row.mode),
+      /** The modes it can run in (trading ones: inform, practice, live). */
+      modes: modesOf(template),
+      /** Trading ones: perps or predictions. */
+      venue: isTrading(template) ? template.trading.venue : null,
       /** What happens after each report, in order. */
       steps: stepsOf(row.steps),
       /** active, paused, or done (a safety net that went off). */

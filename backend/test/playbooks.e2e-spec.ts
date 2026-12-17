@@ -21,6 +21,8 @@ import {
 import { PlaybooksService } from '../src/playbooks/playbooks.service.js';
 import { PriceFeeds, type FeedToken } from '../src/playbooks/price-feeds.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
+import { PlaybookTradingFeeds } from '../src/playbooks/trading-feeds.js';
+import { tradingScope } from '../src/playbooks/trading-scope.js';
 
 interface Playbook {
   id: string;
@@ -46,6 +48,8 @@ describe('Playbooks (e2e)', () => {
   /** The prices the fake feed answers; set per test. */
   const price: Record<FeedToken, number> = { ETH: 2000, BTC: 60000, SOL: 100 };
   let feedDown = false;
+  /** The hourly trend the fake trading feed answers. */
+  let trend: 'up' | 'down' | 'sideways' = 'sideways';
   /** Agent replies asked for (follow-ups): recorded, not run. */
   const replies: ReplyRequest[] = [];
 
@@ -139,6 +143,17 @@ describe('Playbooks (e2e)', () => {
           );
         },
       })
+      .overrideProvider(PlaybookTradingFeeds)
+      .useValue({
+        perp: async (name: string) => ({
+          name,
+          price: 60000,
+          change24hPercent: 1,
+          fundingAprPercent: 10,
+        }),
+        trend: async () => ({ trend, price: 60000 }),
+        events: async () => [],
+      })
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
@@ -162,6 +177,14 @@ describe('Playbooks (e2e)', () => {
       'safety_net',
       'morning_brief',
       'price_check',
+      'trend_rider',
+      'funding_harvest',
+      'move_watch',
+      'perps_brief',
+      'odds_mover',
+      'value_hunter',
+      'closing_soon',
+      'odds_brief',
     ]);
     expect(body[0].fields[0]).toMatchObject({ key: 'weekday', default: 1 });
   });
@@ -786,5 +809,83 @@ describe('Playbooks (e2e)', () => {
     await me.post({}, `/${made.id}/run`).expect(200);
     expect(sent).toHaveLength(1);
     expect(replies).toHaveLength(0);
+  });
+
+  it('a trading playbook watches in code, and asks the agent when its trigger fires', async () => {
+    const me = await account('playbooks-trading');
+    trend = 'sideways';
+    // Live needs the agent's trading rules first.
+    const live = await me
+      .post({
+        agentId: me.agentId,
+        template: 'trend_rider',
+        mode: 'live',
+        settings: { market: 'btc' },
+      })
+      .expect(400);
+    expect(live.body.message).toMatch(/trading rules first/);
+
+    const { body: made } = (await me
+      .post({
+        agentId: me.agentId,
+        template: 'trend_rider',
+        mode: 'inform',
+        settings: { market: 'btc', sizeUsd: 40, timeZone: 'UTC' },
+      })
+      .expect(201)) as { body: Playbook & { venue: string; modes: string[] } };
+    expect(made).toMatchObject({
+      name: 'Trend rider · BTC',
+      mode: 'inform',
+      venue: 'perps',
+      modes: ['inform', 'practice', 'live'],
+    });
+
+    // Its chat is held to it in code.
+    const row = await prisma.playbook.findUniqueOrThrow({
+      where: { id: made.id },
+    });
+    expect(await tradingScope(prisma, row.conversationId)).toMatchObject({
+      mode: 'inform',
+      venue: 'perps',
+      maxUsd: 40,
+    });
+
+    // No turn: a quiet check, no report, the agent isn't asked.
+    const asked = replies.length;
+    await playbooks.due(latest(made.id));
+    expect(replies).toHaveLength(asked);
+    expect(
+      await prisma.message.count({
+        where: { conversationId: row.conversationId },
+      }),
+    ).toBe(0);
+
+    // The trend turns up: it says so in its chat and asks the agent there.
+    trend = 'up';
+    await playbooks.due(latest(made.id));
+    expect(replies).toHaveLength(asked + 1);
+    const messages = await prisma.message.findMany({
+      where: { conversationId: row.conversationId },
+      orderBy: { createdAt: 'asc' },
+    });
+    const texts = messages.map((m) =>
+      (m.parts as { type: string; text?: string }[])
+        .flatMap((p) => (p.type === 'text' ? [p.text] : []))
+        .join(' '),
+    );
+    expect(texts[0]).toContain("BTC's trend turned up. I'm taking a look.");
+    expect(texts[1]).toContain(
+      'My playbook “Trend rider · BTC” (informs only) fired',
+    );
+    expect(texts[1]).toContain("Don't trade");
+
+    // Switched to paper: watched afresh, held to paper.
+    const { body: paper } = await me
+      .patch(`/${made.id}`, { mode: 'practice' })
+      .expect(200);
+    expect(paper.mode).toBe('practice');
+    expect(await tradingScope(prisma, row.conversationId)).toMatchObject({
+      mode: 'practice',
+    });
   });
 });

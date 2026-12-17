@@ -639,6 +639,8 @@ enum PlaybookMode {
   /// Pretend trades at real prices: nothing is sent.
   PRACTICE
   LIVE
+  /// Trading playbooks: reads markets and tells the user, never trades.
+  INFORM
 }
 
 /// A playbook (a ready-made strategy from the catalog in code, e.g. a weekly

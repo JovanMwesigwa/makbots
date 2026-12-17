@@ -1,3 +1,9 @@
+import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  scopedTools,
+  scopeNote,
+  tradingScope,
+} from '../playbooks/trading-scope.js';
 import { slashToolPrefixes } from './slash-commands.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { AiService } from '@nestjs/ai';
@@ -82,6 +88,7 @@ export class AgentReplyService {
     private readonly approvals: ApprovalsService,
     private readonly grants: GrantsService,
     private readonly tasks: AgentTasks,
+    private readonly prisma: PrismaService,
   ) {}
 
   /** Stops replies being written here now; replies elsewhere see the flag within SAVE_EVERY_MS. */
@@ -298,17 +305,21 @@ export class AgentReplyService {
               .join(' '),
           )
         : null;
+    // A trading playbook's chat: only its tools, held to its mode (trading-scope.ts).
+    const scope = await tradingScope(this.prisma, conversationId);
     const usable = await this.approvals.usable(
       ctx.user,
       ctx.organisationId,
-      shortcut
-        ? tools.names.filter(
-            (name) =>
-              shortcut.some((prefix) => name.startsWith(prefix)) ||
-              name === 'request_access' ||
-              name === 'request_connect',
-          )
-        : tools.names,
+      scope
+        ? scopedTools(scope, tools.names)
+        : shortcut
+          ? tools.names.filter(
+              (name) =>
+                shortcut.some((prefix) => name.startsWith(prefix)) ||
+                name === 'request_access' ||
+                name === 'request_connect',
+            )
+          : tools.names,
     );
     // Replies a teammate wrote are marked as theirs, so the agent doesn't take them for its own.
     const names = new Map([
@@ -371,23 +382,24 @@ export class AgentReplyService {
       // Overloaded or down (after the retries): a backup model answers.
       fallback: fallbacks.map((f) => f.model),
       fallbackIf: isAvailabilityError,
-      instructions: instructionsFor(ctx.agent, {
-        userName: nameOf(ctx.user),
-        timeZone: request.timeZone,
-        tools: {
-          available: usable,
-          notConnected,
-          requestable,
-          connectable,
-        },
-        teammates,
-        group: ctx.group ?? undefined,
-        handedBy: ctx.handoff
-          ? (names.get(ctx.handoff.fromAgentId) ?? 'a teammate')
-          : undefined,
-        tasks,
-        alwaysAllow,
-      }),
+      instructions:
+        instructionsFor(ctx.agent, {
+          userName: nameOf(ctx.user),
+          timeZone: request.timeZone,
+          tools: {
+            available: usable,
+            notConnected,
+            requestable,
+            connectable,
+          },
+          teammates,
+          group: ctx.group ?? undefined,
+          handedBy: ctx.handoff
+            ? (names.get(ctx.handoff.fromAgentId) ?? 'a teammate')
+            : undefined,
+          tasks,
+          alwaysAllow,
+        }) + (scope ? scopeNote(scope) : ''),
       messages,
       tools: usable,
       // Agent functions run for the conversation's user (the global guards check them).
