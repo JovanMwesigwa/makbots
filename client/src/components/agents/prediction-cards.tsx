@@ -11,6 +11,7 @@ import { LiveButton, PracticeButton } from "@/components/agents/mode-buttons"
 import { Panel, PanelLink } from "@/components/agents/market-cards"
 import { AutomateButton } from "@/components/agents/playbook-offer"
 import { AppMark } from "@/components/apps/apps-catalog"
+import { FinishedGroup } from "@/components/apps/finished-group"
 import { DrawnCheck } from "@/components/kokonutui/ai-schedule"
 import { useAnimation } from "@/hooks/use-animation"
 import { Button } from "@/components/ui/button"
@@ -1195,7 +1196,9 @@ export function BetCard({ bet }: { bet: BetAnswer }) {
 }
 
 export function PositionsCard({ positions }: { positions: PositionsAnswer }) {
-  const all = [...positions.open, ...positions.closed.slice(0, 5)]
+  const closed = positions.closed.slice(0, 5)
+  const result = closed.reduce((sum, p) => sum + (p.pnlUsd ?? 0), 0)
+  const all = [...positions.open, ...closed]
   const onlyPaper = all.length > 0 && all.every((p) => p.paper)
   return (
     <Panel
@@ -1214,11 +1217,30 @@ export function PositionsCard({ positions }: { positions: PositionsAnswer }) {
       {all.length === 0 ? (
         <p className="px-4 py-5 text-[13px] text-g-3">No bets yet.</p>
       ) : (
-        <ul className="divide-y divide-border/60">
-          {all.map((p) => (
-            <PredictionPositionRow key={p.id} position={p} />
-          ))}
-        </ul>
+        <>
+          {positions.open.length > 0 && (
+            <ul className="divide-y divide-border/60">
+              {positions.open.map((p) => (
+                <PredictionPositionRow key={p.id} position={p} />
+              ))}
+            </ul>
+          )}
+          {closed.length > 0 && (
+            <FinishedGroup
+              title={`Closed · latest ${closed.length}`}
+              aside={signedMoney(Math.round(result * 100) / 100)}
+              active={positions.open.length}
+              className={cn(positions.open.length > 0 && "border-t border-border/60")}
+              headerClassName="px-4 py-2.5 text-[12px] text-g-3"
+            >
+              <ul className="divide-y divide-border/60 border-t border-border/60">
+                {closed.map((p) => (
+                  <PredictionPositionRow key={p.id} position={p} />
+                ))}
+              </ul>
+            </FinishedGroup>
+          )}
+        </>
       )}
     </Panel>
   )
