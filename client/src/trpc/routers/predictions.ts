@@ -1,11 +1,24 @@
 import { z } from "zod"
 
-import type { AgentPredictionRules, PredictionPosition, PredictionRules, PredictionVenue } from "@/lib/api/types"
+import type {
+  AgentPredictionRules,
+  PredictionLegQuote,
+  PredictionPosition,
+  PredictionQuotes,
+  PredictionRules,
+  PredictionVenue,
+} from "@/lib/api/types"
 import { backend } from "@/server/backend"
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 
 /** A prediction venue's key: "polymarket", "limitless". */
 const VENUE = z.string().regex(/^[a-z][a-z0-9_]{1,40}$/)
+
+const LEG = z.object({
+  venue: VENUE,
+  marketId: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/),
+  outcome: z.string().min(1).max(80),
+})
 
 const RULES = z.object({
   maxBetUsd: z.number().positive().max(100_000),
@@ -21,6 +34,36 @@ export const predictionsRouter = createTRPCRouter({
   venues: protectedProcedure.query(({ ctx }) =>
     backend<PredictionVenue[]>("/integrations/predictions/venues", { token: ctx.accessToken }),
   ),
+
+  /** POST /integrations/predictions/quotes: what an amount buys of the same bet on each venue now (reads only). */
+  quotes: protectedProcedure
+    .input(z.object({ legs: z.array(LEG).min(2).max(4), amountUsd: z.number().min(1).max(10_000) }))
+    .query(({ ctx, input }) =>
+      backend<PredictionQuotes>("/integrations/predictions/quotes", { method: "POST", body: input, token: ctx.accessToken }),
+    ),
+
+  /** POST /integrations/predictions/bets/best: a bet from a compare card, placed where it buys the most (the tap approves it). */
+  bestBet: protectedProcedure
+    .input(
+      z.object({
+        messageId: z.uuid(),
+        toolCallId: z.string().min(1).max(200),
+        legs: z.array(LEG).min(1).max(4),
+        amountUsd: z.number().min(1).max(10_000),
+        paper: z.boolean(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      backend<{
+        venue: string
+        venueName: string
+        paper: boolean
+        position: PredictionPosition
+        fill: { usd: number; shares: number; avgPrice: number; partial: boolean }
+        addedTo: boolean
+        route: PredictionLegQuote[] | null
+      }>("/integrations/predictions/bets/best", { method: "POST", body: input, token: ctx.accessToken }),
+    ),
 
   /** GET /integrations/predictions/positions: open ones with their value now, then the latest closed. */
   positions: protectedProcedure.query(({ ctx }) =>

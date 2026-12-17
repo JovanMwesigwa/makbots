@@ -957,6 +957,36 @@ export interface PredictionEvent {
 }
 
 /** A (paper) position on a prediction market, with its value now while open. */
+/** One venue's side of a bet: its venue, market and outcome. */
+export interface PredictionLeg {
+  venue: string
+  marketId: string
+  outcome: string
+}
+
+/** What an amount buys of a bet on one venue now, walked through its order book. */
+export interface PredictionLegQuote extends PredictionLeg {
+  venueName: string
+  question: string
+  shares: number
+  avgPrice: number
+  usd: number
+  partial: boolean
+  payoutUsd: number
+  /** Why it can't be bought there now. */
+  error?: string
+}
+
+/** The same bet's price for an amount on each venue, most shares first. */
+export interface PredictionQuotes {
+  amountUsd: number
+  quotes: PredictionLegQuote[]
+  /** The venue where it buys the most. */
+  best: string | null
+  /** How much more it pays if it wins there than on the next best. */
+  extraUsd?: number
+}
+
 /** A prediction venue (Polymarket, Limitless…), and whether it takes live bets. */
 export interface PredictionVenue {
   key: string
@@ -1008,6 +1038,24 @@ export type PolymarketAccount =
       /** pUSD in the Deposit Wallet; null when Polymarket couldn't be reached. */
       balanceUsd: number | null
       link: string | null
+    }
+
+/** The user's live Limitless account: a profile makbots made for their Privy wallet, which holds the USDC on Base. */
+export type LimitlessAccount =
+  | {
+      connected: false
+      /** Live bets on Limitless are switched on for makbots (its partner access). */
+      available: boolean
+    }
+  | {
+      connected: true
+      available: boolean
+      profileId: number
+      /** The Privy wallet that owns it, signs every bet and holds the USDC and shares. */
+      account: string
+      /** USDC on Base in the wallet; null when it couldn't be read. */
+      balanceUsd: number | null
+      link: string
     }
 
 /** An agent's betting rules on a prediction market: checked in code before every live bet. */

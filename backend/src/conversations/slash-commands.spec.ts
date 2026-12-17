@@ -5,6 +5,7 @@ describe('slashToolPrefixes', () => {
   it('keeps trading and prediction shortcuts to their own app', () => {
     expect(slashToolPrefixes('/ideas SOL')).toEqual(['hyperliquid_']);
     expect(slashToolPrefixes('/odds sports 5')).toEqual(['prediction_']);
+    expect(slashToolPrefixes('/compare bitcoin')).toEqual(['prediction_']);
     expect(slashToolPrefixes('/opportunities 4h')).toEqual(['hyperliquid_']);
     expect(slashToolPrefixes('/opportunities predictions sports')).toEqual([
       'prediction_',

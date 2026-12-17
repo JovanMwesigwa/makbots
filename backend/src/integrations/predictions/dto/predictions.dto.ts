@@ -1,4 +1,8 @@
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsIn,
   IsNumber,
@@ -10,6 +14,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 import { AUTONOMY, RULES_CEILING_USD } from '../prediction-rules.js';
 
@@ -62,6 +67,62 @@ export class CardBetDto {
   @MinLength(1)
   @MaxLength(80)
   outcome!: string;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  @Max(10_000)
+  amountUsd!: number;
+
+  @IsBoolean()
+  paper!: boolean;
+}
+
+/** One venue's side of a bet: its venue, market and outcome. */
+export class LegDto {
+  @IsString()
+  @Matches(/^[a-z][a-z0-9_]{1,40}$/)
+  venue!: string;
+
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,120}$/)
+  marketId!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  outcome!: string;
+}
+
+/** POST /integrations/predictions/quotes — what an amount buys of the same bet on each venue now. */
+export class QuoteDto {
+  @IsArray()
+  @ArrayMinSize(2)
+  @ArrayMaxSize(4)
+  @ValidateNested({ each: true })
+  @Type(() => LegDto)
+  legs!: LegDto[];
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(1)
+  @Max(10_000)
+  amountUsd!: number;
+}
+
+/** POST /integrations/predictions/bets/best — a bet from a compare card, at the best price among its legs. */
+export class BestBetDto {
+  @IsUUID()
+  messageId!: string;
+
+  @IsString()
+  @MaxLength(200)
+  toolCallId!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(4)
+  @ValidateNested({ each: true })
+  @Type(() => LegDto)
+  legs!: LegDto[];
 
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(1)

@@ -40,6 +40,8 @@ import { cn } from "@/lib/utils"
 export interface PromptCommand {
   id: string
   label: string
+  /** Shown in the menu in place of the label, which is still what's typed: a platform's own name ("Polymarket" for "polymarket"). */
+  title?: string
   description?: string
   icon?: React.ReactNode
   /** A mention's handle, shown by its name ("@mak"); typing it finds them too. */
@@ -292,7 +294,7 @@ function CommandMenu({
             <span className="flex size-6 shrink-0 items-center justify-center text-g-3 [&_svg]:size-4">{command.icon ?? <Slash />}</span>
             <span className="shrink-0 text-sm text-g-1">
               {prefix && <span className="text-primary">{prefix}</span>}
-              <MatchedLabel label={command.label} query={query ?? ""} />
+              <MatchedLabel label={command.title ?? command.label} query={query ?? ""} />
             </span>
             {/* Long hints and descriptions shorten (…) rather than widen the menu. */}
             {command.hint && (

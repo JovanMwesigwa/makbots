@@ -1,3 +1,4 @@
+import { LIMITLESS_ON } from './prediction-permissions.js';
 import { Module } from '@nestjs/common';
 import { ToolsModule } from '../../tools/tools.module.js';
 import { TradingModule } from '../../trading/trading.module.js';
@@ -8,6 +9,7 @@ import { PolymarketModule } from '../polymarket/polymarket.module.js';
 import { PolymarketVenue } from '../polymarket/polymarket.venue.js';
 import { PredictionActions } from './prediction-actions.js';
 import { PredictionCardBets } from './prediction-card-bets.js';
+import { PredictionCompare } from './prediction-compare.js';
 import { PredictionLive } from './prediction-live.js';
 import {
   PredictionSettleFunction,
@@ -32,18 +34,20 @@ import { PredictionTools } from './predictions.tools.js';
     ToolsModule,
     TradingModule,
     PolymarketModule,
-    LimitlessModule,
+    // Off for now (LIMITLESS_ON).
+    ...(LIMITLESS_ON ? [LimitlessModule] : []),
   ],
   controllers: [PredictionsController],
   providers: [
     {
       provide: PREDICTION_VENUES,
       useFactory: (...venues: PredictionVenue[]) => venues,
-      inject: [PolymarketVenue, LimitlessVenue],
+      inject: [PolymarketVenue, ...(LIMITLESS_ON ? [LimitlessVenue] : [])],
     },
     PredictionVenues,
     PredictionSettleQueue,
     Predictions,
+    PredictionCompare,
     PredictionLive,
     PredictionSettler,
     PredictionSettleFunction,

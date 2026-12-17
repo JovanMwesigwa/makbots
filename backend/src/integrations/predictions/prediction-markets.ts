@@ -49,6 +49,8 @@ export interface Market {
   payouts: number[] | null;
   /** A game's market: "moneyline" (who wins the game), "spreads", "totals"…; null outside sports. */
   kind: string | null;
+  /** How it's decided, in the venue's words (its resolution rules), if it says. */
+  rules?: string | null;
 }
 
 export interface Event {

@@ -114,6 +114,7 @@ export function marketOf(m: GammaMarket): Market {
     winner: won?.name ?? null,
     payouts,
     kind: m.sportsMarketType?.trim() || null,
+    rules: m.description?.trim() || null,
   };
 }
 

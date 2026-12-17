@@ -29,6 +29,7 @@ import {
   type SettleCheck,
 } from '../src/integrations/predictions/prediction-settle-queue.js';
 import { Predictions } from '../src/integrations/predictions/predictions.service.js';
+import { LIMITLESS_ON } from '../src/integrations/predictions/prediction-permissions.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
 interface Part {
@@ -125,22 +126,49 @@ const btc: LimitlessMarket = {
   tokens: { yes: 'lm-yes', no: 'lm-no' },
   volumeFormatted: '900',
 };
+/** The Fed's March decision on Limitless too: its "Cut" market, a cent cheaper than Polymarket's. */
+const fedCut: LimitlessMarket = {
+  ...btc,
+  id: 8,
+  slug: 'fed-cut-lm',
+  title: 'Cut',
+  marketType: 'group',
+  groupSlug: 'fed-march-lm',
+  expirationTimestamp: Date.parse('2027-03-20T00:00:00Z'),
+  prices: [0.59, 0.41],
+  tokens: { yes: 'lm-cut-yes', no: 'lm-cut-no' },
+};
+const fedGroup: LimitlessMarket = {
+  ...fedCut,
+  id: 9,
+  slug: 'fed-march-lm',
+  title: 'Fed decision in March?',
+  tradeType: 'group',
+  groupSlug: null,
+  markets: [fedCut],
+};
 class FakeLimitlessApi {
-  async search() {
-    return [btc];
+  async search(query: string) {
+    return query.includes('fed') ? [fedGroup] : [btc];
   }
   async trending() {
     return [btc];
   }
   async market(slug: string) {
-    if (slug === btc.slug) return btc;
+    const found = [btc, fedCut, fedGroup].find((m) => m.slug === slug);
+    if (found) return found;
     throw new Error('no such market');
   }
-  async book() {
-    return {
-      bids: [{ price: 0.58, size: 20_000_000 }],
-      asks: [{ price: 0.61, size: 10_000_000 }],
-    };
+  async book(slug: string) {
+    return slug === fedCut.slug
+      ? {
+          bids: [{ price: 0.57, size: 500_000_000 }],
+          asks: [{ price: 0.6, size: 500_000_000 }],
+        }
+      : {
+          bids: [{ price: 0.58, size: 20_000_000 }],
+          asks: [{ price: 0.61, size: 10_000_000 }],
+        };
   }
   async history() {
     return [];
@@ -623,71 +651,199 @@ describe('Polymarket read-only and paper (e2e)', () => {
       .auth(other.token, { type: 'bearer' })
       .expect(404);
   });
-  it('searches every venue the agent may use, and bets on paper only on those', async () => {
-    const me = await account('pm-venues');
-    const c = chat(me.token, me.orgId, me.agentId);
-    const id = randomUUID();
-    const buy = {
-      venue: 'limitless',
-      marketId: 'btc-above-120k',
-      outcome: 'No',
-      amountUsd: 4.2,
-    };
-    // Polymarket only, so far: no Limitless bet.
-    answers = [
-      { toolCalls: [{ id: 'v-1', name: 'prediction_paper_buy', input: buy }] },
-      'Not on Limitless.',
-    ];
-    await c.send(id, 'Put $4.20 of paper on BTC staying under on Limitless');
-    const [, refused] = await c.settled(id, 2);
-    expect(output(refused, 'prediction_paper_buy')).toMatchObject({
-      error: expect.stringMatching(/Limitless/),
-    });
+  // Limitless is off for now (LIMITLESS_ON).
+  it.skipIf(!LIMITLESS_ON)(
+    'searches every venue the agent may use, and bets on paper only on those',
+    async () => {
+      const me = await account('pm-venues');
+      const c = chat(me.token, me.orgId, me.agentId);
+      const id = randomUUID();
+      const buy = {
+        venue: 'limitless',
+        marketId: 'btc-above-120k',
+        outcome: 'No',
+        amountUsd: 4.2,
+      };
+      // Polymarket only, so far: no Limitless bet, the user is asked for it.
+      answers = [
+        {
+          toolCalls: [{ id: 'v-1', name: 'prediction_paper_buy', input: buy }],
+        },
+        'Not on Limitless.',
+      ];
+      await c.send(id, 'Put $4.20 of paper on BTC staying under on Limitless');
+      const [, refused] = await c.settled(id, 2);
+      const asked = output(refused, 'prediction_paper_buy')!;
+      expect(asked).toMatchObject({
+        status: 'pending',
+        input: { integration: 'limitless', permissions: ['read', 'paper'] },
+      });
+      // Not now: the agent is told, and says so.
+      answers = ['Okay, not on Limitless.'];
+      await http()
+        .post(
+          `/organisations/${me.orgId}/agents/${me.agentId}/conversations/${id}/approvals/${asked.approvalId as string}`,
+        )
+        .auth(me.token, { type: 'bearer' })
+        .send({ approved: false })
+        .expect(201);
+      await c.settled(id, 3);
 
-    await prisma.agent.update({
-      where: { id: me.agentId },
-      data: { tools: ['wallet', 'polymarket', 'limitless'] },
-    });
-    await http()
-      .put(`/integrations/limitless/grants/${me.agentId}`)
-      .auth(me.token, { type: 'bearer' })
-      .send({ permissions: ['paper'] })
-      .expect(200);
-    answers = [
-      {
-        toolCalls: [
-          { id: 'v-2', name: 'prediction_search', input: { query: 'btc' } },
-          { id: 'v-3', name: 'prediction_paper_buy', input: buy },
+      await prisma.agent.update({
+        where: { id: me.agentId },
+        data: { tools: ['wallet', 'polymarket', 'limitless'] },
+      });
+      await http()
+        .put(`/integrations/limitless/grants/${me.agentId}`)
+        .auth(me.token, { type: 'bearer' })
+        .send({ permissions: ['paper'] })
+        .expect(200);
+      answers = [
+        {
+          toolCalls: [
+            { id: 'v-2', name: 'prediction_search', input: { query: 'btc' } },
+            { id: 'v-3', name: 'prediction_paper_buy', input: buy },
+          ],
+        },
+        'Found and bought.',
+      ];
+      await c.send(id, 'Find BTC markets and bet it');
+      const [, , , , found] = await c.settled(id, 5);
+      const events = output(found, 'prediction_search')!.events as {
+        venue: string;
+        url: string;
+      }[];
+      expect(events.map((e) => e.venue).sort()).toEqual([
+        'limitless',
+        'polymarket',
+      ]);
+      expect(events.find((e) => e.venue === 'limitless')!.url).toBe(
+        'https://limitless.exchange/markets/btc-above-120k',
+      );
+      // No at 1 − the best Yes bid (0.58): $4.20 buys 10 shares at 0.42.
+      expect(output(found, 'prediction_paper_buy')).toMatchObject({
+        venue: 'limitless',
+        venueName: 'Limitless',
+        fill: { usd: 4.2, shares: 10 },
+        position: { outcome: 'No', costUsd: 4.2 },
+      });
+      const { body } = await http()
+        .get('/integrations/predictions/positions')
+        .auth(me.token, { type: 'bearer' })
+        .expect(200);
+      expect(body.open).toEqual([
+        expect.objectContaining({ venue: 'limitless', venueName: 'Limitless' }),
+      ]);
+    },
+  );
+  it.skipIf(!LIMITLESS_ON)(
+    'compares the same market across venues and bets from the card where it buys the most',
+    async () => {
+      const me = await account('pm-compare');
+      await prisma.agent.update({
+        where: { id: me.agentId },
+        data: { tools: ['wallet', 'polymarket', 'limitless'] },
+      });
+      await http()
+        .put(`/integrations/limitless/grants/${me.agentId}`)
+        .auth(me.token, { type: 'bearer' })
+        .send({ permissions: ['paper'] })
+        .expect(200);
+      const c = chat(me.token, me.orgId, me.agentId);
+      const id = randomUUID();
+      answers = [
+        {
+          toolCalls: [
+            { id: 'c-1', name: 'prediction_compare', input: { query: 'fed' } },
+          ],
+        },
+        'Limitless is a cent cheaper on a cut.',
+      ];
+      await c.send(id, '/compare fed');
+      const [, reply] = await c.settled(id, 2);
+      const compared = output(reply, 'prediction_compare') as {
+        comparisons: {
+          events: { venue: string }[];
+          lines: {
+            label: string;
+            sides: {
+              name: string;
+              best: string;
+              gap: number;
+              quotes: {
+                venue: string;
+                marketId: string;
+                outcome: string;
+                ask: number;
+              }[];
+            }[];
+          }[];
+        }[];
+      };
+      expect(compared.comparisons).toHaveLength(1);
+      const [cut] = compared.comparisons[0].lines;
+      expect(cut.label).toBe('Cut');
+      const yes = cut.sides[0];
+      expect(yes).toMatchObject({ name: 'Yes', best: 'limitless', gap: 0.01 });
+      expect(yes.quotes.map((q) => [q.venue, q.marketId, q.ask])).toEqual([
+        ['polymarket', '101', 0.61],
+        ['limitless', 'fed-cut-lm', 0.6],
+      ]);
+      const legs = yes.quotes.map(({ venue, marketId, outcome }) => ({
+        venue,
+        marketId,
+        outcome,
+      }));
+
+      // $20: 10 at 0.61 then 0.62 on Polymarket (32.42 shares); all at 0.60 on Limitless (33.33).
+      const { body: quotes } = await http()
+        .post('/integrations/predictions/quotes')
+        .auth(me.token, { type: 'bearer' })
+        .send({ legs, amountUsd: 20 })
+        .expect(200);
+      expect(quotes).toMatchObject({
+        best: 'limitless',
+        quotes: [
+          { venue: 'limitless', shares: 33.3333 },
+          { venue: 'polymarket', shares: 32.4194 },
         ],
-      },
-      'Found and bought.',
-    ];
-    await c.send(id, 'Find BTC markets and bet it');
-    const [, , , found] = await c.settled(id, 4);
-    const events = output(found, 'prediction_search')!.events as {
-      venue: string;
-      url: string;
-    }[];
-    expect(events.map((e) => e.venue).sort()).toEqual([
-      'limitless',
-      'polymarket',
-    ]);
-    expect(events.find((e) => e.venue === 'limitless')!.url).toBe(
-      'https://limitless.exchange/markets/btc-above-120k',
-    );
-    // No at 1 − the best Yes bid (0.58): $4.20 buys 10 shares at 0.42.
-    expect(output(found, 'prediction_paper_buy')).toMatchObject({
-      venue: 'limitless',
-      venueName: 'Limitless',
-      fill: { usd: 4.2, shares: 10 },
-      position: { outcome: 'No', costUsd: 4.2 },
-    });
-    const { body } = await http()
-      .get('/integrations/predictions/positions')
-      .auth(me.token, { type: 'bearer' })
-      .expect(200);
-    expect(body.open).toEqual([
-      expect.objectContaining({ venue: 'limitless', venueName: 'Limitless' }),
-    ]);
-  });
+      });
+
+      const best = (body: Record<string, unknown>) =>
+        http()
+          .post('/integrations/predictions/bets/best')
+          .auth(me.token, { type: 'bearer' })
+          .send({
+            messageId: reply.id,
+            toolCallId: 'c-1',
+            legs,
+            amountUsd: 20,
+            paper: true,
+            ...body,
+          });
+      const { body: placed } = await best({}).expect(200);
+      expect(placed).toMatchObject({
+        paper: true,
+        venue: 'limitless',
+        position: {
+          venue: 'limitless',
+          marketId: 'fed-cut-lm',
+          outcome: 'Yes',
+        },
+      });
+      expect(placed.route).toHaveLength(2);
+      // Only what the card lined up: another outcome isn't on it.
+      await best({
+        legs: legs.map((l) => ({ ...l, outcome: 'Maybe' })),
+      }).expect(404);
+      // Live: only venues that take live bets; Limitless alone doesn't yet.
+      const { body: refused } = await best({
+        legs: legs.filter((l) => l.venue === 'limitless'),
+        paper: false,
+      }).expect(400);
+      expect(refused.message).toMatch(
+        /Live bets on Limitless aren't available yet/,
+      );
+    },
+  );
 });

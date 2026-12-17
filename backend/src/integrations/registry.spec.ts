@@ -7,6 +7,7 @@ import { PRIVY_RELAY_ORIGINS, RELAY_ORIGINS } from './relay/relay-network.js';
 import { ZEROX_NETWORKS } from './zerox/zerox-network.js';
 import { COW_PATHS } from './cow/cow-network.js';
 import { HYPERLIQUID_DAPP } from './hyperliquid/hyperliquid-network.js';
+import { LIMITLESS_ON } from './predictions/prediction-permissions.js';
 
 describe('INTEGRATIONS', () => {
   it('gives every app a category, and each dapp the networks it is deployed on', () => {
@@ -49,7 +50,7 @@ describe('INTEGRATIONS', () => {
       'cow',
       'hyperliquid',
       'polymarket',
-      'limitless',
+      ...(LIMITLESS_ON ? ['limitless'] : []),
     ]);
     for (const d of dapps) {
       expect(d.chains.length).toBeGreaterThan(0);
@@ -75,7 +76,7 @@ describe('INTEGRATIONS', () => {
       cow: 'dapp',
       hyperliquid: 'dapp',
       polymarket: 'dapp',
-      limitless: 'dapp',
+      ...(LIMITLESS_ON ? { limitless: 'dapp' } : {}),
     });
   });
 });

@@ -15,11 +15,14 @@ import { Can } from '@nestjs/authorization';
 import type { PublicUser } from '../../users/users.service.js';
 import { ToolInputError } from '../integration-tools.js';
 import {
+  BestBetDto,
   CardBetDto,
+  QuoteDto,
   PredictionPauseDto,
   PredictionRulesDto,
 } from './dto/predictions.dto.js';
 import { PredictionCardBets } from './prediction-card-bets.js';
+import { PredictionCompare } from './prediction-compare.js';
 import { PredictionLive } from './prediction-live.js';
 import { PredictionSettler } from './prediction-settle.js';
 import { PredictionVenues } from './prediction-venues.js';
@@ -49,6 +52,7 @@ export class PredictionsController {
     private readonly cardBets: PredictionCardBets,
     private readonly settler: PredictionSettler,
     private readonly venues: PredictionVenues,
+    private readonly compare: PredictionCompare,
   ) {}
 
   /** The venues, and which take live bets. */
@@ -67,6 +71,20 @@ export class PredictionsController {
   @HttpCode(200)
   bet(@CurrentUser() user: PublicUser, @Body() body: CardBetDto) {
     return words(() => this.cardBets.place(user.id, body));
+  }
+
+  /** What an amount buys of the same bet on each venue now (a compare card's bet form). */
+  @Post('quotes')
+  @HttpCode(200)
+  quotes(@Body() body: QuoteDto) {
+    return words(() => this.compare.bestPrice(body.legs, body.amountUsd));
+  }
+
+  /** A bet from a compare card, placed where it buys the most shares (the tap is the approval). */
+  @Post('bets/best')
+  @HttpCode(200)
+  bestBet(@CurrentUser() user: PublicUser, @Body() body: BestBetDto) {
+    return words(() => this.cardBets.placeBest(user.id, body));
   }
 
   /** The bets on every venue, with any whose market is decided settled first (won, lost or split). */

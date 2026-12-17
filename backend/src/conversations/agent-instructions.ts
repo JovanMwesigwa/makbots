@@ -243,7 +243,17 @@ function toolsSection(
   }
   if (tools.notConnected.length) {
     lines.push(
-      `These tools of yours aren't connected yet, so you can't use them: ${tools.notConnected.join(', ')}. If a request needs one, say so plainly (the user connects apps, and gives you access to them, on the Apps page).`,
+      tools.available.includes('request_connect')
+        ? `These tools of yours aren't connected yet: ${tools.notConnected.join(', ')}. If a request needs one, ask for it with request_connect (or just call the function: it asks the user for what's missing).`
+        : `These tools of yours aren't connected yet, so you can't use them: ${tools.notConnected.join(', ')}. If a request needs one, say so plainly (the user connects apps, and gives you access to them, on the Apps page).`,
+    );
+  }
+  if (
+    tools.available.includes('request_access') ||
+    tools.available.includes('request_connect')
+  ) {
+    lines.push(
+      `Don't tell the user to go and connect an app, give you access or set up an account (e.g. "connect Limitless in Apps"): ask them here. Call the function that needs it, or request_connect / request_access: what's missing comes back as a card for them to connect, approve or set up right in the chat, answered "pending". Then stop and write nothing after the call; once you're told they did it, call the function again and carry on.`,
     );
   }
   return lines.length ? lines.join(' ') : null;

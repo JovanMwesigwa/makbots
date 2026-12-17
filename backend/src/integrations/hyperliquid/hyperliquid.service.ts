@@ -6,7 +6,11 @@ import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { SecretsService } from '../../common/secrets/secrets.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { fromUnits, toUnits } from '../amounts.js';
-import { IntegrationApiError, ToolInputError } from '../integration-tools.js';
+import {
+  IntegrationApiError,
+  NeedsAccessError,
+  ToolInputError,
+} from '../integration-tools.js';
 import { WALLET_NETWORKS } from '../wallet/wallet-network.js';
 import { Wallets } from '../wallet/wallet.client.js';
 import { DappWallets } from '../wallets/dapp-wallets.js';
@@ -726,8 +730,9 @@ export class Hyperliquid {
   async address(userId: string): Promise<string> {
     const addresses = await this.wallets.addresses(userId);
     if (!addresses)
-      throw new ToolInputError(
-        "The user hasn't connected a Privy wallet yet: their Hyperliquid account is that wallet's. They can set it up under Apps → Wallet.",
+      throw new NeedsAccessError(
+        'wallet',
+        "Your Hyperliquid account is your Privy wallet's: connect the wallet to use it.",
       );
     return addresses.evm.toLowerCase();
   }

@@ -15,6 +15,7 @@ import {
   marketOf,
   type LimitlessMarket,
 } from './limitless-markets.js';
+import { LimitlessTrading } from './limitless-trading.js';
 import { LimitlessApi } from './limitless.api.js';
 
 export const LIMITLESS_VENUE = 'limitless';
@@ -38,7 +39,8 @@ const GROUPS_KEPT = 500;
 /**
  * Limitless (limitless.exchange, on Base) as a prediction venue: its public
  * API for markets, groups, order books and price history. Paper bets fill
- * at its real order book. Live bets: not yet (no `live`).
+ * at its real order book. Live bets from the user's own Limitless account
+ * (LimitlessTrading), once makbots is set up as a Limitless partner.
  */
 @Injectable()
 export class LimitlessVenue implements PredictionVenue {
@@ -49,7 +51,15 @@ export class LimitlessVenue implements PredictionVenue {
   /** Group slug → the group, for its title (a match's name). */
   private readonly groups = new Map<string, LimitlessMarket>();
 
-  constructor(private readonly api: LimitlessApi) {}
+  constructor(
+    private readonly api: LimitlessApi,
+    private readonly trading: LimitlessTrading,
+  ) {}
+
+  /** Live bets: only with makbots' partner token in the settings. */
+  get live() {
+    return this.trading.available ? this.trading : undefined;
+  }
 
   async search(query: string, limit: number) {
     return this.events(await this.api.search(query, limit + 5)).slice(0, limit);

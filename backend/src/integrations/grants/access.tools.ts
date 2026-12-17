@@ -10,16 +10,19 @@ import { objectSchema } from '../../tools/tool-schema.js';
 import {
   type Integration,
   isConnected,
+  isDapp,
   providersOf,
   toolsFor,
   withRequired,
 } from '../integration.js';
 import {
   INTEGRATION_KEYS,
+  INTEGRATIONS,
   integrationNamed,
   integrationOf,
 } from '../registry.js';
 import { GrantsService } from './grants.service.js';
+import { SetupChecks } from './setup-checks.js';
 import {
   findIntegrations,
   INTEGRATION_CATEGORIES,
@@ -68,6 +71,7 @@ export class AccessTools implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly approvals: ApprovalsService,
     private readonly grants: GrantsService,
+    private readonly setups: SetupChecks,
   ) {}
 
   onModuleInit() {
@@ -133,6 +137,16 @@ export class AccessTools implements OnModuleInit {
         connected: true,
         permissions: grant.permissions,
       };
+    });
+    // Approved by the chat once the user has set the account up there:
+    // refused while it still isn't.
+    this.approvals.registerExternal('request_setup', async (row) => {
+      const { integration } = row.input as { integration: string };
+      const check = this.setups.get(integration);
+      const name = integrationNamed(integration)?.name ?? integration;
+      if (check && !(await check.ready(row.requestedForId)))
+        throw new Error(`${name} isn't set up yet.`);
+      return { integration, ready: true };
     });
   }
 
@@ -289,6 +303,99 @@ export class AccessTools implements OnModuleInit {
       [permission.key],
       `${agent} needs to ${permission.label.toLowerCase()} for what you asked.`,
     );
+  }
+
+  /**
+   * A call found it needs access on an app it wasn't called for (another
+   * venue, the wallet): the user is asked for it (or to connect the app),
+   * like forTool. The permission is the one with `tool`, else the app's
+   * first, unless named.
+   */
+  async forIntegration(
+    toolCallId: string,
+    key: string,
+    reason: string,
+    need: { tool?: string; permissions?: string[] } = {},
+  ) {
+    const integration = integrationNamed(key);
+    if (!integration) return { error: 'There is no such app.' };
+    const withTool = need.tool
+      ? integration.permissions.find((p) => p.tools.includes(need.tool!))
+      : undefined;
+    if (need.tool && !withTool && !need.permissions)
+      return { error: `${integration.name} can't do that: ${reason}` };
+    const permissions = need.permissions ?? [
+      (withTool ?? integration.permissions[0]).key,
+    ];
+    return this.ask(toolCallId, integration.key, permissions, reason);
+  }
+
+  /**
+   * A call found an account it uses isn't connected (or was revoked): the
+   * user is asked to connect it there. The app is the call's own where it
+   * uses that account, else the app that is that account (the wallet).
+   */
+  async forProvider(toolCallId: string, tool: string, provider: string) {
+    const own = integrationOf(tool);
+    const integration =
+      own && providersOf(own).includes(provider)
+        ? own
+        : INTEGRATIONS.find(
+            (i) => !isDapp(i) && providersOf(i).includes(provider),
+          );
+    if (!integration)
+      return { error: `That account isn't connected (${provider}).` };
+    const permission =
+      integration.permissions.find((p) => p.tools.includes(tool)) ??
+      integration.permissions[0];
+    return this.ask(
+      toolCallId,
+      integration.key,
+      [permission.key],
+      `${await this.agentName()} needs ${integration.name} connected for what you asked.`,
+    );
+  }
+
+  /**
+   * The app is connected but the user's account on it isn't set up for
+   * this (a Polymarket account, a Limitless one): the chat shows a card to
+   * set it up there and then, and approving it (once set up) lets the
+   * agent carry on. Asked once while it waits.
+   */
+  async askSetup(toolCallId: string, key: string, reason: string) {
+    const reply = currentReply();
+    const done = handedOver();
+    if (done) return done;
+    const integration = integrationNamed(key);
+    const check = this.setups.get(key);
+    if (!integration || !check) return { error: reason };
+    if (await check.ready(reply.userId))
+      return {
+        ready: true,
+        note: `The ${integration.name} account is set up now: call the tool again.`,
+      };
+    const waiting = await this.prisma.toolApproval.findFirst({
+      where: {
+        conversationId: reply.conversationId,
+        status: ApprovalStatus.PENDING,
+        toolName: 'request_setup',
+        input: { path: ['integration'], equals: integration.key },
+      },
+      select: { title: true },
+    });
+    if (waiting)
+      return {
+        alreadyAsked: true,
+        approvalId: null,
+        note: `You've already asked the user for this ("${waiting.title}") and they haven't answered yet. Don't ask again: say in a sentence that it's waiting for them above, and stop. You'll be told when they answer.`,
+      } satisfies AlreadyAsked;
+    return this.approvals.request(reply, {
+      toolCallId,
+      toolName: 'request_setup',
+      input: { integration: integration.key },
+      title: `Set up ${check.what}`,
+      detail: `Why: ${reason}`,
+    });
   }
 
   /** Asks the user for permissions the agent hasn't got (with the ones they need). */

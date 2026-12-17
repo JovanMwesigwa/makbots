@@ -624,9 +624,21 @@ describe('GitHub (e2e)', () => {
     ];
     await c.send(id, 'Which repos?');
     const [, reply] = await c.settled(id, 2);
-    expect(output(reply, 'github_list_repos')).toEqual({
-      error: expect.stringContaining("GitHub isn't connected"),
+    // Asked to connect it again, there in the chat.
+    expect(output(reply, 'github_list_repos')).toMatchObject({
+      action: 'request_connect',
+      status: 'pending',
+      input: { integration: 'github', permissions: ['code'] },
     });
+    answers = ['Okay.'];
+    await http()
+      .post(
+        `/organisations/${me.orgId}/agents/${me.agentId}/conversations/${id}/approvals/${output(reply, 'github_list_repos')!.approvalId as string}`,
+      )
+      .auth(me.token, { type: 'bearer' })
+      .send({ approved: false })
+      .expect(201);
+    await c.settled(id, 3);
     expect(
       await prisma.connection.count({ where: { userId: me.userId } }),
     ).toBe(0);
