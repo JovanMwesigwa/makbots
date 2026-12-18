@@ -1,9 +1,10 @@
 import Link from "next/link"
 import {
   ArrowLeftRight,
+  ArrowRight,
+  Cloud,
   Check,
   CandlestickChart,
-  Download,
   FlaskConical,
   Gauge,
   KeyRound,
@@ -204,6 +205,9 @@ const FAQ = [
   },
 ]
 
+/** The web app, signed up in the browser: no install. */
+const CLOUD = "/signup"
+
 /** A glass card that lifts and lights up under the cursor (landing.css). */
 const CARD = "lp-card rounded-(--g-r-xl) bg-(--g-glass-card) shadow-(--g-sh-shell) backdrop-blur-[28px]"
 
@@ -255,7 +259,7 @@ export function LandingPage() {
                 ["#markets", "Markets"],
                 ["#why", "Why agents"],
                 ["#agents", "Agents"],
-                ["#onchain", "Onchain"],
+                [CLOUD, "Cloud"],
                 ["#faq", "FAQ"],
               ].map(([href, label]) => (
                 <a key={href} href={href} className="rounded-full px-3 py-1.5 transition-colors hover:bg-(--g-hover) hover:text-g-1">
@@ -263,9 +267,10 @@ export function LandingPage() {
                 </a>
               ))}
             </nav>
+            {/* To the top: download the app, or try it in the cloud. */}
             <Button className="rounded-full" nativeButton={false} render={<a href="#download" />}>
-              <Download data-icon="inline-start" />
-              Download
+              Get Started
+              <ArrowRight data-icon="inline-end" />
             </Button>
           </div>
         </header>
@@ -295,8 +300,19 @@ export function LandingPage() {
                 Polymarket, Uniswap, CoW or Jupiter, and places it when you approve. From your own wallets, within rules
                 you set.
               </p>
-              <div {...reveal(3)}>
+              <div {...reveal(3)} className="flex flex-col items-center gap-3">
                 <DownloadButton />
+                <Link
+                  href={CLOUD}
+                  className="group flex items-center gap-1.5 rounded-full px-3 py-1 t-label text-g-2 transition-colors hover:bg-(--g-hover) hover:text-g-1"
+                >
+                  <Cloud className="size-4 text-(--g-accent-text)" aria-hidden="true" />
+                  Or try it in the cloud, no install
+                  <ArrowRight
+                    className="size-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </Link>
               </div>
             </div>
             <div {...reveal(5)} className="flex w-full flex-col items-center gap-3">
@@ -503,7 +519,7 @@ export function LandingPage() {
             <nav className="flex gap-5 t-label text-g-3">
               <Link href="/privacy" className="hover:text-g-1">Privacy</Link>
               <Link href="/terms" className="hover:text-g-1">Terms</Link>
-              <Link href="/signin" className="hover:text-g-1">Use in browser</Link>
+              <Link href={CLOUD} className="hover:text-g-1">Try it in the cloud</Link>
             </nav>
           </div>
         </footer>
