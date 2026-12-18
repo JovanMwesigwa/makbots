@@ -23,10 +23,11 @@
     return undefined
   }
 
+  // A navigation, which the native side catches and cancels (as it does
+  // /api/desktop/browser): not a click on a link made for it, which the web
+  // view doesn't reliably follow (the link then did nothing).
   function openInBrowser(href) {
-    const link = document.createElement("a")
-    link.href = "makbots-desktop://external?url=" + encodeURIComponent(href)
-    link.click()
+    window.location.assign("makbots-desktop://external?url=" + encodeURIComponent(href))
   }
 
   // On window, bubbling: after the page's own handlers, so a link the page
