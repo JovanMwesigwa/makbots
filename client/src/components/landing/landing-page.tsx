@@ -27,6 +27,7 @@ import { AppPreview } from "@/components/landing/app-preview"
 import { DownloadButton } from "@/components/landing/download-button"
 import { LandingMotion } from "@/components/landing/landing-motion"
 import { Marquee } from "@/components/landing/marquee"
+import { WalkthroughVideo } from "@/components/landing/walkthrough-video"
 import { BrandMark } from "@/components/brand-mark"
 
 /** The starting crew every organisation gets (backend/src/agents/default-agents.ts). */
@@ -256,6 +257,7 @@ export function LandingPage() {
             </Link>
             <nav className="hidden items-center gap-1 t-label text-g-3 md:flex">
               {[
+                ["#walkthrough", "Walkthrough"],
                 ["#markets", "Markets"],
                 ["#why", "Why agents"],
                 ["#agents", "Agents"],
@@ -336,6 +338,18 @@ export function LandingPage() {
                 </span>
               ))}
             </Marquee>
+          </section>
+
+          {/* The walkthrough video */}
+          <section id="walkthrough" className="mx-auto flex w-full max-w-[1120px] scroll-mt-20 flex-col items-center gap-10 px-5 sm:px-8">
+            <SectionHead
+              eyebrow="Walkthrough"
+              title="See it work, start to finish"
+              body="A tour of Makbots: setting up, talking to your agents, and approving what they do."
+            />
+            <div {...reveal(1)} className="flex w-full justify-center">
+              <WalkthroughVideo />
+            </div>
           </section>
 
           {/* Markets */}
