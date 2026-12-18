@@ -58,7 +58,7 @@ export function DownloadButton({ size = "lg" }: { size?: "lg" | "default" }) {
       <div className={cn("flex items-stretch rounded-full", large && "shadow-[0_8px_24px_-8px_#3d6bcf80]")}>
         <Button
           size="lg"
-          className={cn("rounded-l-full rounded-r-none", large ? "h-12 pr-5 pl-6 text-[15px]" : "h-9 pr-3 pl-4")}
+          className={cn("rounded-l-full rounded-r-none", large ? "h-12 pr-5 has-data-[icon=inline-start]:pl-6 text-[15px]" : "h-9 pr-3 has-data-[icon=inline-start]:pl-4")}
           nativeButton={false}
           render={<a href={href(key)} />}
         >

@@ -9,7 +9,8 @@ import { ImageResponse } from "next/og"
  * renderer has no CSS variables (they're the light theme's, globals.css).
  */
 
-export const alt = "Makbots: trade at the speed of a message. A BTC long on Hyperliquid waits for approval."
+export const alt =
+  "Makbots: trade at the speed of a message. Perps and prediction markets, on your desktop or in the cloud. A BTC long on Hyperliquid waits for approval."
 export const size = { width: 1200, height: 630 }
 export const contentType = "image/png"
 
@@ -73,7 +74,7 @@ export default async function Image() {
             </span>
           </div>
           <div style={{ display: "flex", marginTop: 26, fontSize: 27, lineHeight: 1.4, color: TEXT_2 }}>
-            Agents set up trades and bets on Hyperliquid, Polymarket, Uniswap and more. They go when you approve.
+            Trades and bets on Hyperliquid, Polymarket and more. On your desktop or in the cloud.
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 34 }}>
             {[base, eth, solana, arbitrum, polygon, celo].map((src, i) => (
