@@ -63,6 +63,25 @@ describe('pickDefaultModel', () => {
     ).toEqual(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro']);
   });
 
+  it('takes Gemini Flash-Lite Latest first when Google lists it', () => {
+    const listed = ids(
+      'gemini-2.5-flash',
+      'gemini-flash-latest',
+      'gemini-3-flash-preview',
+      'gemini-flash-lite-latest',
+      'gemini-2.5-flash-lite',
+    );
+    expect(
+      rankModels(AiProvider.GOOGLE, listed)
+        .map((m) => m.id)
+        .slice(0, 3),
+    ).toEqual([
+      'gemini-flash-lite-latest',
+      'gemini-3-flash-preview',
+      'gemini-flash-latest',
+    ]);
+  });
+
   it('falls back to the first model, and to nothing for an empty list', () => {
     expect(pickDefaultModel(AiProvider.OPENAI, ids('gpt-9-mini'))?.id).toBe(
       'gpt-9-mini',
