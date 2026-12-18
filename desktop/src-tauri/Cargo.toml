@@ -1,6 +1,6 @@
 [package]
 name = "makbots-desktop"
-version = "0.1.5"
+version = "0.1.6"
 description = "Makbots for the desktop"
 edition = "2021"
 rust-version = "1.77"
