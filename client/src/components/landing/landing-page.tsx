@@ -267,8 +267,8 @@ export function LandingPage() {
                 </a>
               ))}
             </nav>
-            {/* To the top: download the app, or try it in the cloud. */}
-            <Button className="rounded-full" nativeButton={false} render={<a href="#download" />}>
+            {/* Straight to signing up (the web app); the hero offers the download. */}
+            <Button className="rounded-full px-4 has-data-[icon=inline-end]:pr-3.5" nativeButton={false} render={<Link href={CLOUD} />}>
               Get Started
               <ArrowRight data-icon="inline-end" />
             </Button>
