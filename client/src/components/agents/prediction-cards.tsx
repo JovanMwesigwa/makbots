@@ -1203,7 +1203,7 @@ export function BetRow({ position: p, agentName }: { position: PredictionPositio
               target="_blank"
               rel="noreferrer"
               title={shown.question}
-              className="truncate t-label text-g-1 hover:underline"
+              className="truncate t-name text-g-1 hover:underline"
             >
               {shown.question}
             </a>
@@ -1217,35 +1217,48 @@ export function BetRow({ position: p, agentName }: { position: PredictionPositio
             </span>
             <BetStatus p={shown} />
           </span>
-          <span className="truncate t-meta text-g-2 tabular-nums">
+          <span className="truncate t-caption text-g-3 tabular-nums">
             <span className="font-semibold" style={{ color }}>
               {shown.outcome}
             </span>
             {` · ${cents(shown.avgPrice)} → ${now === null ? "—" : cents(now)} · ${money(shown.costUsd)} in`}
           </span>
-          <span className="truncate t-meta text-g-3 tabular-nums">
+          <span className="truncate t-caption text-g-4 tabular-nums">
             <Pnl value={shown.pnlUsd} />
             {pct !== null && ` (${pct > 0 ? "+" : ""}${Number(pct.toFixed(1))}%)`}
             {[...after, agentName, shown.venueName].filter(Boolean).map((part) => ` · ${part}`)}
           </span>
         </span>
         {open && !confirm && (
-          <Button size="sm" variant="ghost" onClick={() => setConfirm(true)}>
+          <button
+            type="button"
+            onClick={() => setConfirm(true)}
+            className="flex h-6 shrink-0 items-center gap-1 rounded-(--g-r-ctl) border px-2.5 t-caption outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60 border-(--g-danger)/70 text-(--g-danger) hover:bg-(--g-danger-soft)"
+          >
             Sell
-          </Button>
+          </button>
         )}
       </div>
       {open && confirm && (
         <div className="flex items-center justify-end gap-1.5">
           {!sell.isPending && (
-            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+            <button
+              type="button"
+              onClick={() => setConfirm(false)}
+              className="flex h-6 shrink-0 items-center gap-1 rounded-(--g-r-ctl) border px-2.5 t-caption outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60 border-border text-g-2 hover:bg-foreground/[0.05] hover:text-g-1"
+            >
               Keep
-            </Button>
+            </button>
           )}
-          <Button size="sm" variant="destructive" disabled={sell.isPending} onClick={() => sell.mutate({ id: p.id })}>
-            {sell.isPending && <Spinner className="size-3.5" />}
+          <button
+            type="button"
+            disabled={sell.isPending}
+            onClick={() => sell.mutate({ id: p.id })}
+            className="flex h-6 shrink-0 items-center gap-1 rounded-(--g-r-ctl) border px-2.5 t-caption outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60 border-(--g-danger) bg-(--g-danger) text-white hover:opacity-90"
+          >
+            {sell.isPending && <Spinner className="size-3" />}
             {`Sell${shown.valueUsd !== null ? ` for about ${money(shown.valueUsd)}` : ""}`}
-          </Button>
+          </button>
         </div>
       )}
       {error && <p className="pl-11 text-[12px] text-(--g-danger)">{error}</p>}
