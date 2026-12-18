@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CopyIcon, ExternalLinkIcon, KeyRoundIcon, RefreshCwIcon } from "lucide-react"
 
+import { PRIVY_VIDEO, TutorialVideo } from "@/components/apps/tutorial-video"
 import { takeReturn } from "@/components/apps/use-connect-app"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
@@ -62,20 +63,26 @@ export function PrivyKeysForm({ onCancel, onConnected }: { onCancel?: () => void
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-      <ul className="flex list-disc flex-col gap-1.5 pl-4 t-side text-g-2 marker:text-g-4">
-        <li>Sign in to Privy and create an app (it&apos;s free).</li>
-        <li>In the app&apos;s settings, copy its app ID and app secret, and paste them below.</li>
-      </ul>
-      <Button
-        variant="secondary"
-        size="sm"
-        className="w-fit"
-        nativeButton={false}
-        render={<a href={PRIVY_DASHBOARD} target="_blank" rel="noreferrer" />}
-      >
-        Open Privy
-        <ExternalLinkIcon data-icon="inline-end" />
-      </Button>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-5">
+        <div className="flex min-w-0 flex-col gap-4">
+          <ul className="flex list-disc flex-col gap-1.5 pl-4 t-side text-g-2 marker:text-g-4">
+            <li>Sign in to Privy and create an app (it&apos;s free).</li>
+            <li>In the app&apos;s settings, copy its app ID and app secret, and paste them below.</li>
+          </ul>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-fit"
+            nativeButton={false}
+            render={<a href={PRIVY_DASHBOARD} target="_blank" rel="noreferrer" />}
+          >
+            Open Privy
+            <ExternalLinkIcon data-icon="inline-end" />
+          </Button>
+        </div>
+        {/* The steps as a video, beside them. */}
+        <TutorialVideo id={PRIVY_VIDEO} title="How to set up Privy" />
+      </div>
 
       <Field>
         <FieldLabel htmlFor="privy-app-id">App ID</FieldLabel>

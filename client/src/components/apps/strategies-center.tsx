@@ -98,7 +98,7 @@ export function StrategyRow({
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate t-label text-g-1">{s.market}</span>
+          <span className="truncate t-name text-g-1">{s.market}</span>
           <span
             className={cn(
               "shrink-0 rounded-full px-1.5 t-caption",
@@ -109,13 +109,18 @@ export function StrategyRow({
           </span>
           <StrategyStatus status={s.status} />
         </span>
-        <span className="truncate t-meta text-g-2">{strategyLine(s)}</span>
-        <span className="truncate t-meta text-g-3">{[agentName, outcome].filter(Boolean).join(" · ")}</span>
+        <span className="truncate t-caption text-g-3 tabular-nums">{strategyLine(s)}</span>
+        <span className="truncate t-caption text-g-4">{[agentName, outcome].filter(Boolean).join(" · ")}</span>
       </span>
       {live && (
-        <Button size="sm" variant="ghost" disabled={cancelling} onClick={onCancel}>
+        <button
+          type="button"
+          disabled={cancelling}
+          onClick={onCancel}
+          className="flex h-6 shrink-0 items-center gap-1 rounded-(--g-r-ctl) border px-2.5 t-caption outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60 border-border text-g-2 hover:bg-foreground/[0.05] hover:text-g-1"
+        >
           {s.status === "open" && !s.paper ? "Stop trailing" : "Cancel"}
-        </Button>
+        </button>
       )}
     </li>
   )

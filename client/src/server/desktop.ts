@@ -17,6 +17,14 @@ export const DESKTOP_COOKIE_OPTIONS = {
   maxAge: 365 * 24 * 60 * 60,
 }
 
+/**
+ * Beside it, one the page's own scripts can read (the one above is
+ * httpOnly): DesktopLinks opens links that leave makbots in the browser
+ * when it's there. Says nothing secret: only that this is the app's window.
+ */
+export const DESKTOP_UI_COOKIE = "makbots_desktop_ui"
+export const DESKTOP_UI_COOKIE_OPTIONS = { ...DESKTOP_COOKIE_OPTIONS, httpOnly: false }
+
 /** Whether this page is showing in the desktop app's window. */
 export async function inDesktopApp() {
   return (await cookies()).get(DESKTOP_COOKIE)?.value === "1"

@@ -239,14 +239,17 @@ const newerFirst = (a: ProviderModel, b: ProviderModel) => {
   return a.id.length - b.id.length;
 };
 
+/** Google's default: "Gemini Flash-Lite Latest", which Google keeps on its current Flash-Lite. */
+export const GOOGLE_DEFAULT = 'gemini-flash-lite-latest';
+
 /**
  * A provider's models, best everyday default first: stable ones before
- * previews and small variants. For Google, Flash first: the newest Flash
- * preview (Google's fastest Flash, usually well ahead of the stable one),
- * then `gemini-flash-latest` (Google keeps it on its current Flash), then
- * Flash by version, then the rest by version. Flash is fast, cheap and has
- * the most room on free keys; Pro hits limits sooner. A preview Google
- * retires falls back down this list (`modelGone`).
+ * previews and small variants. For Google, `gemini-flash-lite-latest`
+ * first (fast and cheap, with the most room on free keys), then Flash: the
+ * newest Flash preview (usually well ahead of the stable one), then
+ * `gemini-flash-latest` (Google keeps it on its current Flash), then Flash
+ * by version, then the rest by version. Pro hits limits sooner. A model
+ * Google retires falls back down this list (`modelGone`).
  */
 export function rankModels(
   provider: AiProvider,
@@ -258,6 +261,7 @@ export function rankModels(
   const previews = rest
     .filter((m) => /-flash-preview(?=-|$)/.test(m.id))
     .sort(newerFirst);
+  const lite = models.filter((m) => m.id === GOOGLE_DEFAULT);
   const latest = models.filter((m) => m.id === 'gemini-flash-latest');
   const isFlash = (id: string) => /-flash(?=-|$)/.test(id);
   const byVersion = [...stable].sort((a, b) => {
@@ -268,7 +272,7 @@ export function rankModels(
       Number(b.id.includes('pro')) - Number(a.id.includes('pro'))
     );
   });
-  const first = [...previews, ...latest];
+  const first = [...lite, ...previews, ...latest];
   return [...first, ...byVersion, ...rest.filter((m) => !first.includes(m))];
 }
 

@@ -15,6 +15,8 @@ const SIGNED_OUT_ONLY = new Set(["/signin", "/signup", "/login"])
 const HOME = "/"
 /** Set in the desktop app's window (src/server/desktop.ts). */
 const DESKTOP_COOKIE = "makbots_desktop"
+/** Its readable twin (src/server/desktop.ts), added to windows marked before it existed. */
+const DESKTOP_UI_COOKIE = "makbots_desktop_ui"
 
 /**
  * Refresh tokens are single use: spending one twice signs the user out
@@ -101,6 +103,16 @@ export async function proxy(request: NextRequest) {
   } else {
     response = NextResponse.next({ request })
   }
+
+  // The desktop app's window, marked before the readable cookie existed: add it.
+  if (request.cookies.get(DESKTOP_COOKIE)?.value === "1" && request.cookies.get(DESKTOP_UI_COOKIE)?.value !== "1")
+    response.cookies.set(DESKTOP_UI_COOKIE, "1", {
+      httpOnly: false,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 365 * 24 * 60 * 60,
+    })
 
   if (tokens) {
     for (const [name, value, options] of sessionCookies(tokens)) response.cookies.set(name, value, options)
