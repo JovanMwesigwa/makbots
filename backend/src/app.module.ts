@@ -36,6 +36,7 @@ import { SchedulesModule } from './schedules/schedules.module.js';
 import { TradingModule } from './trading/trading.module.js';
 import { TeamChatModule } from './team-chat/team-chat.module.js';
 import { TelegramModule } from './telegram/telegram.module.js';
+import { TradingSessionsModule } from './trading-sessions/trading-sessions.module.js';
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -96,6 +97,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     TradingModule,
     PlaybooksModule,
     TelegramModule,
+    TradingSessionsModule,
     TeamChatModule,
   ],
   controllers: [AppController],

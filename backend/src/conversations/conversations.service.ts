@@ -46,6 +46,8 @@ const MAX_MESSAGES = 500;
  * from the user: at least this, or once per member (so @all works).
  */
 const AGENT_TAGS_MIN = 3;
+/** In a running trading session's chat: its crew hands work back and forth (bounded, each a model call). */
+const SESSION_AGENT_TAGS = 10;
 
 /** An agent as a reply needs it. */
 const AGENT_FIELDS = {
@@ -831,6 +833,11 @@ export class ConversationsService {
           select: { id: true, name: true },
         })
       ).sort((a, b) => agentIds.indexOf(a.id) - agentIds.indexOf(b.id));
+      // A trading session's crew hands work on more (a review and its answer, a setup and its trade).
+      const session = await tx.tradingSession.findFirst({
+        where: { conversationId, status: 'running' },
+        select: { id: true },
+      });
       const next = whoAnswersNext(
         mentionsOf(asked.metadata),
         replies.map((r) => ({
@@ -838,7 +845,7 @@ export class ConversationsService {
           text: textOf(r.parts),
         })),
         members,
-        Math.max(AGENT_TAGS_MIN, members.length),
+        session ? SESSION_AGENT_TAGS : Math.max(AGENT_TAGS_MIN, members.length),
       );
       if (!next) return null;
       await this.claim(

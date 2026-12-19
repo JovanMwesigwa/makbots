@@ -10,9 +10,10 @@ import { AgentPositions } from "@/components/agents/agent-positions"
 import { AgentPlaybooks } from "@/components/agents/agent-playbooks"
 import { AgentStrategies } from "@/components/agents/agent-strategies"
 import { AgentBets } from "@/components/agents/agent-bets"
-import { TEAM, useSplitSide } from "@/components/agents/use-split"
-import { useWorkspace } from "@/components/agents/use-workspace"
+import { useChatExists, useSplitSide } from "@/components/agents/use-split"
 import { TeamChat } from "@/components/team/team-chat"
+import { TradingSessionPanel } from "@/components/team/trading-session-panel"
+import { teamIdOf } from "@/lib/team-key"
 import { cn } from "@/lib/utils"
 import { usePreferences } from "@/stores/preferences-store"
 import { useRestoredLayout, useSessionStore, type SplitPane } from "@/stores/session-store"
@@ -21,13 +22,14 @@ import { useRestoredLayout, useSessionStore, type SplitPane } from "@/stores/ses
 const PANEL = { initial: 320, min: 280, max: 720 }
 
 /**
- * The page's chat (`main`: an agent's id, or TEAM), and beside it another
+ * The page's chat (`main`: an agent's id, or a group chat's key), and beside it another
  * when split view is on (wide screens only). The chat last clicked or typed
  * in is focused (a line across its top): a chat opened from the sidebar
  * replaces it. The page's chat keeps its place either way, so opening or
  * closing the other doesn't reload it.
  *
- * An agent's memory, its playbooks, its orders, its positions, its strategies, or its bets, slides in on the right of its chat. In split view, that
+ * An agent's memory, its playbooks, its orders, its positions, its strategies, or its bets, slides in on the right of its chat
+ * (the group chat's trading session beside it). In split view, that
  * chat takes the window while it's shown (the other stays loaded, hidden);
  * on small screens, the memory takes the chat's place.
  */
@@ -38,13 +40,14 @@ export function ChatSplit({ main }: { main: string }) {
   const panels = useSessionStore((s) => s.panels)
   const splitPane = useSessionStore((s) => s.memoryPane)
   const setPanel = useSessionStore((s) => s.setPanel)
-  const { agents } = useWorkspace()
+  const exists = useChatExists()
 
   // Alone, the page's agent's own panel; in split view, the one opened there (that chat takes the window).
   const memoryPane: SplitPane | null = side ? splitPane : "main"
   const memoryChat = memoryPane === "side" ? side : memoryPane === "main" ? main : null
-  const known = memoryChat && memoryChat !== TEAM && agents.some((a) => a.id === memoryChat) ? memoryChat : null
-  const panelKind = known ? panels[known] : undefined
+  const known = exists(memoryChat) ? memoryChat : null
+  // A group chat has one panel: its trading session.
+  const panelKind = known && (!teamIdOf(known) || panels[known] === "trading") ? panels[known] : undefined
   const memoryAgent = panelKind ? known : null
   const open = !!memoryAgent
   // In split view, the chat whose memory is shown is the only one on screen.
@@ -59,7 +62,8 @@ export function ChatSplit({ main }: { main: string }) {
   const [shownKind, setShownKind] = React.useState(panelKind)
   if (panelKind && panelKind !== shownKind) setShownKind(panelKind)
   const close = () => shown && setPanel(shown, shownPane, null)
-  const shownExists = !!shown && agents.some((a) => a.id === shown)
+  const shownExists = !!shown && exists(shown)
+  const shownTeam = teamIdOf(shown)
   const asideRef = React.useRef<HTMLElement>(null)
   const panel = usePanelWidth(asideRef)
 
@@ -113,7 +117,9 @@ export function ChatSplit({ main }: { main: string }) {
         )}
         <div className="h-full w-full md:w-(--panel-w)">
           {shownExists &&
-            (shownKind === "history" ? (
+            (shownKind === "trading" ? (
+              shownTeam && <TradingSessionPanel key={shown} teamChatId={shownTeam} onClose={close} />
+            ) : shownKind === "history" ? (
               <AgentHistory key={shown} agentId={shown} pane={shownPane} onClose={close} />
             ) : shownKind === "playbooks" ? (
               <AgentPlaybooks key={shown} agentId={shown} pane={shownPane} onClose={close} />
@@ -135,8 +141,9 @@ export function ChatSplit({ main }: { main: string }) {
 }
 
 function Chat({ chat, side, splitting }: { chat: string; side?: boolean; splitting?: boolean }) {
-  return chat === TEAM ? (
-    <TeamChat side={side} splitting={splitting} />
+  const team = teamIdOf(chat)
+  return team ? (
+    <TeamChat teamChatId={team} side={side} splitting={splitting} />
   ) : (
     <AgentChat agentId={chat} side={side} splitting={splitting} />
   )

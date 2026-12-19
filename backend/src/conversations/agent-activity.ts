@@ -226,13 +226,13 @@ export class AgentActivityService implements OnModuleDestroy {
       where: { organisationId },
       select: { id: true },
     });
-    const team = await this.prisma.teamChat.findUnique({
-      where: { userId_organisationId: { userId: user.id, organisationId } },
+    const teams = await this.prisma.teamChat.findMany({
+      where: { userId: user.id, organisationId },
       select: { id: true, conversationId: true },
     });
     return Promise.all([
       ...agents.map((a) => this.forAgent(user.id, organisationId, a.id)),
-      ...(team ? [this.forTeam(user.id, organisationId, team)] : []),
+      ...teams.map((t) => this.forTeam(user.id, organisationId, t)),
     ]);
   }
 

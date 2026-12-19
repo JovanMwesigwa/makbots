@@ -30,6 +30,7 @@ import {
   WorkflowIcon,
   HistoryIcon,
   WrenchIcon,
+  ChartCandlestickIcon,
 } from "lucide-react";
 
 import { AgentAvatar, AgentAvatarStack } from "@/components/agents/agent-avatar";
@@ -200,6 +201,9 @@ export function ChatView({
   onReplyFinished,
   group,
   slashActions,
+  follow,
+  footer,
+  placeholder,
 }: {
   organisationId: string;
   agentId: string;
@@ -221,9 +225,15 @@ export function ChatView({
    * A team chat: its name and members. "@" names a member to talk to; the
    * agent (`agentId`) is its lead, who answers what names no one.
    */
-  group?: { name: string; members: Agent[] };
+  group?: { name: string; members: Agent[]; href?: string };
   /** What the "/" shortcuts that open something here do (a chat with one agent). */
   slashActions?: SlashActions;
+  /** Others write here on their own now (a trading session): keep reading the thread. */
+  follow?: boolean;
+  /** Under the thread while no reply is being written (a trading session at work). */
+  footer?: React.ReactNode;
+  /** The composer's hint while it's free to type in (e.g. how to steer a trading session). */
+  placeholder?: string;
 }) {
   const chat = useConversation({
     organisationId,
@@ -233,6 +243,7 @@ export function ChatView({
     initialRunning,
     onStarted,
     onReplyFinished,
+    follow,
   });
   const { messages } = chat;
   // The organisation's agents: a teammate's reply shows who wrote it.
@@ -296,7 +307,10 @@ export function ChatView({
                       id={message.id}
                       index={index < loaded ? index : 0}
                     >
-                      {message.role === "user" ? (
+                      {message.role === "user" &&
+                      message.metadata?.via === "session" ? (
+                        <SessionNote message={message} names={mentionNames} />
+                      ) : message.role === "user" ? (
                         <UserMessage
                           message={message}
                           names={mentionNames}
@@ -326,7 +340,7 @@ export function ChatView({
                           // Back here from an app's consent screen.
                           returnTo={
                             group
-                              ? "/team"
+                              ? (group.href ?? "/team")
                               : `/agents/${agentId}?c=${conversationId}`
                           }
                           // Only the conversation's last reply can be written again.
@@ -339,6 +353,11 @@ export function ChatView({
                       )}
                     </ThreadItem>
                   ))}
+                  {footer && !inProgress && (
+                    <ThreadItem id="footer" index={0}>
+                      {footer}
+                    </ThreadItem>
+                  )}
                   {chat.error && (
                     <ThreadItem id="error" index={0}>
                       <ChatError
@@ -369,6 +388,7 @@ export function ChatView({
           onStop={chat.stop}
           group={group}
           slashActions={slashActions}
+          placeholder={placeholder}
         />
       </div>
     </ChatSenderProvider>
@@ -584,6 +604,31 @@ function UserMessage({
         </Bubble>
       </MessageContent>
     </Message>
+  );
+}
+
+/**
+ * A trading session's message in the group chat (a round that tags the
+ * crew, or a stop hit): a note across the thread, not the user's bubble.
+ */
+function SessionNote({
+  message,
+  names,
+}: {
+  message: ChatMessage;
+  names?: string[];
+}) {
+  return (
+    <div className="flex items-start gap-2.5 border-l-2 border-primary/40 py-0.5 pl-3">
+      <ChartCandlestickIcon
+        aria-hidden="true"
+        className="mt-1 size-3.5 shrink-0 text-g-4"
+      />
+      <div className="min-w-0 flex-1 t-side text-g-2">
+        <span className="sr-only">Trading session: </span>
+        <Markdown mentions={names}>{textOf(message)}</Markdown>
+      </div>
+    </div>
   );
 }
 
@@ -1634,6 +1679,7 @@ function Composer({
   onStop,
   group,
   slashActions,
+  placeholder,
 }: {
   organisationId: string;
   agentId: string;
@@ -1648,6 +1694,8 @@ function Composer({
   group?: { name: string; members: Agent[] };
   /** What the "/" shortcuts that stay in the app do. Without them, no "/" menu (team chats). */
   slashActions?: SlashActions;
+  /** The hint while it's free to type in, in place of the usual one. */
+  placeholder?: string;
 }) {
   // Every market on Hyperliquid for /price and /book, loaded once one of
   // them is typed (and kept a minute).
@@ -1743,7 +1791,7 @@ function Composer({
                 ? `Answer ${name}'s request above, or stop`
                 : busy
                   ? `${name} is working…`
-                  : `Message ${name}, or type / for shortcuts`
+                  : (placeholder ?? `Message ${name}, or type / for shortcuts`)
         }
         // Nothing to write while the run goes on: it opens again once it's over.
         disabled={!model || busy}

@@ -1082,20 +1082,26 @@ function RulesForm({ agentId, rules, onSaved }: { agentId: string; rules: PerpsR
 }
 
 /** Two or three choices side by side, the chosen one raised (none until the user picks). */
-function Choice<T extends string>({
+export function Choice<T extends string>({
   label,
   value,
   options,
   onChange,
+  hint,
 }: {
   label: string
   value: T | ""
   options: { value: T; label: React.ReactNode; tone?: "long" | "short" }[]
   onChange: (value: T) => void
+  /** Beside the label: e.g. a hover explanation. */
+  hint?: React.ReactNode
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <span className="t-caption text-g-4">{label}</span>
+      <span className="flex items-center gap-1 t-caption text-g-4">
+        {label}
+        {hint}
+      </span>
       <div role="radiogroup" aria-label={label} className="flex gap-0.5 rounded-(--g-r-lg) bg-foreground/[0.05] p-0.5">
         {options.map((o) => {
           const on = o.value === value

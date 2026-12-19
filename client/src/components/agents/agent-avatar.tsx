@@ -50,9 +50,12 @@ export function AgentAvatar({
 export function AgentAvatarStack({
   agents,
   className,
+  working = false,
 }: {
   agents: { name: string; avatar?: string | null }[]
   className?: string
+  /** At work, each hopping on its own beat: all of them, or just those named. */
+  working?: boolean | readonly string[]
 }) {
   const shown = agents.slice(0, 3)
   const spots =
@@ -69,6 +72,7 @@ export function AgentAvatarStack({
           name={agent.name}
           avatar={agent.avatar}
           className={cn("absolute", spots[index])}
+          working={working === true || (Array.isArray(working) && working.includes(agent.name))}
         />
       ))}
     </span>

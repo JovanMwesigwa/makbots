@@ -12,6 +12,8 @@ import { useTRPC } from "@/trpc/client"
 /** While a reply is being written, the saved one is read this often: often when live updates aren't flowing (connecting, dropped, hidden tab), now and then as a safety net when they are. */
 const POLL_MS = { offline: 2_500, live: 8_000 }
 const TEMP = "temp-"
+/** A followed conversation (others write in it on their own) is read this often. */
+const FOLLOW_MS = { offline: 3_000, live: 5_000 }
 
 const timeZone = () => {
   try {
@@ -142,6 +144,7 @@ export function useConversation({
   initialRunning = false,
   onStarted,
   onReplyFinished,
+  follow = false,
 }: {
   organisationId: string
   agentId: string
@@ -153,6 +156,12 @@ export function useConversation({
   onStarted?: () => void
   /** A reply finished, stopped or failed. */
   onReplyFinished?: () => void
+  /**
+   * Others write here on their own (a trading session's rounds, its agents'
+   * talk, its stops): the saved thread is read every few seconds, whatever
+   * the live updates do.
+   */
+  follow?: boolean
 }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
@@ -233,6 +242,21 @@ export function useConversation({
     const timer = setInterval(() => void refresh(), connected ? POLL_MS.live : POLL_MS.offline)
     return () => clearInterval(timer)
   }, [watching, running, connected, refresh])
+
+  // Followed: read now (it may have just started), then every few seconds; once more when it stops.
+  const followed = React.useRef(follow)
+  React.useEffect(() => {
+    const was = followed.current
+    followed.current = follow
+    if (!follow && !was) return
+    const now = setTimeout(() => void refresh(), 0)
+    if (!follow) return () => clearTimeout(now)
+    const timer = setInterval(() => void refresh(), connected ? FOLLOW_MS.live : FOLLOW_MS.offline)
+    return () => {
+      clearTimeout(now)
+      clearInterval(timer)
+    }
+  }, [follow, connected, refresh])
 
   // A reply that was being written isn't any more.
   const previous = React.useRef(watching)

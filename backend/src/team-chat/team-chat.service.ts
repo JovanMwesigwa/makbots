@@ -8,7 +8,10 @@ import { Prisma } from '../generated/prisma/client.js';
 import { OrganisationPolicy } from '../organisations/organisation.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { PublicUser } from '../users/users.service.js';
-import type { UpdateTeamChatDto } from './dto/team-chat.dto.js';
+import type {
+  CreateTeamChatDto,
+  UpdateTeamChatDto,
+} from './dto/team-chat.dto.js';
 
 /** What find() loads: the chat and its conversation's state. */
 const FOUND = {
@@ -31,8 +34,9 @@ const AGENT_ORDER = [
 ];
 
 /**
- * The user's group chat with the organisation's agents ("Team talk"): made
- * the first time it's opened, with every agent in it. Its conversation's
+ * The user's group chats with the organisation's agents: the first ("Team
+ * talk") made the first time they're listed, with every agent in it; more
+ * made by the user, with the agents they pick. Its conversation's
  * agent is the lead (the first member, in the agents' order), who answers
  * what names no one; renaming it or changing who's in it keeps who wrote
  * what.
@@ -44,74 +48,62 @@ export class TeamChatService {
     private readonly authorization: AuthorizationService,
   ) {}
 
-  /** The user's team chat in the organisation, made now if it's the first time. Null with no agents. */
-  async get(user: PublicUser, organisationId: string) {
-    await this.authorization.authorize(
-      OrganisationPolicy,
-      'view',
-      user,
-      organisationId,
-    );
-    const found = await this.find(user.id, organisationId);
-    if (found) return this.view(found);
-    const agents = await this.prisma.agent.findMany({
-      where: { organisationId },
-      orderBy: AGENT_ORDER,
-      select: { id: true },
-    });
-    if (agents.length === 0) return null;
-    try {
+  /**
+   * The user's group chats in the organisation, oldest first. The first is
+   * made the first time (every agent in it); none with no agents.
+   */
+  async list(user: PublicUser, organisationId: string) {
+    await this.allowed(user, organisationId);
+    let chats = await this.findAll(user.id, organisationId);
+    if (!chats.length) {
+      const agents = await this.agentsOf(organisationId);
+      if (!agents.length) return [];
       await this.prisma.$transaction(async (tx) => {
-        const conversation = await tx.conversation.create({
-          data: {
-            organisationId,
-            userId: user.id,
-            agentId: agents[0].id,
-            title: 'Team talk',
-          },
-          select: { id: true },
+        // Opened twice at once: one makes it, the other finds it.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`team-chat:${user.id}:${organisationId}`}))`;
+        const made = await tx.teamChat.count({
+          where: { userId: user.id, organisationId },
         });
-        await tx.teamChat.create({
-          data: {
-            organisationId,
-            userId: user.id,
-            conversationId: conversation.id,
-            agentIds: agents.map((a) => a.id),
-          },
-        });
+        if (!made)
+          await this.make(tx, user.id, organisationId, 'Team talk', agents);
       });
-    } catch (error) {
-      // Opened twice at once: the other one made it.
-      if (
-        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        error.code !== 'P2002'
-      )
-        throw error;
+      chats = await this.findAll(user.id, organisationId);
     }
-    return this.view((await this.find(user.id, organisationId))!);
+    return Promise.all(chats.map((c) => this.view(c)));
+  }
+
+  /** One of the user's group chats. */
+  async get(user: PublicUser, organisationId: string, teamChatId: string) {
+    await this.allowed(user, organisationId);
+    return this.view(await this.findOne(user.id, organisationId, teamChatId));
+  }
+
+  /** A new group chat: its name, and the agents in it (the first, in the agents' order, leads). */
+  async create(
+    user: PublicUser,
+    organisationId: string,
+    { name, agentIds }: CreateTeamChatDto,
+  ) {
+    await this.allowed(user, organisationId);
+    const members = await this.membersOf(organisationId, agentIds);
+    const id = await this.prisma.$transaction((tx) =>
+      this.make(tx, user.id, organisationId, name, members),
+    );
+    return this.view(await this.findOne(user.id, organisationId, id));
   }
 
   /** Renames it, or changes who's in it (the lead follows the agents' order). */
   async update(
     user: PublicUser,
     organisationId: string,
+    teamChatId: string,
     { name, agentIds }: UpdateTeamChatDto,
   ) {
-    const chat = await this.find(user.id, organisationId);
-    if (!chat) throw new NotFoundException('Team chat not found');
-    let members: string[] | undefined;
-    if (agentIds) {
-      const agents = await this.prisma.agent.findMany({
-        where: { organisationId, id: { in: agentIds } },
-        orderBy: AGENT_ORDER,
-        select: { id: true },
-      });
-      if (agents.length !== new Set(agentIds).size)
-        throw new BadRequestException(
-          'Only agents of this organisation can join.',
-        );
-      members = agents.map((a) => a.id);
-    }
+    await this.allowed(user, organisationId);
+    const chat = await this.findOne(user.id, organisationId, teamChatId);
+    const members = agentIds
+      ? (await this.membersOf(organisationId, agentIds)).map((a) => a.id)
+      : undefined;
     await this.prisma.$transaction(async (tx) => {
       if (members && members[0] !== chat.conversation.agentId)
         await this.changeLead(
@@ -133,13 +125,27 @@ export class TeamChatService {
           data: { title: name },
         });
     });
-    return this.view((await this.find(user.id, organisationId))!);
+    return this.view(await this.findOne(user.id, organisationId, teamChatId));
   }
 
-  /** A new agent joins the organisation's team chats. */
+  /**
+   * A new agent joins each user's first group chat (the one made for them
+   * with everyone): the groups they made keep the members they picked.
+   */
   async agentJoined(organisationId: string, agentId: string) {
+    const chats = await this.prisma.teamChat.findMany({
+      where: { organisationId },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, userId: true },
+    });
+    const firsts = new Map<string, string>();
+    for (const c of chats)
+      if (!firsts.has(c.userId)) firsts.set(c.userId, c.id);
     await this.prisma.teamChat.updateMany({
-      where: { organisationId, NOT: { agentIds: { has: agentId } } },
+      where: {
+        id: { in: [...firsts.values()] },
+        NOT: { agentIds: { has: agentId } },
+      },
       data: { agentIds: { push: agentId } },
     });
   }
@@ -199,11 +205,81 @@ export class TeamChatService {
     });
   }
 
-  private find(userId: string, organisationId: string) {
-    return this.prisma.teamChat.findUnique({
-      where: { userId_organisationId: { userId, organisationId } },
+  private allowed(user: PublicUser, organisationId: string) {
+    return this.authorization.authorize(
+      OrganisationPolicy,
+      'view',
+      user,
+      organisationId,
+    );
+  }
+
+  private agentsOf(organisationId: string) {
+    return this.prisma.agent.findMany({
+      where: { organisationId },
+      orderBy: AGENT_ORDER,
+      select: { id: true },
+    });
+  }
+
+  /** The agents picked, in the agents' order: all of them this organisation's. */
+  private async membersOf(organisationId: string, agentIds: string[]) {
+    const agents = await this.prisma.agent.findMany({
+      where: { organisationId, id: { in: agentIds } },
+      orderBy: AGENT_ORDER,
+      select: { id: true },
+    });
+    if (!agents.length || agents.length !== new Set(agentIds).size)
+      throw new BadRequestException(
+        'Only agents of this organisation can join.',
+      );
+    return agents;
+  }
+
+  /** A group chat and its conversation, led by the first member. */
+  private async make(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    organisationId: string,
+    name: string,
+    members: { id: string }[],
+  ) {
+    const conversation = await tx.conversation.create({
+      data: { organisationId, userId, agentId: members[0].id, title: name },
+      select: { id: true },
+    });
+    const chat = await tx.teamChat.create({
+      data: {
+        organisationId,
+        userId,
+        name,
+        conversationId: conversation.id,
+        agentIds: members.map((a) => a.id),
+      },
+      select: { id: true },
+    });
+    return chat.id;
+  }
+
+  private findAll(userId: string, organisationId: string) {
+    return this.prisma.teamChat.findMany({
+      where: { userId, organisationId },
+      orderBy: { createdAt: 'asc' },
       include: FOUND,
     });
+  }
+
+  private async findOne(
+    userId: string,
+    organisationId: string,
+    teamChatId: string,
+  ) {
+    const chat = await this.prisma.teamChat.findFirst({
+      where: { id: teamChatId, userId, organisationId },
+      include: FOUND,
+    });
+    if (!chat) throw new NotFoundException('Group chat not found');
+    return chat;
   }
 
   private async view(chat: FoundChat) {

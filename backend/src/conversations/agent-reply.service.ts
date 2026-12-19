@@ -4,6 +4,13 @@ import {
   scopeNote,
   tradingScope,
 } from '../playbooks/trading-scope.js';
+import type { SessionRole } from '../trading-sessions/session-book.js';
+import {
+  endedNote,
+  JUST_ENDED_MS,
+  sessionNote,
+  sessionTools,
+} from '../trading-sessions/session-scope.js';
 import { slashToolPrefixes } from './slash-commands.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { AiService } from '@nestjs/ai';
@@ -308,7 +315,32 @@ export class AgentReplyService {
     // A trading playbook's chat: its tools, held to its mode (trading-scope.ts);
     // then a shortcut narrows those, as in any chat.
     const scope = await tradingScope(this.prisma, conversationId);
-    const offered = scope ? scopedTools(scope, tools.names) : tools.names;
+    // A trading session running in this (group) chat: its tools, by role.
+    const session = await this.prisma.tradingSession.findFirst({
+      where: { conversationId, status: 'running' },
+    });
+    // …or one that ended moments ago (its last round's replies are still coming).
+    const ended = session
+      ? null
+      : await this.prisma.tradingSession.findFirst({
+          where: {
+            conversationId,
+            status: 'ended',
+            endedAt: { gte: new Date(Date.now() - JUST_ENDED_MS) },
+          },
+          select: { mode: true, endReason: true },
+        });
+    const offered = session
+      ? sessionTools(
+          granted,
+          (session.roles as Record<string, SessionRole>)[ctx.agent.id],
+          Object.values(session.roles as Record<string, SessionRole>).includes(
+            'risk',
+          ),
+        )
+      : scope
+        ? scopedTools(scope, tools.names)
+        : tools.names;
     const usable = await this.approvals.usable(
       ctx.user,
       ctx.organisationId,
@@ -399,7 +431,14 @@ export class AgentReplyService {
             : undefined,
           tasks,
           alwaysAllow,
-        }) + (scope ? scopeNote(scope) : ''),
+        }) +
+        (session
+          ? sessionNote(session, ctx.agent.id, [ctx.agent, ...ctx.teammates])
+          : ended
+            ? endedNote(ended)
+            : scope
+              ? scopeNote(scope)
+              : ''),
       messages,
       tools: usable,
       // Agent functions run for the conversation's user (the global guards check them).

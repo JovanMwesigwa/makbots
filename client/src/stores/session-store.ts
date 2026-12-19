@@ -74,8 +74,8 @@ interface SessionState {
 /** The page's chat ("main"), or the one beside it ("side"). */
 export type SplitPane = "main" | "side"
 
-/** What the panel beside an agent's chat shows. */
-export type PanelKind = "memory" | "history" | "playbooks" | "orders" | "positions" | "strategies" | "bets"
+/** What the panel beside a chat shows: "trading" is the group chat's (kept under TEAM), the rest an agent's. */
+export type PanelKind = "memory" | "history" | "playbooks" | "orders" | "positions" | "strategies" | "bets" | "trading"
 
 let restored = false
 

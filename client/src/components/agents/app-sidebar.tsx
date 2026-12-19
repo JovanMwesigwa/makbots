@@ -25,15 +25,17 @@ import {
 } from "lucide-react"
 
 import { AgentAvatar, AgentAvatarStack } from "@/components/agents/agent-avatar"
-import { useTeamChat } from "@/components/team/use-team-chat"
+import { membersOf, useTeamChats } from "@/components/team/use-team-chat"
+import { CreateGroupButton } from "@/components/team/create-group-button"
+import { useTradingSession, WorkingDot } from "@/components/team/use-trading-session"
 import { usePins } from "@/components/agents/use-pins"
 import { StatusDot } from "@/components/agents/status-pill"
 import { useAgentActivity } from "@/components/agents/use-agent-activity"
 import { useWarmAgent } from "@/components/agents/use-warm-agent"
 import { usePreferences } from "@/stores/preferences-store"
 import { useRestoredLayout, useSessionStore } from "@/stores/session-store"
-import { SPLIT_MEDIA, TEAM, chatOfPath, useSplitSide } from "@/components/agents/use-split"
-import { HireAgentButton } from "@/components/agents/hire-agent-button"
+import { SPLIT_MEDIA, chatOfPath, useSplitSide } from "@/components/agents/use-split"
+import { teamKey } from "@/lib/team-key"
 import { LogoutButton } from "@/components/settings/logout-button"
 import { Button } from "@/components/ui/button"
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu"
@@ -134,7 +136,7 @@ export function AppSidebar() {
   )
 }
 
-/** Search, then the chats: pinned ones first (latest pin on top), then each agent, then the team chat. */
+/** Search, then the chats: pinned ones first (latest pin on top), then each agent, then the group chats. */
 function ConversationNav({ pathname }: { pathname: string }) {
   const { agents } = useWorkspace()
   const activity = useAgentActivity()
@@ -143,8 +145,8 @@ function ConversationNav({ pathname }: { pathname: string }) {
   const fade = useAnimation("fade")
   const q = query.trim().toLowerCase()
   const shown = q ? agents.filter((a) => `${a.name} ${a.role}`.toLowerCase().includes(q)) : agents
-  const team = useTeamChat()
-  const teamShown = !!team.chat && (!q || team.chat.name.toLowerCase().includes(q))
+  const { chats } = useTeamChats()
+  const groups = q ? chats.filter((c) => c.name.toLowerCase().includes(q)) : chats
   const { pins, toggle } = usePins()
 
   // Split view: a chat opened here replaces the focused one; one already open is focused instead.
@@ -183,19 +185,22 @@ function ConversationNav({ pathname }: { pathname: string }) {
       ),
     }
   })
-  if (teamShown && team.chat) {
-    const chat = team.chat
+  for (const chat of groups) {
+    const href = `/team/${chat.id}`
+    const key = teamKey(chat.id)
     rows.push({
       id: chat.id,
       row: (index, pinned) => (
         <TeamRow
           key={chat.id}
+          teamChatId={chat.id}
           name={chat.name}
-          members={team.members}
+          href={href}
+          members={membersOf(chat, agents)}
           index={index}
           activity={activity.get(chat.id)}
-          active={pathname === "/team" || pathname.startsWith("/team/") || side === TEAM}
-          onOpen={openChat(TEAM)}
+          active={pathname === href || pathname.startsWith(`${href}/`) || side === key}
+          onOpen={openChat(key)}
           pinned={pinned}
           onTogglePin={() => toggle(chat.id)}
         />
@@ -219,7 +224,7 @@ function ConversationNav({ pathname }: { pathname: string }) {
             aria-label="Search agents"
           />
         </InputGroup>
-        <HireAgentButton className="my-1.5 h-10 w-full in-data-[collapsible=icon]:hidden" />
+        <CreateGroupButton className="my-1.5 h-10 w-full in-data-[collapsible=icon]:hidden" />
       </SidebarHeader>
 
       <SidebarContent>
@@ -462,7 +467,9 @@ const NAMED = 3
  * who's in it before anything has.
  */
 function TeamRow({
+  teamChatId,
   name,
+  href,
   members,
   index,
   activity,
@@ -471,7 +478,9 @@ function TeamRow({
   pinned,
   onTogglePin,
 }: {
+  teamChatId: string
   name: string
+  href: string
   members: Agent[]
   index: number
   activity?: AgentActivity
@@ -482,6 +491,9 @@ function TeamRow({
   onTogglePin: () => void
 }) {
   const motion = useAnimation(["rise", "highlight", "press"], { index })
+  // A trading session running there: the agents are at work even when no one is answering.
+  const session = useTradingSession(teamChatId)
+  const trading = session.running ? session.session : null
   const more = members.length - NAMED
   const who = members.slice(0, NAMED).map((m) => displayName(m.name)).join(", ") + (more > 0 ? ` +${more} more` : "")
   const time = timeOf(activity?.at ?? null)
@@ -493,12 +505,18 @@ function TeamRow({
         size="lg"
         data-conversation
         isActive={active}
-        render={<Link href="/team" />}
+        render={<Link href={href} />}
         onClick={onOpen}
         tooltip={name}
         {...motion}
       >
-        <AgentAvatarStack agents={members} className="size-10" />
+        <AgentAvatarStack
+          agents={members}
+          className="size-10"
+          working={
+            activity?.status === "working" || (trading ? trading.members.map((m) => m.name) : false)
+          }
+        />
         <span data-row-text className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex min-w-0 items-baseline gap-1.5">
             <span className="truncate t-name text-g-1">{name}</span>
@@ -507,7 +525,14 @@ function TeamRow({
           </span>
           <span className="flex min-w-0 items-center gap-2">
             <span className="min-w-0 flex-1">
-              {quiet ? (
+              {trading && activity?.status !== "working" ? (
+                <span className="flex min-w-0 items-center gap-1 t-meta text-g-3">
+                  <WorkingDot className="mr-0.5" />
+                  <span className="shrink-0 font-medium text-(--g-st-working-text)">Working</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate">{trading.mode === "paper" ? "Paper" : "Live"} trading session</span>
+                </span>
+              ) : quiet ? (
                 <span className="block truncate t-meta text-g-3">{who}</span>
               ) : (
                 <ActivityLine activity={activity} role={who} />
