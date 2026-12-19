@@ -7,6 +7,7 @@ import { AppModule, ObserveInstrument } from './app.module.js';
 import { AgentReplyFunction } from './conversations/agent-reply.function.js';
 import { functions, inngest } from './inngest/index.js';
 import { PlaybookRunFunction } from './playbooks/playbook-run.function.js';
+import { TradingSessionFunction } from './trading-sessions/trading-session.function.js';
 import { ScheduleRunFunction } from './schedules/schedule-run.function.js';
 import { TradeOrderCheckFunction } from './trading/trade-order-check.function.js';
 import { PerpsWatchFunction } from './integrations/hyperliquid/perps-watch.js';
@@ -52,6 +53,8 @@ async function bootstrap() {
         app.get(PerpsWatchFunction).fn,
         app.get(PerpsWatchFunction).sweep,
         app.get(PerpsStrategiesFunction).fn,
+        app.get(TradingSessionFunction).fn,
+        app.get(TradingSessionFunction).sweep,
         app.get(PredictionSettleFunction).fn,
         app.get(PredictionSettleFunction).sweep,
       ],

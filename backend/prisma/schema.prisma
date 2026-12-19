@@ -54,6 +54,7 @@ model User {
   perpsRules           PerpsRules[]
   perpsPositions       PerpsPosition[]
   perpsStrategies      PerpsStrategy[]
+  tradingSessions      TradingSession[]
   predictionPositions  PredictionPosition[]
   polymarketAccount    PolymarketAccount?
   limitlessAccount     LimitlessAccount?
@@ -102,6 +103,7 @@ model Organisation {
   tradeOrders         TradeOrder[]
   perpsPositions      PerpsPosition[]
   perpsStrategies     PerpsStrategy[]
+  tradingSessions     TradingSession[]
   predictionPositions PredictionPosition[]
 
   @@map("organisations")
@@ -284,6 +286,7 @@ model Conversation {
   tradeOrders         TradeOrder[]
   perpsPositions      PerpsPosition[]
   perpsStrategies     PerpsStrategy[]
+  tradingSessions     TradingSession[]
   predictionPositions PredictionPosition[]
   /// Set when this is a team chat: the user with several agents at once.
   teamChat            TeamChat?
@@ -806,8 +809,9 @@ model SlackChat {
   @@map("slack_chats")
 }
 
-/// A user's group chat with several of the organisation's agents ("Team
-/// talk"), one per user per organisation. It runs on a conversation whose
+/// A user's group chat with several of the organisation's agents: the
+/// first one ("Team talk", everyone in it) is made for them, and they can
+/// make more (one per trading desk, say). It runs on a conversation whose
 /// agent is the lead (the first member, in the agents' order): a message
 /// that names no one with @ goes to the lead; one that @names members is
 /// answered by each of them in turn.
@@ -826,8 +830,121 @@ model TeamChat {
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, organisationId])
+  @@index([userId, organisationId])
   @@map("team_chats")
+}
+
+/// A trading session: a group chat's agents trading Hyperliquid perps on
+/// their own, from a budget the user puts up, until it ends (its end time,
+/// its loss limit, or the user stopping it). Paper sessions fill at real
+/// prices without money moving; live ones trade the user's account. Code
+/// enforces its limits and watches its stops (trading-sessions/); the
+/// agents, each in a role, decide what to trade in rounds.
+model TradingSession {
+  id             String    @id @default(uuid()) @db.Uuid
+  organisationId String    @map("organisation_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  /// The group chat it runs in.
+  conversationId String    @map("conversation_id") @db.Uuid
+  /// paper | live
+  mode           String
+  venue          String    @default("hyperliquid")
+  /// The USDC put up, as text.
+  budgetUsd      String    @map("budget_usd")
+  /// Its limits (session-book.ts, SessionRules).
+  rules          Json
+  /// Each member's role: { [agentId]: "analyst" | "risk" | "trader" }.
+  roles          Json
+  /// What each member is there to do, in the user's words: { [agentId]: text }. Every member reads them all.
+  briefs         Json      @default("{}")
+  /// running | ended
+  status         String    @default("running")
+  /// Why it ended: time | drawdown | stopped | failed.
+  endReason      String?   @map("end_reason")
+  /// How long it may go quiet before the team checks in anyway (set by makbots, from its length).
+  roundMinutes   Int       @map("round_minutes")
+  /// The user's IANA time zone, for the rounds' messages.
+  timeZone       String    @map("time_zone")
+  startedAt      DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  endsAt         DateTime  @map("ends_at") @db.Timestamptz(3)
+  nextRoundAt    DateTime  @map("next_round_at") @db.Timestamptz(3)
+  /// How often the team has been woken (a check-in, a stop, a watch, a review…).
+  rounds         Int       @default(0)
+  /// Wake-ups that came while the chat was busy, posted once it's free: [{ text, at }].
+  pendingWakes   Json      @default("[]") @map("pending_wakes")
+  /// The scout's lookout: markets seen opening up, and when ({ market: at }).
+  spotted        Json      @default("{}")
+  /// When the lookout last scanned Hyperliquid.
+  scoutedAt      DateTime? @map("scouted_at") @db.Timestamptz(3)
+  lastTickAt     DateTime? @map("last_tick_at") @db.Timestamptz(3)
+  endedAt        DateTime? @map("ended_at") @db.Timestamptz(3)
+  /// Its final figures once it ends (session-book.ts, Book).
+  result         Json?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  conversation Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  trades       SessionTrade[]
+  snapshots    SessionSnapshot[]
+  proposals    SessionProposal[]
+  watches      SessionWatch[]
+
+  @@index([conversationId, status])
+  @@index([status])
+  @@map("trading_sessions")
+}
+
+/// One position a session opened, and how it ended. Money and prices as text.
+model SessionTrade {
+  id          String    @id @default(uuid()) @db.Uuid
+  sessionId   String    @map("session_id") @db.Uuid
+  /// The agent that opened it.
+  agentId     String?   @map("agent_id") @db.Uuid
+  market      String
+  side        String
+  /// open | closed
+  status      String    @default("open")
+  size        String
+  entryPrice  String    @map("entry_price")
+  leverage    Int
+  marginUsd   String    @map("margin_usd")
+  stopLoss    String    @map("stop_loss")
+  takeProfit  String?   @map("take_profit")
+  feesUsd     String    @default("0") @map("fees_usd")
+  /// Why the agent opened it, in its words.
+  reason      String?
+  exitPrice   String?   @map("exit_price")
+  /// After fees (and funding, live).
+  pnlUsd      String?   @map("pnl_usd")
+  /// stop_loss | take_profit | agent | session_end | liquidated | closed
+  closedBy    String?   @map("closed_by")
+  closeReason String?   @map("close_reason")
+  /// Live: the position makbots watches on the account (PerpsPosition).
+  positionId  String?   @map("position_id") @db.Uuid
+  /// The moves the team was already woken for ("halfway", "covered"…), so each wakes it once.
+  alerts      String[]  @default([])
+  openedAt    DateTime  @default(now()) @map("opened_at") @db.Timestamptz(3)
+  closedAt    DateTime? @map("closed_at") @db.Timestamptz(3)
+
+  session TradingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, status])
+  @@map("session_trades")
+}
+
+/// A session's equity at a moment, for its chart.
+model SessionSnapshot {
+  id        String   @id @default(uuid()) @db.Uuid
+  sessionId String   @map("session_id") @db.Uuid
+  at        DateTime @default(now()) @db.Timestamptz(3)
+  equityUsd String   @map("equity_usd")
+
+  session TradingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, at])
+  @@map("session_snapshots")
 }
 
 /// A Google sign-in finished in the browser for the desktop app, waiting to be
@@ -1190,4 +1307,64 @@ model PredictionRules {
   @@unique([userId, agentId, venue])
   @@index([agentId])
   @@map("prediction_rules")
+}
+
+/// A trade a session's trader asks for, waiting on the risk manager's review
+/// (trading-sessions.service.ts): opened only once approved.
+model SessionProposal {
+  id          String    @id @default(uuid()) @db.Uuid
+  sessionId   String    @map("session_id") @db.Uuid
+  /// The trader who asked.
+  agentId     String    @map("agent_id") @db.Uuid
+  market      String
+  side        String
+  marginUsd   String    @map("margin_usd")
+  leverage    Int
+  stopLoss    String?   @map("stop_loss")
+  takeProfit  String?   @map("take_profit")
+  reason      String
+  /// pending | approved | rejected | expired | failed
+  status      String    @default("pending")
+  /// The risk manager who decided.
+  reviewerId  String?   @map("reviewer_id") @db.Uuid
+  /// What they said (and changed).
+  reviewNote  String?   @map("review_note")
+  /// The trade it opened, once approved.
+  tradeId     String?   @map("trade_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  decidedAt   DateTime? @map("decided_at") @db.Timestamptz(3)
+  /// When the reviewer was last reminded of it.
+  nudgedAt    DateTime? @map("nudged_at") @db.Timestamptz(3)
+
+  session TradingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, status])
+  @@map("session_proposals")
+}
+
+/// A price an analyst asked to be told about (a breakout, a pullback): when
+/// it's reached, the session wakes its traders with the idea.
+model SessionWatch {
+  id          String    @id @default(uuid()) @db.Uuid
+  sessionId   String    @map("session_id") @db.Uuid
+  /// The analyst who set it.
+  agentId     String    @map("agent_id") @db.Uuid
+  market      String
+  /// above | below
+  trigger     String
+  price       String
+  /// The idea once it's reached: long | short.
+  side        String
+  /// The plan, in the analyst's words (entry, stop, target, why).
+  note        String
+  /// watching | triggered | expired
+  status      String    @default("watching")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  triggeredAt DateTime? @map("triggered_at") @db.Timestamptz(3)
+
+  session TradingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, status])
+  @@map("session_watches")
 }

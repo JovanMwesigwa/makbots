@@ -19,12 +19,14 @@ export type ChatMessageStatus = 'streaming' | 'done' | 'stopped' | 'failed';
  * Where a user's message was sent from, when not the app (stored in the
  * message's metadata): the agent's reply goes back there too.
  */
-export type MessageSource = 'telegram' | 'slack';
+export type MessageSource = 'telegram' | 'slack' | 'session';
 
 /** Where a stored user message was sent from (none: the app). */
 export function sourceOf(metadata: unknown): MessageSource | undefined {
   const via = (metadata as { via?: unknown } | null)?.via;
-  return via === 'telegram' || via === 'slack' ? via : undefined;
+  return via === 'telegram' || via === 'slack' || via === 'session'
+    ? via
+    : undefined;
 }
 
 /** What the browser gets on each message besides its parts. */

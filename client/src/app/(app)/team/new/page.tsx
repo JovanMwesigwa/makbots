@@ -2,8 +2,8 @@ import type { Metadata } from "next"
 
 import { TeamChatSettings } from "@/components/team/team-chat-settings"
 
-export const metadata: Metadata = { title: "Team talk settings · Makbots" }
+export const metadata: Metadata = { title: "Create a group · Makbots" }
 
-export default function TeamSettingsPage() {
+export default function NewGroupPage() {
   return <TeamChatSettings />
 }

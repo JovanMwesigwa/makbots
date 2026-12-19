@@ -56,7 +56,7 @@ function refresh(refreshToken: string): Promise<Refreshed> {
 }
 
 /**
- * Runs before every page and /api/trpc request:
+ * Runs before every page, /api/trpc and /api/receipts request:
  * 1. Access token expired (its cookie is gone) but a refresh token is there:
  *    swap it for a new pair, put the new cookies on the browser AND on this
  *    request, so the page and tRPC see them straight away.
@@ -126,8 +126,10 @@ export const config = {
   matcher: [
     // tRPC calls (their paths have dots, e.g. /api/trpc/auth.me, so list them explicitly).
     "/api/trpc/:path*",
+    // A session's receipt image, signed in (so an expired access token is refreshed first).
+    "/api/receipts/:path*",
     // Pages: not other /api routes, Next's assets, files in /public (paths ending in .ext), or
-    // the shared-link images (opengraph-image.tsx): sites fetch those signed out.
+    // the link-preview images (opengraph-image.tsx): sites fetch those signed out.
     "/((?!api/|_next/static|_next/image|favicon\\.ico|opengraph-image|twitter-image|.*\\.[a-zA-Z0-9]+$).*)",
   ],
 }

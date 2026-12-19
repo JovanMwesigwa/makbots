@@ -1,0 +1,1088 @@
+"use client"
+
+import * as React from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { ChartCandlestickIcon, ChevronRightIcon, InfoIcon, PlayIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
+
+import { AgentAvatar } from "@/components/agents/agent-avatar"
+import { useWorkspace } from "@/components/agents/use-workspace"
+import { Choice, money, price, SideBadge, signed } from "@/components/apps/perps"
+import { SessionReceipt } from "@/components/team/session-receipt"
+import { DownloadReceipt } from "@/components/team/download-receipt"
+import { useTeamChat } from "@/components/team/use-team-chat"
+import { span, useNow, useTradingSession, WorkingDot } from "@/components/team/use-trading-session"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Textarea } from "@/components/ui/textarea"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Slider } from "@/components/ui/slider"
+import { Spinner } from "@/components/ui/spinner"
+import { toast } from "@/components/ui/toast"
+import { displayName } from "@/lib/agents"
+import { errorInfo } from "@/lib/api/errors"
+import type { PerpMarket, SessionProposal, SessionRole, SessionTrade, TradingSession } from "@/lib/api/types"
+import { cn } from "@/lib/utils"
+import { useTRPC } from "@/trpc/client"
+
+const ICON =
+  "flex size-8 shrink-0 items-center justify-center rounded-full text-g-4 outline-hidden transition-colors duration-100 hover:bg-foreground/[0.06] hover:text-g-1 focus-visible:bg-foreground/[0.06] focus-visible:text-g-1 active:bg-foreground/10"
+
+
+const ROLE_NAMES: Record<SessionRole, string> = { scout: "Scout", analyst: "Analyst", risk: "Risk manager", trader: "Trader" }
+
+/** The role each of the team's own agents starts with in the form, by name (the user can change any). */
+const DEFAULT_ROLES: Record<string, SessionRole> = { mak: "trader", koko: "analyst", boki: "risk", tiko: "scout" }
+
+/** The most markets a session trades at once (session-book.ts MAX_SESSION_MARKETS). */
+const MAX_MARKETS = 12
+
+/** What each role is there to do, as the form fills it in (the same words the backend falls back on: session-book.ts ROLE_BRIEFS). */
+const ROLE_BRIEFS: Record<SessionRole, string> = {
+  scout:
+    "Find where to trade. Scan all of Hyperliquid for the markets that are busy, moving or crowded right now, add the best few to the session for the analyst, and drop the ones that have gone quiet. Say why.",
+  analyst:
+    "Find the trades. Read the markets, then bring the trader a setup with entry, stop, target and why, or set a watch on a level that is not there yet. Say so when nothing is worth it.",
+  risk: "Protect the budget. Review every trade the trader proposes: approve it, make it smaller or tighten its stop, or reject it with a reason. Watch the open positions and cut what is going wrong.",
+  trader:
+    "Decide and execute. Weigh the analyst's setups, propose the trades worth taking to the risk manager, and manage what is open: move stops, take profit, close. Say why in a sentence.",
+}
+
+const ENDED: Record<NonNullable<TradingSession["endReason"]>, string> = {
+  time: "Time was up",
+  drawdown: "It hit its loss limit",
+  stopped: "You stopped it",
+}
+
+const CLOSED_BY: Record<string, string> = {
+  agent: "Closed by the team",
+  stop_loss: "Stop loss",
+  take_profit: "Take profit",
+  session_end: "Session end",
+  liquidation: "Liquidated",
+  user: "Closed on Hyperliquid",
+}
+
+/** Profit green, loss red, nothing plain. */
+const tone = (n: number | null) =>
+  n === null ? "text-g-3" : n > 0 ? "text-(--g-st-done-text)" : n < 0 ? "text-(--g-danger)" : "text-g-2"
+
+const percentOf = (part: number, whole: number) =>
+  whole ? `${part >= 0 ? "+" : ""}${((part / whole) * 100).toFixed(2)}%` : "0%"
+
+
+const timeFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })
+
+/**
+ * The group chat's trading session beside it: the agents trading
+ * Hyperliquid perps on their own from a budget, in roles, on paper or live.
+ * While one runs (or after it ended): the balance, what's been made, lost and
+ * traded, its open positions and its trades; stopped from here. With none
+ * running, the form that starts one.
+ */
+export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: string; onClose?: () => void }) {
+  const { session, query: current } = useTradingSession(teamChatId)
+  // A new one after the last ended.
+  const [starting, setStarting] = React.useState(false)
+  const running = session && session.status !== "ended"
+
+  return (
+    <section aria-label="Trading session" className="flex h-full min-h-0 flex-col">
+      <header className="flex h-[76px] shrink-0 items-center gap-2 border-b border-border px-4">
+        <ChartCandlestickIcon aria-hidden="true" className="size-4 shrink-0 text-g-3" />
+        <h2 className="truncate t-body-strong text-g-1">Trading session</h2>
+        {session && !starting && (
+          <span className="flex items-center gap-1.5 t-meta text-g-4">
+            {running && <WorkingDot />}
+            {session.mode === "paper" ? "Paper" : "Live"} ·{" "}
+            {running ? <span className="font-medium text-(--g-st-working-text)">working</span> : "ended"}
+          </span>
+        )}
+        {onClose && (
+          <button type="button" aria-label="Hide the trading session" className={cn(ICON, "ml-auto")} onClick={onClose}>
+            <XIcon className="size-4" />
+          </button>
+        )}
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 [scrollbar-width:thin]">
+        {current.isPending ? (
+          <div className="flex flex-col gap-3 py-4">
+            <Skeleton className="h-24 rounded-lg" />
+            <Skeleton className="h-40 rounded-lg" />
+          </div>
+        ) : current.isError ? (
+          <p className="py-4 t-side text-g-3">{errorInfo(current.error).message}</p>
+        ) : session && !starting ? (
+          <Overview teamChatId={teamChatId} session={session} onNew={() => setStarting(true)} />
+        ) : (
+          <StartForm
+            teamChatId={teamChatId}
+            onStarted={() => setStarting(false)}
+            onCancel={session ? () => setStarting(false) : undefined}
+          />
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Overview({ teamChatId, session, onNew }: { teamChatId: string; session: TradingSession; onNew: () => void }) {
+  const { book } = session
+  const running = session.status !== "ended"
+  const open = session.trades.filter((t) => t.status === "open")
+  const closed = session.trades.filter((t) => t.status === "closed")
+  const made = closed.reduce((s, t) => s + Math.max(0, t.pnlUsd ?? 0), 0)
+  const lost = closed.reduce((s, t) => s + Math.min(0, t.pnlUsd ?? 0), 0)
+  const waiting = session.proposals.filter((p) => p.status === "pending")
+  const reviewed = session.proposals.filter((p) => p.status !== "pending")
+  const watching = session.watches.filter((w) => w.status === "watching")
+  const now = useNow()
+
+  const rows: [string, React.ReactNode, string?][] = [
+    ["Put up", money(book.budgetUsd)],
+    ["Made", signed(made), tone(made)],
+    ["Lost", signed(lost), tone(lost)],
+    ["Open P&L", signed(book.unrealisedPnlUsd), tone(book.unrealisedPnlUsd)],
+    ["Fees", money(book.feesUsd)],
+    ["Traded", money(book.volumeUsd)],
+    ["In positions", money(book.marginUsedUsd)],
+    ["Free to trade", money(book.availableUsd)],
+    ["Trades", `${book.closed} closed · ${book.wins} won, ${book.losses} lost`],
+    ["Team woken", `${session.rounds} times · checks in after ${session.roundMinutes}m quiet`],
+  ]
+
+  return (
+    <>
+      {!running && (
+        <>
+          <SessionReceipt session={session} />
+          <div className="pb-4">
+            <DownloadReceipt session={session} />
+          </div>
+          {session.equity.length > 1 && (
+            <Section title="Balance over time" aside={money(book.equityUsd)}>
+              <EquityLine points={session.equity} budget={book.budgetUsd} />
+            </Section>
+          )}
+        </>
+      )}
+      {running && (
+        <>
+          <Section
+            title="Balance"
+            aside={
+              <span className={cn("tabular-nums", tone(book.totalPnlUsd))}>
+                {percentOf(book.totalPnlUsd, book.budgetUsd)}
+              </span>
+            }
+          >
+            <div className="flex items-baseline gap-2">
+              <span className="t-title text-g-1 tabular-nums">{money(book.equityUsd)}</span>
+              <span className={cn("t-label tabular-nums", tone(book.totalPnlUsd))}>{signed(book.totalPnlUsd)}</span>
+            </div>
+            <span className="t-meta text-g-3">
+              {running
+                ? `${span(new Date(session.endsAt).getTime() - now)} left · ends ${timeFormat.format(new Date(session.endsAt))}`
+                : `${session.endReason ? ENDED[session.endReason] : "Ended"} · ${timeFormat.format(new Date(session.endedAt ?? session.endsAt))}`}
+            </span>
+            <EquityLine points={session.equity} budget={book.budgetUsd} />
+          </Section>
+
+          <Section title="Figures" aside={`${book.closed} closed`}>
+            <dl className="flex flex-col">
+              {rows.map(([label, value, className]) => (
+                <div key={label} className="flex items-baseline justify-between gap-3 py-1">
+                  <dt className="t-side text-g-3">{label}</dt>
+                  <dd className={cn("t-side tabular-nums", className ?? "text-g-1")}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </Section>
+
+          <Section title="Open positions" aside={open.length}>
+            {open.length ? (
+              <TradeList trades={open} />
+            ) : (
+              <p className="t-side text-g-3">No positions open.</p>
+            )}
+          </Section>
+        </>
+      )}
+
+      {waiting.length > 0 && (
+        <Section title="Waiting for review" aside={waiting.length}>
+          <ProposalList proposals={waiting} />
+        </Section>
+      )}
+
+      {watching.length > 0 && (
+        <Section title="Watching" aside={watching.length}>
+          <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+            {watching.map((w) => (
+              <li key={w.id} className="flex flex-col gap-1 px-2 py-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="t-body-strong text-g-1">{w.market.replace(/^[^:]*:/, "")}</span>
+                  <SideBadge isLong={w.side === "long"} />
+                  <span className="ml-auto t-meta text-g-3 tabular-nums">
+                    {w.trigger} {price(w.price)}
+                  </span>
+                </div>
+                <p className="line-clamp-2 t-meta text-g-3">
+                  {w.by && <span className="text-g-2">{displayName(w.by)}: </span>}
+                  {w.note}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {reviewed.length > 0 && (
+        <Section title="Reviewed" aside={reviewed.length} defaultOpen={running && waiting.length + open.length === 0}>
+          <ProposalList proposals={reviewed} />
+        </Section>
+      )}
+
+      {closed.length > 0 && (
+        <Section title="Closed trades" aside={closed.length} defaultOpen={running && open.length === 0}>
+          <TradeList trades={closed} />
+        </Section>
+      )}
+
+      <Section title="Crew" aside={session.members.length} defaultOpen={false}>
+        <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+          {session.members.map((m) => (
+            <li key={m.id} className="flex flex-col gap-0.5 px-2 py-2">
+              <span className="t-label text-g-1">
+                {displayName(m.name)} <span className="t-meta text-g-3">· {ROLE_NAMES[m.role]}</span>
+              </span>
+              <p className="t-meta text-g-3">{m.brief}</p>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <Section title="Limits" aside={session.rules.markets.join(", ") || "Scout picks"} defaultOpen={false}>
+        <dl className="flex flex-col">
+          {(
+            [
+              ["Markets", session.rules.markets.join(", ") || "None yet: the scout picks"],
+              ["Leverage, at most", `${session.rules.maxLeverage}x`],
+              ["Open at once", session.rules.maxOpenPositions],
+              ["Stop loss", `${session.rules.stopLossPercent}% of a trade's margin`],
+              ["Per trade, at most", `${session.rules.maxTradePercent}% of what's put up`],
+              ["Ends if down", `${session.rules.maxDrawdownPercent}%`],
+            ] as const
+          ).map(([label, value]) => (
+            <div key={label} className="flex items-baseline justify-between gap-3 py-1">
+              <dt className="t-side text-g-3">{label}</dt>
+              <dd className="t-side text-right text-g-1 tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </Section>
+
+      <SessionActions teamChatId={teamChatId} session={session} openCount={open.length} onNew={onNew} />
+    </>
+  )
+}
+
+
+/** The balance over the session, as a line against what was put up. */
+function EquityLine({ points, budget }: { points: TradingSession["equity"]; budget: number }) {
+  if (points.length < 2) return null
+  const W = 280
+  const H = 56
+  const values = points.map((p) => p.equityUsd)
+  const low = Math.min(budget, ...values)
+  const high = Math.max(budget, ...values)
+  const range = high - low || 1
+  const y = (v: number) => H - 2 - ((v - low) / range) * (H - 4)
+  const x = (i: number) => (i / (points.length - 1)) * W
+  const path = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")
+  const last = values[values.length - 1]
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mt-2 h-14 w-full" role="img" aria-label="Balance over the session">
+      <line x1="0" x2={W} y1={y(budget)} y2={y(budget)} className="stroke-border" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+      <path
+        d={path}
+        fill="none"
+        strokeWidth="1.5"
+        vectorEffect="non-scaling-stroke"
+        className={last >= budget ? "stroke-(--g-st-done)" : "stroke-(--g-danger)"}
+      />
+    </svg>
+  )
+}
+
+const DECIDED: Record<SessionProposal["status"], [string, string]> = {
+  pending: ["Waiting", "text-g-3"],
+  approved: ["Approved", "text-(--g-st-done-text)"],
+  rejected: ["Rejected", "text-(--g-danger)"],
+  expired: ["Expired", "text-g-3"],
+  failed: ["Couldn't open", "text-(--g-danger)"],
+}
+
+/** Trades the traders proposed: what, why, and how the risk manager decided. */
+function ProposalList({ proposals }: { proposals: SessionProposal[] }) {
+  return (
+    <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+      {proposals.map((p) => {
+        const [label, color] = DECIDED[p.status]
+        return (
+          <li key={p.id} className="flex flex-col gap-1 px-2 py-2.5">
+            <div className="flex items-center gap-2">
+              <span className="t-body-strong text-g-1">{p.market.replace(/^[^:]*:/, "")}</span>
+              <SideBadge isLong={p.side === "long"} leverage={p.leverage} />
+              <span className={cn("ml-auto t-label", color)}>{label}</span>
+            </div>
+            <p className="t-meta text-g-3 tabular-nums">
+              {money(p.marginUsd)} margin{p.stopLoss !== null && ` · stop ${price(p.stopLoss)}`}
+              {p.takeProfit !== null && ` · target ${price(p.takeProfit)}`}
+            </p>
+            <p className="line-clamp-2 t-meta text-g-3">
+              {p.by && <span className="text-g-2">{displayName(p.by)}: </span>}
+              {p.reason}
+            </p>
+            {p.reviewNote && (
+              <p className="line-clamp-3 t-meta text-g-3">
+                {p.reviewer && <span className="text-g-2">{displayName(p.reviewer)}: </span>}
+                {p.reviewNote}
+              </p>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function TradeList({ trades }: { trades: SessionTrade[] }) {
+  return (
+    <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+      {trades.map((t) => (
+        <TradeRow key={t.id} trade={t} />
+      ))}
+    </ul>
+  )
+}
+
+function TradeRow({ trade: t }: { trade: SessionTrade }) {
+  const open = t.status === "open"
+  return (
+    <li className="flex flex-col gap-1 px-2 py-2.5">
+      <div className="flex items-center gap-2">
+        <span className="t-body-strong text-g-1">{t.market.replace(/^[^:]*:/, "")}</span>
+        <SideBadge isLong={t.side === "long"} leverage={t.leverage} />
+        <span className={cn("ml-auto t-label tabular-nums", tone(t.pnlUsd))}>
+          {t.pnlUsd === null ? "--" : signed(t.pnlUsd)}
+        </span>
+      </div>
+      <p className="t-meta text-g-3 tabular-nums">
+        {money(t.marginUsd)} margin · {price(t.entryPrice)} →{" "}
+        {open ? (t.price === null ? "--" : price(t.price)) : t.exitPrice === null ? "--" : price(t.exitPrice)}
+        {open
+          ? ` · stop ${price(t.stopLoss)}${t.takeProfit ? ` · target ${price(t.takeProfit)}` : ""}`
+          : t.closedBy
+            ? ` · ${CLOSED_BY[t.closedBy] ?? t.closedBy}`
+            : ""}
+      </p>
+      {(t.reason || t.agent) && (
+        <p className="line-clamp-2 t-meta text-g-3">
+          {t.agent && <span className="text-g-2">{displayName(t.agent.name)}: </span>}
+          {t.reason}
+        </p>
+      )}
+    </li>
+  )
+}
+
+/** An outlined button in the danger colour: stopping or deleting a session. */
+const DANGER_OUTLINE =
+  "border-destructive/50 text-destructive hover:border-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:border-destructive focus-visible:ring-destructive/20 dark:border-destructive/50 dark:bg-transparent dark:hover:bg-destructive/15"
+
+/**
+ * Under the session: stop it (or start a new one once it's over) and
+ * delete it, side by side. Each asks first, in a dialog.
+ */
+function SessionActions({
+  teamChatId,
+  session,
+  openCount,
+  onNew,
+}: {
+  teamChatId: string
+  session: TradingSession
+  openCount: number
+  onNew: () => void
+}) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const { organisation } = useWorkspace()
+  const [asking, setAsking] = React.useState<"stop" | "delete" | null>(null)
+  const running = session.status !== "ended"
+  const ids = { organisationId: organisation.id, id: session.id }
+
+  const stop = useMutation(
+    trpc.tradingSessions.stop.mutationOptions({
+      onSuccess: (data) => {
+        setAsking(null)
+        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
+        toast.add({ title: "Session stopped", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't stop it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const remove = useMutation(
+    trpc.tradingSessions.remove.mutationOptions({
+      onSuccess: async () => {
+        // The thread as it is now first, then the session (the chat reloads when it changes).
+        await queryClient.invalidateQueries(trpc.conversations.get.queryFilter())
+        await queryClient.invalidateQueries(trpc.tradingSessions.current.queryFilter())
+        setAsking(null)
+        toast.add({ title: "Session deleted", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't delete it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const busy = stop.isPending || remove.isPending
+  const positions = openCount === 1 ? "its open position" : `its ${openCount} open positions`
+
+  return (
+    <div className="flex flex-col gap-3 py-4">
+      {session.status === "ending" ? (
+        <p className="flex items-center gap-2 t-side text-g-3">
+          <Spinner /> Closing its positions…
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          {running ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className={DANGER_OUTLINE}
+              disabled={busy}
+              onClick={() => setAsking("stop")}
+            >
+              <SquareIcon data-icon="inline-start" />
+              Stop session
+            </Button>
+          ) : (
+            <Button size="sm" disabled={busy} onClick={onNew}>
+              <PlayIcon data-icon="inline-start" />
+              New session
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            className={DANGER_OUTLINE}
+            disabled={busy}
+            onClick={() => setAsking("delete")}
+          >
+            <Trash2Icon data-icon="inline-start" />
+            Delete session
+          </Button>
+        </div>
+      )}
+
+      <AlertDialog open={asking !== null} onOpenChange={(open) => !open && !busy && setAsking(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{asking === "delete" ? "Delete this session?" : "Stop this session?"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {asking === "delete"
+                ? `Its trades and results, and everything the team said in the chat while it ran, are deleted.${
+                    running && openCount > 0
+                      ? ` It's stopped first, and ${positions} ${openCount === 1 ? "is" : "are"} closed at the price now.`
+                      : running
+                        ? " It's stopped first."
+                        : ""
+                  } This can't be undone.`
+                : openCount
+                  ? `The team stops trading, and ${positions} ${openCount === 1 ? "is" : "are"} closed at the price now. You'll get its result.`
+                  : "The team stops trading now. You'll get its result."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>{asking === "delete" ? "Keep it" : "Keep it running"}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="outline"
+              className={DANGER_OUTLINE}
+              disabled={busy}
+              onClick={() => (asking === "stop" ? stop.mutate(ids) : remove.mutate(ids))}
+            >
+              {busy ? (
+                <Spinner data-icon="inline-start" />
+              ) : asking === "stop" ? (
+                <SquareIcon data-icon="inline-start" />
+              ) : (
+                <Trash2Icon data-icon="inline-start" />
+              )}
+              {asking === "delete" ? "Delete session" : "Stop session"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+type Draft = {
+  mode: "paper" | "live" | ""
+  budget: string
+  hours: string
+  markets: string[]
+  maxLeverage: string
+  stopLossPercent: string
+  maxOpenPositions: string
+  maxTradePercent: string
+  maxDrawdownPercent: string
+  roles: Record<string, SessionRole | "none">
+  /** What each agent is there to do: the role's own words until the user changes them. */
+  briefs: Record<string, string>
+}
+
+const EMPTY: Draft = {
+  mode: "paper",
+  budget: "",
+  hours: "",
+  markets: [],
+  maxLeverage: "",
+  stopLossPercent: "",
+  maxOpenPositions: "",
+  maxTradePercent: "",
+  maxDrawdownPercent: "",
+  roles: {},
+  briefs: {},
+}
+
+const NUMBER = /^\d+(\.\d+)?$/
+const WHOLE = /^\d+$/
+
+/** Starts a session: every limit is the user's to set (the backend checks their bounds). */
+function StartForm({
+  teamChatId,
+  onStarted,
+  onCancel,
+}: {
+  teamChatId: string
+  onStarted: () => void
+  onCancel?: () => void
+}) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const { organisation } = useWorkspace()
+  const { members } = useTeamChat(teamChatId)
+  const [d, setD] = React.useState<Draft>(EMPTY)
+  const set = (patch: Partial<Draft>) => setD((now) => ({ ...now, ...patch }))
+  const start = useMutation(
+    trpc.tradingSessions.start.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
+        toast.add({ title: data.mode === "paper" ? "Paper session started" : "Live session started", type: "success" })
+        onStarted()
+      },
+      onError: (error) => toast.add({ title: "Couldn't start it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+
+  const markets = d.markets
+  // What the user picked, else the agent's default role; its words, else the role's own.
+  const roleOf = (a: { id: string; name: string }): SessionRole | "none" | "" =>
+    d.roles[a.id] ?? DEFAULT_ROLES[a.name.toLowerCase()] ?? ""
+  const briefOf = (a: { id: string; name: string }) => {
+    const role = roleOf(a)
+    return d.briefs[a.id] ?? (role && role !== "none" ? ROLE_BRIEFS[role] : "")
+  }
+  const roles = Object.fromEntries(
+    members.map((a) => [a.id, roleOf(a)] as const).filter((e): e is [string, SessionRole] => !!e[1] && e[1] !== "none"),
+  )
+  const missing = [
+    !d.mode && "paper or live",
+    !NUMBER.test(d.budget) && "the amount",
+    !NUMBER.test(d.hours) && "how long",
+    !markets.length && !Object.values(roles).includes("scout") && "markets (or a scout)",
+    !WHOLE.test(d.maxLeverage) && "leverage",
+    !NUMBER.test(d.stopLossPercent) && "stop loss",
+    !WHOLE.test(d.maxOpenPositions) && "open positions",
+    !NUMBER.test(d.maxTradePercent) && "per trade",
+    !NUMBER.test(d.maxDrawdownPercent) && "loss limit",
+    !Object.values(roles).includes("trader") && "a trader",
+  ].filter((m): m is string => !!m)
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (missing.length || !d.mode) return
+    start.mutate({
+      organisationId: organisation.id,
+      teamChatId,
+      mode: d.mode,
+      budgetUsd: Number(d.budget),
+      minutes: Math.round(Number(d.hours) * 60),
+      rules: {
+        markets,
+        maxLeverage: Number(d.maxLeverage),
+        stopLossPercent: Number(d.stopLossPercent),
+        maxOpenPositions: Number(d.maxOpenPositions),
+        maxTradePercent: Number(d.maxTradePercent),
+        maxDrawdownPercent: Number(d.maxDrawdownPercent),
+      },
+      roles,
+      briefs: Object.fromEntries(members.filter((a) => roles[a.id]).map((a) => [a.id, briefOf(a).trim()])),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    })
+  }
+
+  return (
+    <form className="flex flex-col" onSubmit={submit}>
+      <p className="py-4 t-side text-g-3">
+        Put up USDC and let your team trade Hyperliquid on its own. They find markets, plan trades and check each other in
+        the chat, within limits you set.
+      </p>
+
+      <Section title="Session" form aside={d.mode ? (d.mode === "paper" ? "Paper" : "Live") : undefined}>
+        <Choice
+          label="Money"
+          hint={<Hint text="Paper trades at real Hyperliquid prices with pretend money: nothing leaves your account. Live places real orders with your Hyperliquid account's USDC." />}
+          value={d.mode}
+          onChange={(mode) => set({ mode })}
+          options={[
+            { value: "paper", label: "Paper" },
+            { value: "live", label: "Live" },
+          ]}
+        />
+        {d.mode && (
+          <p className="-mt-6 t-meta text-g-3">
+            {d.mode === "paper"
+              ? "Real prices, pretend money: fills at the price now, with Hyperliquid's fees."
+              : "Your Hyperliquid account's USDC, real orders. Markets you already hold outside the session are left alone."}
+          </p>
+        )}
+        <Amount label="Put up" hint="The USDC the team trades with. The balance starts here, and profit and loss are counted against it. $10 at least: each trade must be worth $10 or more on Hyperliquid (margin times leverage)." prefix="$" suffix="USDC" value={d.budget} onChange={(budget) => set({ budget })} />
+        <Amount label="Run for" hint="How long the session runs. At the end every open position is closed and the result posted in the chat. 15 minutes to 72 hours." suffix="hours" value={d.hours} onChange={(hours) => set({ hours })} />
+      </Section>
+
+      <Section title="Limits" form>
+        <div className="flex flex-col gap-1.5">
+          <span className="flex items-center gap-1 t-caption text-g-4">
+            <label htmlFor="session-markets">Markets</label>
+            <Hint text="The Hyperliquid perps the team may trade: type one and press Enter, e.g. BTC or xyz:GOLD. Anything else is refused. Not sure? Leave it empty and give an agent the scout role: it scans Hyperliquid and picks them." />
+          </span>
+          <MarketTags id="session-markets" value={d.markets} onChange={(markets) => set({ markets })} />
+          {!d.markets.length && (
+            <p className="t-meta text-g-3">Empty: a scout in the crew picks them, and changes them as the market moves.</p>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-8">
+          <Amount label="Leverage, at most" hint="The most leverage any trade may use (1 to 50, and never above the market's own limit). A position's size is its margin times its leverage." suffix="x" value={d.maxLeverage} onChange={(maxLeverage) => set({ maxLeverage })} />
+          <Amount
+            label="Open at once"
+            hint="How many positions may be open at the same time, 1 to 10."
+            suffix="positions"
+            value={d.maxOpenPositions}
+            onChange={(maxOpenPositions) => set({ maxOpenPositions })}
+          />
+        </div>
+        <PercentSlider
+          label="Stop loss"
+          hint="Every trade gets a stop that loses at most this share of its margin: at 3x leverage, 15% is a 5% price move. Agents may set a tighter stop, never a looser one."
+          min={1}
+          max={90}
+          presets={[5, 10, 15, 25, 50]}
+          value={d.stopLossPercent}
+          onChange={(stopLossPercent) => set({ stopLossPercent })}
+          words={(n) =>
+            WHOLE.test(d.maxLeverage) && Number(d.maxLeverage) > 0
+              ? `of margin · a ${+(n / Number(d.maxLeverage)).toFixed(2)}% price move at ${d.maxLeverage}x`
+              : "of margin"
+          }
+        />
+        <PercentSlider
+          label="Per trade, at most"
+          hint="The most margin one trade may use, as a share of what's put up: at $500 and 30%, $150."
+          min={5}
+          max={100}
+          presets={[10, 25, 50, 100]}
+          value={d.maxTradePercent}
+          onChange={(maxTradePercent) => set({ maxTradePercent })}
+          words={(n) =>
+            NUMBER.test(d.budget) ? `of what's put up · $${+((Number(d.budget) * n) / 100).toFixed(2)} of margin` : "of what's put up"
+          }
+        />
+        <PercentSlider
+          label="End it if down"
+          hint="The session ends itself, closing everything, once the balance falls this far below what was put up: at $500 and 20%, at $400."
+          min={5}
+          max={100}
+          presets={[10, 20, 30, 50]}
+          value={d.maxDrawdownPercent}
+          onChange={(maxDrawdownPercent) => set({ maxDrawdownPercent })}
+          words={(n) =>
+            NUMBER.test(d.budget) ? `of what's put up · ends at $${+((Number(d.budget) * (100 - n)) / 100).toFixed(2)}` : "of what's put up"
+          }
+        />
+      </Section>
+
+      <Section title="Roles" form aside={members.length}>
+        <ul className="-mx-2 flex flex-col divide-y divide-border/60">
+          {members.map((a) => (
+            <li key={a.id} className="flex flex-col gap-3 px-2 py-4">
+              <span className="flex items-center gap-2">
+                <AgentAvatar name={a.name} avatar={a.avatar} className="size-6" />
+                <span className="t-label text-g-1">{displayName(a.name)}</span>
+              </span>
+              <Choice
+                label={`${displayName(a.name)}'s role`}
+                hint={<Hint text="Scout: finds the markets worth trading and adds or drops them. Analyst: finds setups and sets price watches. Risk: reviews every trade before it opens, and guards the open ones. Trader: proposes trades and manages them. Sits out: not in the session. It needs a trader." />}
+                value={roleOf(a)}
+                onChange={(role) => {
+                  const before = roleOf(a)
+                  const brief = briefOf(a)
+                  // A new role brings its own words, unless the user wrote theirs.
+                  const untouched = !brief || (before && before !== "none" && brief === ROLE_BRIEFS[before])
+                  set({
+                    roles: { ...d.roles, [a.id]: role },
+                    ...(untouched && { briefs: { ...d.briefs, [a.id]: role === "none" ? "" : ROLE_BRIEFS[role] } }),
+                  })
+                }}
+                options={[
+                  { value: "scout", label: "Scout" },
+                  { value: "analyst", label: "Analyst" },
+                  { value: "risk", label: "Risk" },
+                  { value: "trader", label: "Trader" },
+                  { value: "none", label: "Sits out" },
+                ]}
+              />
+              {roleOf(a) && roleOf(a) !== "none" && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="flex items-center gap-1 t-caption text-g-4">
+                    <label htmlFor={`brief-${a.id}`}>What {displayName(a.name)} does</label>
+                    <Hint text="This agent's job, in your words: it's told to the agent, and to its teammates so they know what to hand it. Change it to steer how it works." />
+                  </span>
+                  <Textarea
+                    id={`brief-${a.id}`}
+                    rows={3}
+                    maxLength={600}
+                    value={briefOf(a)}
+                    onChange={(e) => set({ briefs: { ...d.briefs, [a.id]: e.target.value } })}
+                    className="min-h-0 resize-y t-side"
+                  />
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <div className="flex flex-col gap-2 border-t border-border py-4">
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={missing.length > 0 || start.isPending}>
+            {start.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+            {d.mode === "live" ? "Start live session" : d.mode === "paper" ? "Start paper session" : "Start session"}
+          </Button>
+          {onCancel && (
+            <Button type="button" variant="ghost" onClick={onCancel}>
+              Back
+            </Button>
+          )}
+        </div>
+        {missing.length > 0 && <span className="t-meta text-g-3">Still to fill in: {missing.join(", ")}</span>}
+      </div>
+    </form>
+  )
+}
+
+/** A number with what it's in beside it. */
+function Amount({
+  label,
+  value,
+  onChange,
+  prefix,
+  suffix,
+  hint,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  prefix?: string
+  suffix?: string
+  /** What the setting does, on hover. */
+  hint?: string
+}) {
+  const id = React.useId()
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <span className="flex items-center gap-1 t-caption text-g-4">
+        <label htmlFor={id}>{label}</label>
+        {hint && <Hint text={hint} />}
+      </span>
+      <InputGroup>
+        {prefix && (
+          <InputGroupAddon>
+            <InputGroupText>{prefix}</InputGroupText>
+          </InputGroupAddon>
+        )}
+        <InputGroupInput
+          id={id}
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ""))}
+        />
+        {suffix && (
+          <InputGroupAddon align="inline-end">
+            <InputGroupText className="truncate">{suffix}</InputGroupText>
+          </InputGroupAddon>
+        )}
+      </InputGroup>
+    </div>
+  )
+}
+
+/** What a setting does: an "i" that explains on hover (or focus). */
+function Hint({ text }: { text: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={text}
+            className="inline-flex size-4 shrink-0 items-center justify-center rounded-full text-g-4 outline-hidden hover:text-g-2 focus-visible:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
+          />
+        }
+      >
+        <InfoIcon aria-hidden="true" className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64">{text}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/**
+ * A part of the panel: a flat heading (title, a count or summary on the
+ * right, a chevron) that folds what's under it, a hairline below.
+ */
+function Section({
+  title,
+  aside,
+  defaultOpen = true,
+  form = false,
+  children,
+}: {
+  title: string
+  aside?: React.ReactNode
+  defaultOpen?: boolean
+  /** Holds form fields: more room between them. */
+  form?: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <Collapsible defaultOpen={defaultOpen} className="flex flex-col border-t border-border first:border-t-0">
+      <CollapsibleTrigger className="group flex w-full items-center gap-1.5 py-3 text-left t-caption text-g-4 outline-none transition-colors hover:text-g-1 focus-visible:text-g-1 focus-visible:underline">
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-3.5 shrink-0 transition-transform duration-200 group-data-panel-open:rotate-90 motion-reduce:transition-none"
+        />
+        <span>{title}</span>
+        {aside != null && <span className="ml-auto truncate pl-2 tabular-nums">{aside}</span>}
+      </CollapsibleTrigger>
+      <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-300 data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none">
+        <div className={cn("flex flex-col pb-4", form ? "gap-8 pt-1 pb-8" : "gap-3")}>{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+/** A share in %, on a slider (any whole %) with a few presets: unset until the user picks (rules have no defaults). */
+function PercentSlider({
+  label,
+  hint,
+  min,
+  max,
+  presets,
+  value,
+  onChange,
+  words,
+}: {
+  label: string
+  hint: string
+  min: number
+  max: number
+  presets: number[]
+  value: string
+  onChange: (value: string) => void
+  /** What the share means, beside it: e.g. "of margin". */
+  words: (n: number) => string
+}) {
+  const set = value !== ""
+  const n = set ? Number(value) : min
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="flex items-center gap-1 t-caption text-g-4">
+          {label}
+          <Hint text={`${hint} ${min} to ${max}%.`} />
+        </span>
+        {set ? (
+          <span className="min-w-0 truncate text-right t-meta text-g-3">
+            <span className="t-body-strong text-g-1 tabular-nums">{n}%</span> {words(n)}
+          </span>
+        ) : (
+          <span className="t-meta text-g-4">Not set</span>
+        )}
+      </div>
+      <Slider
+        aria-label={label}
+        min={min}
+        max={max}
+        step={1}
+        value={[n]}
+        onValueChange={(v) => onChange(String(Array.isArray(v) ? v[0] : v))}
+        className={cn(!set && "[&_[data-slot=slider-range]]:opacity-0 [&_[data-slot=slider-thumb]]:opacity-50")}
+      />
+      <div className="flex flex-wrap gap-1">
+        {presets.map((p) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => onChange(String(p))}
+            className={cn(
+              "h-6 rounded-full px-2.5 t-meta tabular-nums outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
+              set && p === n ? "bg-primary text-primary-foreground" : "bg-foreground/[0.05] text-g-3 hover:text-g-1",
+            )}
+          >
+            {p}%
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** The markets as tags: type one and press Enter (or a comma) or pick a suggestion, × takes it off. Only Hyperliquid's own markets. */
+function MarketTags({ id, value, onChange }: { id: string; value: string[]; onChange: (value: string[]) => void }) {
+  const trpc = useTRPC()
+  const all = useQuery({ ...trpc.hyperliquid.allMarkets.queryOptions(), staleTime: 60_000 })
+  const [text, setText] = React.useState("")
+  const [active, setActive] = React.useState(0)
+  const known = all.data?.markets
+  const query = text.trim().toLowerCase()
+  const suggestions = React.useMemo(() => {
+    if (!query || !known) return []
+    const exact = (m: PerpMarket) => {
+      const name = m.name.toLowerCase()
+      return name === query || name.split(":")[1] === query
+    }
+    const matches = (m: PerpMarket) => {
+      const name = m.name.toLowerCase()
+      return (
+        name.startsWith(query) ||
+        !!name.split(":")[1]?.startsWith(query) ||
+        !!m.keywords?.some((k) => k.toLowerCase().startsWith(query))
+      )
+    }
+    return known
+      .filter((m) => !value.includes(m.name) && matches(m))
+      .sort((a, b) => Number(exact(b)) - Number(exact(a)) || (b.dayVolumeUsd ?? 0) - (a.dayVolumeUsd ?? 0))
+      .slice(0, 6)
+  }, [query, known, value])
+  const full = value.length >= MAX_MARKETS
+
+  const add = (name: string) => {
+    if (!value.includes(name) && !full) onChange([...value, name])
+    setText("")
+    setActive(0)
+  }
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if ((e.key === "Enter" || e.key === "," || (e.key === "Tab" && query)) && suggestions.length) {
+      e.preventDefault()
+      add(suggestions[Math.min(active, suggestions.length - 1)].name)
+    } else if (e.key === "Enter" || e.key === ",") {
+      e.preventDefault()
+    } else if (e.key === "ArrowDown" && suggestions.length) {
+      e.preventDefault()
+      setActive((i) => (i + 1) % suggestions.length)
+    } else if (e.key === "ArrowUp" && suggestions.length) {
+      e.preventDefault()
+      setActive((i) => (i - 1 + suggestions.length) % suggestions.length)
+    } else if (e.key === "Backspace" && !text && value.length) {
+      onChange(value.slice(0, -1))
+    } else if (e.key === "Escape" && text) {
+      e.preventDefault()
+      setText("")
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <InputGroup className="h-auto min-h-8 flex-wrap gap-1 p-1">
+        {value.map((m) => (
+          <span key={m} className="flex h-6 items-center gap-0.5 rounded-md bg-foreground/[0.06] pr-0.5 pl-2 t-label text-g-1">
+            {m}
+            <button
+              type="button"
+              aria-label={`Remove ${m}`}
+              onClick={() => onChange(value.filter((v) => v !== m))}
+              className="inline-flex size-5 items-center justify-center rounded-sm text-g-4 outline-hidden hover:bg-foreground/[0.08] hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <XIcon aria-hidden="true" className="size-3" />
+            </button>
+          </span>
+        ))}
+        <InputGroupInput
+          id={id}
+          role="combobox"
+          aria-expanded={suggestions.length > 0}
+          aria-controls={`${id}-options`}
+          aria-autocomplete="list"
+          autoComplete="off"
+          disabled={full}
+          placeholder={full ? `${MAX_MARKETS} at most` : value.length ? "Add another" : "e.g. BTC, ETH, SOL"}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value.replace(/,/g, ""))
+            setActive(0)
+          }}
+          onKeyDown={onKeyDown}
+          className="h-6 min-w-24 px-1.5"
+        />
+      </InputGroup>
+      {suggestions.length > 0 && (
+        <ul id={`${id}-options`} role="listbox" aria-label="Markets" className="flex flex-col border-b border-border/60 pb-1">
+          {suggestions.map((m, i) => (
+            <li key={m.name} role="option" aria-selected={i === active}>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => add(m.name)}
+                className={cn(
+                  "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left t-label text-g-2 outline-hidden hover:bg-foreground/[0.05]",
+                  i === active && "bg-foreground/[0.06] text-g-1",
+                )}
+              >
+                <span className="truncate">{m.name}</span>
+                <span className="shrink-0 t-meta text-g-4 tabular-nums">{price(m.midPx ?? m.markPx)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {query && known && !suggestions.length && (
+        <p className="t-meta text-g-3">No Hyperliquid market called &ldquo;{text.trim()}&rdquo;.</p>
+      )}
+    </div>
+  )
+}

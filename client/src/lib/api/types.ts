@@ -155,6 +155,8 @@ export interface ChatMessageMetadata {
   handoff?: Handoff
   /** You've answered all it asked, and it's being done now (a payment going through): the chat is busy. */
   acting?: boolean
+  /** A user message that came another way: from Telegram or Slack, or a trading session's round. */
+  via?: "telegram" | "slack" | "session"
 }
 
 /** A task one agent passed to another in a conversation (hand_off, or picked on an access request). */
@@ -1106,4 +1108,165 @@ export interface AgentPredictionRules {
   /** Has the "trade" permission: may bet real money within its rules. */
   canBet: boolean
   rules: PredictionRules | null
+}
+
+/** A trading session's role for an agent in it. */
+export type SessionRole = "scout" | "analyst" | "risk" | "trader"
+
+/** A trading session's limits, held by code. */
+export interface SessionRules {
+  markets: string[]
+  maxLeverage: number
+  /** The most a trade may lose, as a percent of its margin: its stop. */
+  stopLossPercent: number
+  maxOpenPositions: number
+  /** The most margin one trade may use, as a percent of the budget. */
+  maxTradePercent: number
+  /** The session ends once it has lost this percent of the budget. */
+  maxDrawdownPercent: number
+}
+
+/** Where a session's money stands. */
+export interface SessionBook {
+  budgetUsd: number
+  cashUsd: number
+  equityUsd: number
+  realisedPnlUsd: number
+  unrealisedPnlUsd: number
+  totalPnlUsd: number
+  feesUsd: number
+  marginUsedUsd: number
+  availableUsd: number
+  open: number
+  closed: number
+  wins: number
+  losses: number
+  volumeUsd: number
+}
+
+export interface SessionTrade {
+  id: string
+  market: string
+  side: "long" | "short"
+  status: "open" | "closed"
+  size: number
+  leverage: number
+  marginUsd: number
+  entryPrice: number
+  exitPrice: number | null
+  /** The price now (open) or its exit (closed). */
+  price: number | null
+  stopLoss: number
+  takeProfit: number | null
+  /** Its result: so far while open (null when the price isn't known), after fees once closed. */
+  pnlUsd: number | null
+  feesUsd: number
+  /** "agent", "stop_loss", "take_profit", "session_end", or on Hyperliquid "liquidation" or "user". */
+  closedBy: string | null
+  reason: string | null
+  /** The agent that opened it. */
+  agent: { id: string; name: string } | null
+  openedAt: string
+  closedAt: string | null
+}
+
+/** A group chat's agents trading perps on their own from a budget, on paper or live. */
+export interface TradingSession {
+  id: string
+  mode: "paper" | "live"
+  status: "running" | "ending" | "ended"
+  endReason: "time" | "drawdown" | "stopped" | null
+  budgetUsd: number
+  rules: SessionRules
+  /** How long it may go quiet before the team checks in anyway (makbots sets it from its length). */
+  roundMinutes: number
+  /** How often the team has been woken: check-ins, stops, watches, reviews. */
+  rounds: number
+  startedAt: string
+  endsAt: string
+  endedAt: string | null
+  /** null once it has ended. */
+  nextRoundAt: string | null
+  /** The crew: each one's role, and what it's there to do (the user's words, or the role's own). */
+  members: { id: string; name: string; role: SessionRole; brief: string }[]
+  /** Trades the traders proposed, newest first: waiting, or how risk decided. */
+  proposals: SessionProposal[]
+  /** Prices the analysts are watching, or that went off. */
+  watches: SessionWatch[]
+  book: SessionBook
+  trades: SessionTrade[]
+  equity: { at: string; equityUsd: number }[]
+}
+
+/** A trade a session's trader asked for, reviewed by its risk manager. */
+export interface SessionProposal {
+  id: string
+  market: string
+  side: "long" | "short"
+  status: "pending" | "approved" | "rejected" | "expired" | "failed"
+  marginUsd: number
+  leverage: number
+  stopLoss: number | null
+  takeProfit: number | null
+  reason: string
+  /** The trader's name. */
+  by: string | null
+  /** The risk manager's name, once decided. */
+  reviewer: string | null
+  reviewNote: string | null
+  createdAt: string
+  decidedAt: string | null
+}
+
+/** A price an analyst asked the session to watch: the traders are woken when it's reached. */
+export interface SessionWatch {
+  id: string
+  market: string
+  trigger: "above" | "below"
+  price: number
+  side: "long" | "short"
+  note: string
+  status: "watching" | "triggered"
+  /** The analyst's name. */
+  by: string | null
+  triggeredAt: string | null
+}
+
+/** An ended session's receipt (GET …/trading-sessions/:id/receipt), for the slip its owner downloads. */
+export interface Receipt {
+  mode: "paper" | "live"
+  venue: string
+  endReason: "time" | "drawdown" | "stopped" | null
+  startedAt: string
+  endedAt: string
+  budgetUsd: number
+  netUsd: number
+  equityUsd: number
+  feesUsd: number
+  volumeUsd: number
+  trades: number
+  wins: number
+  losses: number
+  wonUsd: number
+  lostUsd: number
+  best: ReceiptTrade | null
+  worst: ReceiptTrade | null
+  /** Each closed trade, in the order opened (the first 30). */
+  items: ReceiptTrade[]
+  byMarket: { market: string; trades: number; netUsd: number }[]
+  reviews: { approved: number; rejected: number }
+  watchesHit: number
+  rounds: number
+  crew: { name: string; role: SessionRole; avatar: string | null }[]
+  equity: { at: string; equityUsd: number }[]
+}
+
+/** A closed trade on a receipt. */
+export interface ReceiptTrade {
+  market: string
+  side: "long" | "short"
+  leverage: number
+  marginUsd: number
+  pnlUsd: number
+  by: string | null
 }

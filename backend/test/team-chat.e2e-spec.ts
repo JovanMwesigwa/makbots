@@ -115,14 +115,14 @@ describe('Team chat (e2e)', () => {
   it('answers as the lead, or as each member named with @, in turn', async () => {
     const me = await account('team');
     const auth = { type: 'bearer' as const };
-    const base = `/organisations/${me.orgId}/team-chat`;
+    const list = `/organisations/${me.orgId}/team-chats`;
     const [mak, koko, boki, tiko] = me.agents;
 
     // Made on first open: everyone, led by the first agent.
-    const { body: chat } = await http()
-      .get(base)
-      .auth(me.token, auth)
-      .expect(200);
+    const {
+      body: [chat],
+    } = await http().get(list).auth(me.token, auth).expect(200);
+    const base = `${list}/${chat.id}`;
     expect(chat).toMatchObject({
       name: 'Team talk',
       leadId: mak.id,
@@ -130,8 +130,8 @@ describe('Team chat (e2e)', () => {
       unread: false,
     });
     expect(
-      (await http().get(base).auth(me.token, auth).expect(200)).body.id,
-    ).toBe(chat.id);
+      (await http().get(list).auth(me.token, auth).expect(200)).body,
+    ).toEqual([expect.objectContaining({ id: chat.id })]);
 
     const conversation = (agentId: string) =>
       `/organisations/${me.orgId}/agents/${agentId}/conversations/${chat.conversationId}`;
@@ -255,7 +255,41 @@ describe('Team chat (e2e)', () => {
       koko.id,
     ]);
 
-    // A new hire joins; one let go leaves (and the next leads, if it led).
+    // Another group, with the members picked: koko leads it.
+    await http()
+      .post(list)
+      .auth(me.token, auth)
+      .send({ name: 'BTC desk', agentIds: [] })
+      .expect(400);
+    await http()
+      .post(list)
+      .auth(me.token, auth)
+      .send({ name: 'BTC desk', agentIds: [other.agents[0].id] })
+      .expect(400);
+    const { body: desk } = await http()
+      .post(list)
+      .auth(me.token, auth)
+      .send({ name: ' BTC desk ', agentIds: [tiko.id, koko.id] })
+      .expect(201);
+    expect(desk).toMatchObject({
+      name: 'BTC desk',
+      leadId: koko.id,
+      agentIds: [koko.id, tiko.id],
+      unread: false,
+    });
+    expect(desk.conversationId).not.toBe(chat.conversationId);
+    expect(
+      (await http().get(list).auth(me.token, auth).expect(200)).body.map(
+        (c: { name: string }) => c.name,
+      ),
+    ).toEqual(['Launch room', 'BTC desk']);
+    // Someone else's group isn't theirs to open.
+    await http()
+      .get(`/organisations/${other.orgId}/team-chats/${desk.id}`)
+      .auth(other.token, auth)
+      .expect(404);
+
+    // A new hire joins the first group only; one let go leaves both (and the next leads, if it led).
     const { body: hired } = await http()
       .post(`/organisations/${me.orgId}/agents`)
       .auth(me.token, auth)
@@ -273,6 +307,10 @@ describe('Team chat (e2e)', () => {
       leadId: boki.id,
       agentIds: [boki.id, tiko.id, hired.id],
     });
+    expect(
+      (await http().get(`${list}/${desk.id}`).auth(me.token, auth).expect(200))
+        .body,
+    ).toMatchObject({ leadId: tiko.id, agentIds: [tiko.id] });
     expect((await replies(boki.id)).map(([who]) => who)).toEqual([
       mak.id,
       boki.id,

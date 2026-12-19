@@ -5,27 +5,33 @@ import { backend } from "@/server/backend"
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 
 const organisation = z.object({ organisationId: z.uuid() })
-const base = (organisationId: string) => `/organisations/${organisationId}/team-chat`
+const base = (organisationId: string) => `/organisations/${organisationId}/team-chats`
+const name = z.string().trim().min(1, "Give the group a name.").max(60, "Keep the name under 60 characters.")
 
-/** The user's group chat with the agents ("Team talk"): GET (made the first time) and PATCH …/team-chat. */
+/** The user's group chats with the agents: GET (the first made the first time), POST, PATCH …/team-chats/:id. */
 export const teamChatRouter = createTRPCRouter({
-  /** null when the organisation has no agents. */
-  get: protectedProcedure
+  /** Oldest first; empty when the organisation has no agents. */
+  list: protectedProcedure
     .input(organisation)
-    .query(
-      async ({ ctx, input }) =>
-        (await backend<TeamChat | null>(base(input.organisationId), { token: ctx.accessToken })) ?? null,
+    .query(({ ctx, input }) => backend<TeamChat[]>(base(input.organisationId), { token: ctx.accessToken })),
+
+  /** A new group, with the agents picked. */
+  create: protectedProcedure
+    .input(organisation.extend({ name, agentIds: z.array(z.uuid()).min(1, "Pick at least one agent.") }))
+    .mutation(({ ctx, input: { organisationId, ...body } }) =>
+      backend<TeamChat>(base(organisationId), { method: "POST", body, token: ctx.accessToken }),
     ),
 
-  /** Renames it, or changes who's in it. */
+  /** Renames one, or changes who's in it. */
   update: protectedProcedure
     .input(
       organisation.extend({
-        name: z.string().trim().min(1, "Give the chat a name.").max(60, "Keep the name under 60 characters.").optional(),
+        teamChatId: z.uuid(),
+        name: name.optional(),
         agentIds: z.array(z.uuid()).min(1, "Keep at least one agent in the chat.").optional(),
       }),
     )
-    .mutation(({ ctx, input: { organisationId, ...body } }) =>
-      backend<TeamChat>(base(organisationId), { method: "PATCH", body, token: ctx.accessToken }),
+    .mutation(({ ctx, input: { organisationId, teamChatId, ...body } }) =>
+      backend<TeamChat>(`${base(organisationId)}/${teamChatId}`, { method: "PATCH", body, token: ctx.accessToken }),
     ),
 })
