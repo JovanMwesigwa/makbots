@@ -63,13 +63,14 @@ export class ConversationsController {
     @Param('agentId', ParseUUIDPipe) agentId: string,
     @Param('conversationId', ParseUUIDPipe) conversationId: string,
   ) {
-    await this.conversations.markRead(
+    const marked = await this.conversations.markRead(
       user,
       organisationId,
       agentId,
       conversationId,
     );
-    this.activity.changed(conversationId);
+    // The badge counts them all: one update covers every one marked.
+    this.activity.changed(marked[0]);
   }
 
   @Delete(':conversationId')
