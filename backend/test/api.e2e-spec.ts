@@ -29,6 +29,7 @@ describe('API (e2e)', () => {
         email: string;
         onboarding: string | null;
         pinnedChats: string[];
+        chatOrder: string[];
       };
       accessToken: string;
       refreshToken: string;
@@ -161,6 +162,20 @@ describe('API (e2e)', () => {
         .expect((res) => expect(res.body.pinnedChats).toEqual(pins));
       await me()
         .send({ pinnedChats: ['not-an-id'] })
+        .expect(400);
+
+      // The sidebar's order: kept as given, beside the pins.
+      expect(user).toMatchObject({ chatOrder: [] });
+      const order = [crypto.randomUUID(), crypto.randomUUID()];
+      await me()
+        .send({ chatOrder: order })
+        .expect(200)
+        .expect((res) => {
+          expect(res.body.chatOrder).toEqual(order);
+          expect(res.body.pinnedChats).toEqual(pins);
+        });
+      await me()
+        .send({ chatOrder: ['not-an-id'] })
         .expect(400);
 
       await http()

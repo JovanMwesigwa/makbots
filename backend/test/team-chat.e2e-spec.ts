@@ -323,4 +323,76 @@ describe('Team chat (e2e)', () => {
       koko.id,
     ]);
   });
+
+  it('deletes a group chat, not while it trades, and the first is not made again', async () => {
+    const me = await account('team-delete');
+    const auth = { type: 'bearer' as const };
+    const list = `/organisations/${me.orgId}/team-chats`;
+    const {
+      body: [first],
+    } = await http().get(list).auth(me.token, auth).expect(200);
+    const { body: second } = await http()
+      .post(list)
+      .auth(me.token, auth)
+      .send({ name: 'Desk', agentIds: [me.agents[0].id] })
+      .expect(201);
+    await http()
+      .patch('/auth/me')
+      .auth(me.token, auth)
+      .send({ pinnedChats: [second.id], chatOrder: [second.id, first.id] })
+      .expect(200);
+
+    // A session running there: refused.
+    const session = await prisma.tradingSession.create({
+      data: {
+        organisationId: me.orgId,
+        userId: (
+          await prisma.user.findFirstOrThrow({
+            where: { email: emails.at(-1) },
+          })
+        ).id,
+        conversationId: second.conversationId,
+        mode: 'paper',
+        budgetUsd: '10',
+        rules: {},
+        roles: {},
+        roundMinutes: 15,
+        timeZone: 'UTC',
+        endsAt: new Date(Date.now() + 3_600_000),
+        nextRoundAt: new Date(),
+      },
+    });
+    await http()
+      .delete(`${list}/${second.id}`)
+      .auth(me.token, auth)
+      .expect(409);
+    await prisma.tradingSession.update({
+      where: { id: session.id },
+      data: { status: 'ended' },
+    });
+
+    // Ended: deleted with the chat, and off the pins and the order.
+    await http()
+      .delete(`${list}/${second.id}`)
+      .auth(me.token, auth)
+      .expect(204);
+    expect(
+      await prisma.tradingSession.count({ where: { id: session.id } }),
+    ).toBe(0);
+    expect(
+      await prisma.conversation.count({ where: { id: second.conversationId } }),
+    ).toBe(0);
+    const { body: user } = await http().get('/auth/me').auth(me.token, auth);
+    expect(user).toMatchObject({ pinnedChats: [], chatOrder: [first.id] });
+
+    // Someone else's: not found. The last one too, and none is made in its place.
+    const other = await account('team-delete-other');
+    await http()
+      .delete(`/organisations/${other.orgId}/team-chats/${first.id}`)
+      .auth(other.token, auth)
+      .expect(404);
+    await http().delete(`${list}/${first.id}`).auth(me.token, auth).expect(204);
+    const after = await http().get(list).auth(me.token, auth).expect(200);
+    expect(after.body).toEqual([]);
+  });
 });

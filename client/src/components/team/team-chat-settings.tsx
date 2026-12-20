@@ -4,11 +4,12 @@ import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeftIcon } from "lucide-react"
+import { ArrowLeftIcon, Trash2Icon } from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
 import { useWorkspace } from "@/components/agents/use-workspace"
+import { DeleteGroupDialog } from "@/components/team/delete-group"
 import { useTeamChats } from "@/components/team/use-team-chat"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -50,6 +51,7 @@ function SettingsForm({ chat }: { chat: TeamChat | null }) {
   const fade = useAnimation("fade")
   const [name, setName] = React.useState(chat?.name ?? "")
   const [picked, setPicked] = React.useState(() => new Set(chat?.agentIds ?? []))
+  const [deleting, setDeleting] = React.useState(false)
   const back = chat ? `/team/${chat.id}` : "/team"
 
   const save = useMutation(
@@ -184,8 +186,27 @@ function SettingsForm({ chat }: { chat: TeamChat | null }) {
               {chat ? "Save" : "Create group"}
             </Button>
           </div>
+
+          {chat && (
+            <section
+              className="flex flex-wrap items-center gap-3 border-t border-border/60 pt-6"
+              aria-labelledby="team-chat-delete"
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <h2 id="team-chat-delete" className="t-label text-g-1">
+                  Delete group
+                </h2>
+                <p className="t-meta text-g-3">Its messages and past trading sessions go with it. Your agents stay.</p>
+              </div>
+              <Button type="button" variant="destructive" onClick={() => setDeleting(true)}>
+                <Trash2Icon data-icon="inline-start" />
+                Delete group
+              </Button>
+            </section>
+          )}
         </div>
       </form>
+      <DeleteGroupDialog group={deleting ? chat : null} onClose={() => setDeleting(false)} />
     </div>
   )
 }

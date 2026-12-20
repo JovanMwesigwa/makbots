@@ -8,7 +8,7 @@ const organisation = z.object({ organisationId: z.uuid() })
 const base = (organisationId: string) => `/organisations/${organisationId}/team-chats`
 const name = z.string().trim().min(1, "Give the group a name.").max(60, "Keep the name under 60 characters.")
 
-/** The user's group chats with the agents: GET (the first made the first time), POST, PATCH …/team-chats/:id. */
+/** The user's group chats with the agents: GET (the first made the first time), POST, PATCH, DELETE …/team-chats/:id. */
 export const teamChatRouter = createTRPCRouter({
   /** Oldest first; empty when the organisation has no agents. */
   list: protectedProcedure
@@ -34,4 +34,15 @@ export const teamChatRouter = createTRPCRouter({
     .mutation(({ ctx, input: { organisationId, teamChatId, ...body } }) =>
       backend<TeamChat>(`${base(organisationId)}/${teamChatId}`, { method: "PATCH", body, token: ctx.accessToken }),
     ),
+
+  /** Deletes one: its messages and past trading sessions too. Refused while a session runs there. */
+  remove: protectedProcedure
+    .input(organisation.extend({ teamChatId: z.uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      await backend<void>(`${base(input.organisationId)}/${input.teamChatId}`, {
+        method: "DELETE",
+        token: ctx.accessToken,
+      })
+      return { deleted: true as const }
+    }),
 })

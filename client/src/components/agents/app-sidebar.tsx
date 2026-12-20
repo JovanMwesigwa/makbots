@@ -1,6 +1,19 @@
 "use client"
 
 import * as React from "react"
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+  type PointerActivationConstraint,
+} from "@dnd-kit/core"
+import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers"
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
+import { CSS } from "@dnd-kit/utilities"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
@@ -12,8 +25,11 @@ import {
   KeyRoundIcon,
   LayoutGridIcon,
   LogOutIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   PinIcon,
   PinOffIcon,
+  Trash2Icon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   SearchIcon,
@@ -27,6 +43,7 @@ import {
 import { AgentAvatar, AgentAvatarStack } from "@/components/agents/agent-avatar"
 import { membersOf, useTeamChats } from "@/components/team/use-team-chat"
 import { CreateGroupButton } from "@/components/team/create-group-button"
+import { DeleteGroupDialog } from "@/components/team/delete-group"
 import { useTradingSession, WorkingDot } from "@/components/team/use-trading-session"
 import { usePins } from "@/components/agents/use-pins"
 import { StatusDot } from "@/components/agents/status-pill"
@@ -38,7 +55,13 @@ import { SPLIT_MEDIA, chatOfPath, useSplitSide } from "@/components/agents/use-s
 import { teamKey } from "@/lib/team-key"
 import { LogoutButton } from "@/components/settings/logout-button"
 import { Button } from "@/components/ui/button"
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import {
   InputGroup,
   InputGroupAddon,
@@ -147,7 +170,11 @@ function ConversationNav({ pathname }: { pathname: string }) {
   const shown = q ? agents.filter((a) => `${a.name} ${a.role}`.toLowerCase().includes(q)) : agents
   const { chats } = useTeamChats()
   const groups = q ? chats.filter((c) => c.name.toLowerCase().includes(q)) : chats
-  const { pins, toggle } = usePins()
+  const { pins, order, toggle, reorder } = usePins()
+  // The kind of row being dragged: the others can't be dropped on.
+  const [draggingBlock, setDraggingBlock] = React.useState<"pinned" | "rest" | null>(null)
+  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: DRAG_START }))
+  const [deleting, setDeleting] = React.useState<{ id: string; name: string } | null>(null)
 
   // Split view: a chat opened here replaces the focused one; one already open is focused instead.
   const mainId = chatOfPath(pathname)
@@ -165,11 +192,11 @@ function ConversationNav({ pathname }: { pathname: string }) {
     event.preventDefault()
   }
 
-  const rows: { id: string; row: (index: number, pinned: boolean) => React.ReactNode }[] = shown.map((agent) => {
+  const rows: { id: string; row: (index: number, chrome: RowChrome) => React.ReactNode }[] = shown.map((agent) => {
     const href = `/agents/${agent.id}`
     return {
       id: agent.id,
-      row: (index, pinned) => (
+      row: (index, chrome) => (
         <AgentRow
           key={agent.id}
           agent={agent}
@@ -179,8 +206,7 @@ function ConversationNav({ pathname }: { pathname: string }) {
           active={pathname === href || pathname.startsWith(`${href}/`) || agent.id === side}
           onOpen={openChat(agent.id)}
           onWarm={() => warm(agent.id)}
-          pinned={pinned}
-          onTogglePin={() => toggle(agent.id)}
+          chrome={chrome}
         />
       ),
     }
@@ -190,7 +216,7 @@ function ConversationNav({ pathname }: { pathname: string }) {
     const key = teamKey(chat.id)
     rows.push({
       id: chat.id,
-      row: (index, pinned) => (
+      row: (index, chrome) => (
         <TeamRow
           key={chat.id}
           teamChatId={chat.id}
@@ -201,14 +227,60 @@ function ConversationNav({ pathname }: { pathname: string }) {
           activity={activity.get(chat.id)}
           active={pathname === href || pathname.startsWith(`${href}/`) || side === key}
           onOpen={openChat(key)}
-          pinned={pinned}
-          onTogglePin={() => toggle(chat.id)}
+          chrome={{ ...chrome, onDelete: () => setDeleting({ id: chat.id, name: chat.name }) }}
         />
       ),
     })
   }
+  // Pinned first, in the pins' order; then the rest as dragged (ones never dragged after, as they come).
   const pinned = pins.flatMap((id) => rows.find((r) => r.id === id) ?? [])
-  const ordered = [...pinned, ...rows.filter((r) => !pins.includes(r.id))]
+  const place = (id: string) => {
+    const i = order.indexOf(id)
+    return i < 0 ? order.length : i
+  }
+  const rest = rows
+    .map((r, i) => ({ r, i }))
+    .filter(({ r }) => !pins.includes(r.id))
+    .sort((a, b) => place(a.r.id) - place(b.r.id) || a.i - b.i)
+    .map(({ r }) => r)
+  const ordered = [...pinned, ...rest]
+
+  // Rows move among their own kind: the pinned among the pinned, the rest among the rest.
+  // Not while searching: only some rows are showing.
+  const blockOf = (id: string) => (pins.includes(id) ? "pinned" : "rest")
+  const idsOf = (block: "pinned" | "rest") => (block === "pinned" ? pinned : rest).map((r) => r.id)
+  const onDragStart = ({ active }: DragStartEvent) => setDraggingBlock(blockOf(String(active.id)))
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    setDraggingBlock(null)
+    swallowNextClick()
+    if (!over || active.id === over.id) return
+    const id = String(active.id)
+    const block = blockOf(id)
+    if (blockOf(String(over.id)) !== block) return
+    const ids = idsOf(block)
+    reorder(block, arrayMove(ids, ids.indexOf(id), ids.indexOf(String(over.id))))
+  }
+  const moveBy = (id: string, step: -1 | 1) => {
+    const ids = idsOf(blockOf(id))
+    const at = ids.indexOf(id)
+    const to = at + step
+    if (to < 0 || to >= ids.length) return
+    ;[ids[at], ids[to]] = [ids[to], ids[at]]
+    reorder(blockOf(id), ids)
+  }
+  const chromeOf = (id: string): RowChrome => {
+    const ids = idsOf(blockOf(id))
+    const at = ids.indexOf(id)
+    const canDrag = !q
+    return {
+      pinned: pins.includes(id),
+      onTogglePin: () => toggle(id),
+      onMoveUp: canDrag && at > 0 ? () => moveBy(id, -1) : undefined,
+      onMoveDown: canDrag && at < ids.length - 1 ? () => moveBy(id, 1) : undefined,
+      // Not while searching; and while another kind is dragged, these stay put.
+      sort: { id, disabled: !canDrag || (draggingBlock !== null && draggingBlock !== blockOf(id)) },
+    }
+  }
 
   return (
     <>
@@ -230,17 +302,32 @@ function ConversationNav({ pathname }: { pathname: string }) {
       <SidebarContent>
         <SidebarGroup className="px-2">
           <SidebarGroupContent>
-            <SidebarMenu className="gap-1">
-              {ordered.map((r, index) => r.row(index, pins.includes(r.id)))}
-              {ordered.length === 0 && (
-                <li className="px-3 py-6 text-center t-meta text-g-3">
-                  {agents.length === 0 ? "No agents yet." : `Nothing matches “${query}”.`}
-                </li>
-              )}
-            </SidebarMenu>
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+              onDragStart={onDragStart}
+              onDragEnd={onDragEnd}
+              onDragCancel={() => setDraggingBlock(null)}
+            >
+              <SidebarMenu className="gap-1">
+                <SortableContext items={pinned.map((r) => r.id)} strategy={verticalListSortingStrategy}>
+                  {pinned.map((r, index) => r.row(index, chromeOf(r.id)))}
+                </SortableContext>
+                <SortableContext items={rest.map((r) => r.id)} strategy={verticalListSortingStrategy}>
+                  {rest.map((r, index) => r.row(pinned.length + index, chromeOf(r.id)))}
+                </SortableContext>
+                {ordered.length === 0 && (
+                  <li className="px-3 py-6 text-center t-meta text-g-3">
+                    {agents.length === 0 ? "No agents yet." : `Nothing matches “${query}”.`}
+                  </li>
+                )}
+              </SidebarMenu>
+            </DndContext>
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
+      <DeleteGroupDialog group={deleting} onClose={() => setDeleting(null)} />
     </>
   )
 }
@@ -475,8 +562,7 @@ function TeamRow({
   activity,
   active,
   onOpen,
-  pinned,
-  onTogglePin,
+  chrome,
 }: {
   teamChatId: string
   name: string
@@ -487,9 +573,9 @@ function TeamRow({
   active: boolean
   /** Before the link opens it: may open it in split view instead. */
   onOpen?: (event: React.MouseEvent) => void
-  pinned: boolean
-  onTogglePin: () => void
+  chrome: RowChrome
 }) {
+  const pinned = chrome.pinned
   const motion = useAnimation(["rise", "highlight", "press"], { index })
   // A trading session running there: the agents are at work even when no one is answering.
   const session = useTradingSession(teamChatId)
@@ -500,7 +586,7 @@ function TeamRow({
   // Nothing has happened yet: who's in it.
   const quiet = !activity || (activity.status === "ready" && !activity.detail)
   return (
-    <PinnableItem pinned={pinned} onTogglePin={onTogglePin}>
+    <PinnableItem chrome={chrome}>
       <SidebarMenuButton
         size="lg"
         data-conversation
@@ -564,24 +650,80 @@ function PinMark() {
   return <PinIcon aria-label="Pinned" className="size-3! shrink-0 rotate-45 text-g-4" />
 }
 
-/**
- * A chat row that can be pinned: a pin button on hover (desktop), and
- * Pin / Unpin on right-click or a long press (touch).
- */
-function PinnableItem({
-  pinned,
-  onTogglePin,
-  children,
-}: {
+/** What a chat row can do besides open: pin, move (dragged, or from its menu), be deleted (a group). */
+type RowChrome = {
   pinned: boolean
   onTogglePin: () => void
-  children: React.ReactNode
-}) {
+  /** Missing at the top or bottom of its kind, and while searching. */
+  onMoveUp?: () => void
+  onMoveDown?: () => void
+  /** A group chat's. */
+  onDelete?: () => void
+  /** Dragged to move it (disabled while searching). */
+  sort: {
+    id: string
+    disabled: boolean
+  }
+}
+
+/** A drag ends with a click on the row it dropped: that click mustn't open it. */
+function swallowNextClick() {
+  const swallow = (event: MouseEvent) => {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  window.addEventListener("click", swallow, { capture: true, once: true })
+  // No click came (dropped off the row): the next real one goes through.
+  setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 100)
+}
+
+/** A drag starts once the pointer has moved a little: a click still opens the chat. */
+const DRAG_START: PointerActivationConstraint = { distance: 6 }
+
+/**
+ * Drags with a mouse or pen only: on touch, a long press opens the row's menu
+ * (Move up / Move down) and a swipe scrolls the list.
+ */
+class MouseSensor extends PointerSensor {
+  static activators = [
+    {
+      eventName: "onPointerDown" as const,
+      handler: ({ nativeEvent: event }: React.PointerEvent) =>
+        event.pointerType !== "touch" && event.isPrimary && event.button === 0,
+    },
+  ]
+}
+
+/**
+ * A chat row: dragged to move it (among the pinned, or among the rest), a
+ * pin button on hover (desktop), and Pin / Move / Delete on right-click or a
+ * long press (touch).
+ */
+function PinnableItem({ chrome, children }: { chrome: RowChrome; children: React.ReactNode }) {
+  const { pinned, onTogglePin, sort } = chrome
   const label = pinned ? "Unpin chat" : "Pin chat"
   const Icon = pinned ? PinOffIcon : PinIcon
+  const { setNodeRef, listeners, transform, transition, isDragging: lifted } = useSortable({
+    id: sort.id,
+    disabled: sort.disabled,
+  })
   return (
     <ContextMenu>
-      <ContextMenuTrigger render={<SidebarMenuItem />}>
+      <ContextMenuTrigger
+        render={
+          <SidebarMenuItem
+            ref={setNodeRef}
+            {...listeners}
+            // The link's own drag (its address) would fight the row's.
+            onDragStart={(event) => event.preventDefault()}
+            style={{ transform: CSS.Translate.toString(transform), transition }}
+            className={cn(
+              lifted &&
+                "z-20 cursor-grabbing rounded-lg bg-sidebar shadow-lg ring-1 ring-border/60 [&_[data-conversation]]:scale-[1.02] [&_[data-conversation]]:transition-transform",
+            )}
+          />
+        }
+      >
         {children}
         <Tooltip>
           <TooltipTrigger
@@ -604,6 +746,23 @@ function PinnableItem({
           <Icon />
           {label}
         </ContextMenuItem>
+        <ContextMenuItem disabled={!chrome.onMoveUp} onClick={chrome.onMoveUp}>
+          <ArrowUpIcon />
+          Move up
+        </ContextMenuItem>
+        <ContextMenuItem disabled={!chrome.onMoveDown} onClick={chrome.onMoveDown}>
+          <ArrowDownIcon />
+          Move down
+        </ContextMenuItem>
+        {chrome.onDelete && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" onClick={chrome.onDelete}>
+              <Trash2Icon />
+              Delete group
+            </ContextMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   )
@@ -621,8 +780,7 @@ function AgentRow({
   active,
   onOpen,
   onWarm,
-  pinned,
-  onTogglePin,
+  chrome,
 }: {
   agent: Agent
   activity?: AgentActivity
@@ -633,13 +791,13 @@ function AgentRow({
   onOpen?: (event: React.MouseEvent) => void
   /** Pointed at or focused: load its chat ahead of the click. */
   onWarm?: () => void
-  pinned: boolean
-  onTogglePin: () => void
+  chrome: RowChrome
 }) {
+  const pinned = chrome.pinned
   const motion = useAnimation(["rise", "highlight", "press", "avatar-hop"], { index })
   const time = timeOf(activity?.at ?? null)
   return (
-    <PinnableItem pinned={pinned} onTogglePin={onTogglePin}>
+    <PinnableItem chrome={chrome}>
       <SidebarMenuButton
         size="lg"
         data-conversation
