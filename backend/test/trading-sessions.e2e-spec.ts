@@ -807,6 +807,25 @@ describe('Trading sessions (e2e)', () => {
     expect((await wakes(me.conversationId)).at(-1)).toMatch(
       /^\*\*Check-in\*\* · quiet for 10 minutes/,
     );
+
+    // No scout in this crew: the session's own ETH on the move still wakes the analyst.
+    app.get(MarketTape).remember({
+      at: Date.now() - 16 * 60_000,
+      prices: new Map([['ETH', 4000]]),
+    });
+    answers = ['ETH is running: a pullback to $4,100 would be the entry.'];
+    await prisma.tradingSession.update({
+      where: { id },
+      data: {
+        scoutedAt: new Date(Date.now() - 3 * 60_000),
+        nextRoundAt: new Date(Date.now() + 60 * 60_000),
+      },
+    });
+    await sessions.tick(id);
+    await settled();
+    expect((await wakes(me.conversationId)).at(-1)).toBe(
+      '**On the move** · ETH is up 3.0% in 15 minutes.\n@koko: a setup now (with the move, or against it), or move a watch closer?',
+    );
   });
 
   it('lets a scout pick the markets when the user leaves them open, and keeps trades to them', async () => {

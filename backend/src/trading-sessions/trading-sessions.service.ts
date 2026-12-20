@@ -1546,9 +1546,10 @@ export class TradingSessionsService {
   }
 
   /**
-   * The scout's lookout, every few minutes: the liquid markets outside the
-   * session that have just turned notable (a big day's move, crowded
-   * funding) wake the scout, each at most every few hours. The first scan
+   * The lookout, every few minutes: the liquid markets outside the session
+   * that have just turned notable (a big day's move, crowded funding) wake
+   * the scout, each at most every few hours; the session's own markets on
+   * the move wake the analyst (with or without a scout). The first scan
    * only notes what's notable already: the scout picks from that at the
    * first check-in.
    */
@@ -1557,7 +1558,6 @@ export class TradingSessionsService {
     members: Awaited<ReturnType<TradingSessionsService['members']>>,
   ) {
     const scouts = members.filter((m) => m.role === 'scout');
-    if (!scouts.length) return;
     const now = Date.now();
     if (session.scoutedAt && now - session.scoutedAt.getTime() < SPOT_EVERY_MS)
       return;
@@ -1606,7 +1606,8 @@ export class TradingSessionsService {
           .filter((s) => !outsideNow.some(([m]) => m === s.market))
           .map((s) => ({ market: s.market, why: s.why })),
       ].slice(0, SPOTS_PER_WAKE);
-    const told = first ? [] : pick(outside, fresh);
+    // Markets outside the session are the scout's: with none, no one's told.
+    const told = first || !scouts.length ? [] : pick(outside, fresh);
     const insideTold = first ? [] : inside.slice(0, SPOTS_PER_WAKE);
     const spotted = {
       // A day's notable: kept while still notable, or for a while after.
