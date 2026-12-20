@@ -482,7 +482,7 @@ function SessionActions({
           ) : (
             <Button size="sm" disabled={busy} onClick={onNew}>
               <PlayIcon data-icon="inline-start" />
-              New session
+              Start New Trade
             </Button>
           )}
           <Button
@@ -493,7 +493,7 @@ function SessionActions({
             onClick={() => setAsking("delete")}
           >
             <Trash2Icon data-icon="inline-start" />
-            Delete session
+            Delete Trade Session
           </Button>
         </div>
       )}
@@ -501,7 +501,7 @@ function SessionActions({
       <AlertDialog open={asking !== null} onOpenChange={(open) => !open && !busy && setAsking(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{asking === "delete" ? "Delete this session?" : "Stop this session?"}</AlertDialogTitle>
+            <AlertDialogTitle>{asking === "delete" ? "Delete this trade session?" : "Stop this session?"}</AlertDialogTitle>
             <AlertDialogDescription>
               {asking === "delete"
                 ? `Its trades and results, and everything the team said in the chat while it ran, are deleted.${
@@ -531,7 +531,7 @@ function SessionActions({
               ) : (
                 <Trash2Icon data-icon="inline-start" />
               )}
-              {asking === "delete" ? "Delete session" : "Stop session"}
+              {asking === "delete" ? "Delete Trade Session" : "Stop session"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
