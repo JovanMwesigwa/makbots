@@ -1,6 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { PerpsStrategy } from '../../generated/prisma/client.js';
-import { inngest } from '../../inngest/client.js';
+import { TimersService } from '../../timers/timers.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { TradeOrdersService } from '../../trading/trade-orders.service.js';
 import { ToolInputError } from '../integration-tools.js';
@@ -21,7 +21,8 @@ import {
 } from './perps-strategy.js';
 import { PerpsWatcher } from './perps-watch.js';
 
-export const PERPS_STRATEGIES = 'perps/strategies';
+/** A user's next strategies check, on the heartbeat (PerpsStrategiesTimers). */
+export const PERPS_STRATEGIES = 'perps-strategies';
 
 /** How often a user's strategies are checked against the price. */
 export const STRATEGY_TICK_MS = 15_000;
@@ -124,17 +125,16 @@ export function strategyWords(s: StrategyApproval['strategy']): string[] {
 }
 
 /**
- * Hands strategy checks to Inngest (`perps-strategies`): each check plans
- * the next while the user has live strategies. Tests replace it.
+ * Plans a user's next strategies check (PerpsStrategiesTimers runs it, and
+ * each check plans the next while they have live strategies). Tests
+ * replace it.
  */
 @Injectable()
 export class PerpsStrategyQueue {
+  constructor(private readonly timers: TimersService) {}
+
   async plan(check: StrategyCheck): Promise<void> {
-    await inngest.send({
-      id: `perps-strategies-${check.userId}-${check.at}`,
-      name: PERPS_STRATEGIES,
-      data: check,
-    });
+    await this.timers.plan(PERPS_STRATEGIES, check.userId, check.at);
   }
 }
 
@@ -789,33 +789,10 @@ function view(row: PerpsStrategy) {
   };
 }
 
-/** The Inngest function (served at /api/inngest): sleeps until due, checks, plans the next. */
+/** Each user's strategies checks, on the heartbeat (TimersService): a check says when the next is due. */
 @Injectable()
-export class PerpsStrategiesFunction {
-  readonly fn;
-
-  constructor(strategies: PerpsStrategies, queue: PerpsStrategyQueue) {
-    this.fn = inngest.createFunction(
-      {
-        id: 'perps-strategies',
-        name: 'Perps strategies check',
-        triggers: [{ event: PERPS_STRATEGIES }],
-        // One chain per user: planning twice makes one run.
-        concurrency: { key: 'event.data.userId', limit: 1 },
-        retries: 1,
-      },
-      async ({ event, step }) => {
-        const due = event.data as StrategyCheck;
-        await step.sleepUntil('wait-until-due', due.at);
-        const next = await step.run('check', () =>
-          strategies.check(due.userId),
-        );
-        if (next)
-          await step.run('plan-next', () =>
-            queue.plan({ userId: due.userId, at: next }),
-          );
-        return { next };
-      },
-    );
+export class PerpsStrategiesTimers {
+  constructor(timers: TimersService, strategies: PerpsStrategies) {
+    timers.register(PERPS_STRATEGIES, (userId) => strategies.check(userId));
   }
 }

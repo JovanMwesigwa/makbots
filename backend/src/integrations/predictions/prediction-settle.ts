@@ -1,12 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { inngest } from '../../inngest/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { TimersService } from '../../timers/timers.service.js';
 import { PredictionLive } from './prediction-live.js';
 import {
   nextSettle,
   PREDICTION_SETTLE,
-  PredictionSettleQueue,
-  type SettleCheck,
 } from './prediction-settle-queue.js';
 import { PredictionVenues } from './prediction-venues.js';
 import { Predictions } from './predictions.service.js';
@@ -80,58 +78,25 @@ export class PredictionSettler {
 }
 
 /**
- * The Inngest functions (served at /api/inngest). `fn`: each user's chain,
- * which sleeps until due, settles their decided paper and live positions,
- * and plans the next check while any are still open. `sweep`: every 15
- * minutes, settles everyone with an open bet, so a chain that broke (an
- * event sent before the function was synced, a failed plan) can't leave
- * bets open after their market is decided.
+ * Each user's settle checks, on the heartbeat (TimersService): a check
+ * settles their decided paper and live positions and says when the next is
+ * due while any are still open. And a sweep every 15 minutes that settles
+ * everyone with an open bet, so a lost timer can't leave bets open after
+ * their market is decided.
  */
 @Injectable()
-export class PredictionSettleFunction {
-  readonly fn;
-  readonly sweep;
+export class PredictionSettleTimers {
+  private readonly logger = new Logger(PredictionSettleTimers.name);
 
-  constructor(settler: PredictionSettler, queue: PredictionSettleQueue) {
-    this.fn = inngest.createFunction(
-      {
-        id: 'prediction-settle',
-        name: 'Prediction markets settle',
-        triggers: [{ event: PREDICTION_SETTLE }],
-        // One chain per user: planning twice makes one run.
-        concurrency: { key: 'event.data.userId', limit: 1 },
-        retries: 1,
-      },
-      async ({ event, step }) => {
-        const due = event.data as SettleCheck;
-        await step.sleepUntil('wait-until-due', new Date(due.at));
-        const next = await step.run('settle', () => settler.settle(due.userId));
-        if (next)
-          await step.run('plan-next', () =>
-            queue.plan({ userId: due.userId, at: next }),
+  constructor(timers: TimersService, settler: PredictionSettler) {
+    timers.register(PREDICTION_SETTLE, (userId) => settler.settle(userId));
+    timers.every('prediction-settle-sweep', 15 * 60_000, async () => {
+      for (const userId of await settler.usersWithOpenBets())
+        await settler
+          .settle(userId)
+          .catch((error: unknown) =>
+            this.logger.warn(`Settling ${userId} failed: ${String(error)}`),
           );
-        return { next };
-      },
-    );
-
-    this.sweep = inngest.createFunction(
-      {
-        id: 'prediction-settle-sweep',
-        name: 'Prediction markets settle sweep',
-        triggers: [{ cron: '*/15 * * * *' }],
-        concurrency: { limit: 1 },
-        retries: 1,
-      },
-      async ({ step }) => {
-        const users = await step.run('users', () =>
-          settler.usersWithOpenBets(),
-        );
-        for (const userId of users)
-          await step.run(`settle-${userId}`, () =>
-            settler.settle(userId).then(() => null),
-          );
-        return { users: users.length };
-      },
-    );
+    });
   }
 }

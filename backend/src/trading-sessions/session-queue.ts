@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { inngest } from '../inngest/client.js';
+import { TimersService } from '../timers/timers.service.js';
 
-export const SESSION_TICK = 'trading-session/tick';
+/** A running session's next check, on the heartbeat (TradingSessionTimers). */
+export const SESSION_TIMER = 'trading-session';
 
 /** How often a running session is checked: stops, its loss limit, its end, its rounds. */
 export const SESSION_TICK_MS = 15_000;
@@ -19,16 +20,14 @@ export const nextSessionTick = (now = Date.now(), every = SESSION_TICK_MS) =>
   new Date((Math.floor(now / every) + 1) * every).toISOString();
 
 /**
- * Hands a session's checks to Inngest (`trading-session-tick`): each check
- * plans the next while the session runs. Tests replace it.
+ * Plans a session's next check (TradingSessionTimers runs it, and each check
+ * plans the next while the session runs). Tests replace it.
  */
 @Injectable()
 export class SessionQueue {
+  constructor(private readonly timers: TimersService) {}
+
   async plan(tick: SessionTick): Promise<void> {
-    await inngest.send({
-      id: `trading-session-${tick.sessionId}-${tick.at}`,
-      name: SESSION_TICK,
-      data: tick,
-    });
+    await this.timers.plan(SESSION_TIMER, tick.sessionId, tick.at);
   }
 }

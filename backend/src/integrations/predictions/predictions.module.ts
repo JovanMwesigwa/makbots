@@ -12,7 +12,7 @@ import { PredictionCardBets } from './prediction-card-bets.js';
 import { PredictionCompare } from './prediction-compare.js';
 import { PredictionLive } from './prediction-live.js';
 import {
-  PredictionSettleFunction,
+  PredictionSettleTimers,
   PredictionSettler,
 } from './prediction-settle.js';
 import { PredictionSettleQueue } from './prediction-settle-queue.js';
@@ -50,11 +50,11 @@ import { PredictionTools } from './predictions.tools.js';
     PredictionCompare,
     PredictionLive,
     PredictionSettler,
-    PredictionSettleFunction,
+    PredictionSettleTimers,
     PredictionTools,
     PredictionActions,
     PredictionCardBets,
   ],
-  exports: [PredictionSettleFunction, PredictionVenues],
+  exports: [PredictionSettleTimers, PredictionVenues],
 })
 export class PredictionsModule {}

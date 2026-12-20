@@ -14,9 +14,18 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "API", "class_name": "Api" }]
+    "bindings": [
+      { "name": "API", "class_name": "Api" },
+      // Runs the API's timers every 15 s (see src/index.ts).
+      { "name": "HEARTBEAT", "class_name": "Heartbeat" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Api"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Api"] },
+    { "tag": "v2", "new_sqlite_classes": ["Heartbeat"] }
+  ],
+  // Every minute: makes sure the heartbeat's alarm is set.
+  "triggers": { "crons": ["* * * * *"] },
   // This Worker's version id, passed to the API as DEPLOY_VERSION (see src/index.ts).
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {

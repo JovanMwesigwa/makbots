@@ -1,10 +1,15 @@
 import { Container, getContainer } from "@cloudflare/containers"
+import { DurableObject } from "cloudflare:workers"
 
 /**
  * The makbots API (../backend, its Dockerfile) on Cloudflare Containers: one
  * instance, which every request to this Worker goes to. It sleeps after a
  * quiet while and the next request wakes it (migrations, then the server: a
  * cold start of several seconds).
+ *
+ * The Heartbeat below runs the API's timers (trading-session checks,
+ * position watches, order checks, sweeps) every 15 s, in place of Inngest
+ * crons and chains that counted against its monthly allowance.
  */
 
 /** The API's settings, from this Worker's secrets and vars (`wrangler secret put …`). */
@@ -42,6 +47,10 @@ const SETTINGS = [
 type Settings = Partial<Record<(typeof SETTINGS)[number], string>>
 
 const PORT = 3000
+/** How often the API's timers run (the backend's HEARTBEAT_MS). */
+const HEARTBEAT_MS = 15_000
+/** The API's routes only this Worker may call (the heartbeat). */
+const INTERNAL = "/internal/"
 /** Storage key: the fingerprint of the settings the running container started with. */
 const STARTED_WITH = "startedWith"
 
@@ -64,6 +73,8 @@ export class Api extends Container {
       // Changes with every deploy, so a container still on the last image is
       // restarted (see refresh), and /version tells the deploy when it's live.
       DEPLOY_VERSION: env.CF_VERSION_METADATA.id,
+      // The Heartbeat below runs the timers: the API mustn't run its own.
+      TIMERS_HEARTBEAT: "external",
     }
   }
 
@@ -92,13 +103,68 @@ export class Api extends Container {
   }
 }
 
+/** The API, awake and on the current settings. */
+async function awakeApi(env: Env) {
+  const api = getContainer(env.API, "api")
+  // Never in the way of a request: an older instance (mid-update) hasn't got it.
+  await api.refresh().catch((error: unknown) => console.warn(`Settings check skipped: ${String(error)}`))
+  // Waking up runs the migrations first: give it longer than the default.
+  await api.startAndWaitForPorts({ ports: PORT, cancellationOptions: { portReadyTimeoutMS: 90_000 } })
+  return api
+}
+
+/**
+ * Proof a heartbeat came from here: an HMAC of a fixed label with
+ * JWT_SECRET, as the API checks it (backend src/timers/heartbeat-signature.ts).
+ */
+async function heartbeatSignature(secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("makbots-heartbeat"))
+  return [...new Uint8Array(signature)].map((b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+/**
+ * The API's timers, every 15 s: one alarm that sets the next before it calls
+ * the API (POST /internal/heartbeat), so a slow or failed call never stops
+ * it. The cron below makes sure it's set (after a deploy, or if it stopped).
+ */
+export class Heartbeat extends DurableObject<Env> {
+  /** Sets the alarm if it isn't. */
+  async start(): Promise<void> {
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now())
+  }
+
+  override async alarm(): Promise<void> {
+    await this.ctx.storage.setAlarm(Date.now() + HEARTBEAT_MS)
+    const secret = (this.env as unknown as Settings).JWT_SECRET
+    if (!secret) return console.warn("No JWT_SECRET: the heartbeat can't sign.")
+    try {
+      const api = await awakeApi(this.env)
+      const response = await api.fetch(
+        new Request(`http://api${INTERNAL}heartbeat`, {
+          method: "POST",
+          headers: { "x-makbots-heartbeat": await heartbeatSignature(secret) },
+        }),
+      )
+      if (!response.ok) console.warn(`Heartbeat: the API answered ${response.status}.`)
+    } catch (error) {
+      console.warn(`Heartbeat failed: ${String(error)}`)
+    }
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const api = getContainer(env.API, "api")
-    // Never in the way of a request: an older instance (mid-update) hasn't got it.
-    await api.refresh().catch((error: unknown) => console.warn(`Settings check skipped: ${String(error)}`))
-    // Waking up runs the migrations first: give it longer than the default.
-    await api.startAndWaitForPorts({ ports: PORT, cancellationOptions: { portReadyTimeoutMS: 90_000 } })
+    // The heartbeat's routes are for this Worker only (any case or doubled
+    // slashes too: the API's router ignores both).
+    const path = new URL(request.url).pathname.toLowerCase().replace(/\/{2,}/g, "/")
+    if (path.startsWith(INTERNAL)) return new Response("Not found", { status: 404 })
+    const api = await awakeApi(env)
     return api.fetch(request)
+  },
+
+  /** Every minute: the heartbeat's alarm is set. */
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await env.HEARTBEAT.getByName("main").start()
   },
 } satisfies ExportedHandler<Env>
