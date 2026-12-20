@@ -24,6 +24,7 @@ import { PlaybookBuilder } from "@/components/apps/playbook-builder"
 import { DescribePlaybookDialog } from "@/components/apps/playbook-describe"
 import { DeliveryFields, deliveryOf, deliveryWords } from "@/components/apps/playbook-delivery"
 import { EditPlaybookDialog } from "@/components/apps/playbook-edit"
+import { TradingStrategiesSection } from "@/components/apps/trading-strategies-section"
 import {
   everyWords,
   FieldControl,
@@ -68,6 +69,7 @@ import { useTRPC } from "@/trpc/client"
 
 const CATEGORIES = [
   { id: "all", label: "All" },
+  { id: "strategies", label: "Strategies" },
   { id: "trade", label: "Trade" },
   { id: "invest", label: "Invest" },
   { id: "protect", label: "Protect" },
@@ -166,7 +168,9 @@ export function PlaybooksCenter({ query }: { query: string }) {
             onValueChange={setCategory}
           />
         </nav>
-        {catalog.isPending ? (
+        {category === "strategies" ? (
+          <TradingStrategiesSection query={query} />
+        ) : catalog.isPending ? (
           <div className="glass-card flex flex-col gap-1 rounded-(--g-r-2xl) border border-border p-2 shadow-xs">
             {[0, 1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-16 rounded-(--g-r-xl)" />

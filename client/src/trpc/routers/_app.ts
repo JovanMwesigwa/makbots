@@ -18,6 +18,7 @@ import { teamChatRouter } from "@/trpc/routers/team-chat"
 import { slackRouter } from "@/trpc/routers/slack"
 import { telegramRouter } from "@/trpc/routers/telegram"
 import { tradingSessionsRouter } from "@/trpc/routers/trading-sessions"
+import { tradingStrategiesRouter } from "@/trpc/routers/trading-strategies"
 import { settingsRouter } from "@/trpc/routers/settings"
 import { workspaceRouter } from "@/trpc/routers/workspace"
 
@@ -46,6 +47,7 @@ export const appRouter = createTRPCRouter({
   telegram: telegramRouter,
   teamChat: teamChatRouter,
   tradingSessions: tradingSessionsRouter,
+  tradingStrategies: tradingStrategiesRouter,
   system: createTRPCRouter({
     /** Is the NestJS API reachable? GET / on the backend. */
     health: baseProcedure.query(async () => {
