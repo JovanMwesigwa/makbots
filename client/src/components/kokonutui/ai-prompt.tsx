@@ -895,7 +895,13 @@ export function AIPrompt({
 
   const pick = (picked: PromptCommand) => {
     if (mentioning) pickMention(picked)
-    else if (choosingOption && optionAt) write(`${optionAt.prefix}${picked.label} `)
+    else if (choosingOption && optionAt) {
+      // An option done here ("/strategies momentum-rotation"): nothing is written.
+      if (picked.run) {
+        picked.run()
+        write("")
+      } else write(`${optionAt.prefix}${picked.label} `)
+    }
     else if (picked.run) {
       picked.run()
       write("")
@@ -925,9 +931,13 @@ export function AIPrompt({
     abortRef.current = controller
     const text = value.trim()
     const sentCommand = commandOf(commands, text)
-    // A command of the app's own ("/orders") does its thing here; nothing is sent.
-    if (sentCommand?.run && attachments.length === 0) {
-      sentCommand.run()
+    // A command of the app's own ("/orders"), or its option ("/strategies trend-gap"), does its thing here; nothing is sent.
+    const typedOption = sentCommand?.options?.find(
+      (o) => o.run && text.slice(sentCommand.label.length + 1).trim().toLowerCase() === o.label.toLowerCase(),
+    )
+    const runs = typedOption?.run ?? sentCommand?.run
+    if (runs && attachments.length === 0) {
+      runs()
       write("")
       return
     }

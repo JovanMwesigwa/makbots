@@ -116,7 +116,7 @@ import {
   type HandoffStatus,
 } from "@/components/kokonutui/ai-handoff";
 import { AILoadingState } from "@/components/kokonutui/ai-loading";
-import { AIPrompt } from "@/components/kokonutui/ai-prompt";
+import { AIPrompt, type PromptCommand } from "@/components/kokonutui/ai-prompt";
 import {
   AIToolApproval,
   type ToolApprovalCall,
@@ -201,6 +201,7 @@ export function ChatView({
   onReplyFinished,
   group,
   slashActions,
+  groupCommands,
   follow,
   footer,
   placeholder,
@@ -228,6 +229,8 @@ export function ChatView({
   group?: { name: string; members: Agent[]; href?: string };
   /** What the "/" shortcuts that open something here do (a chat with one agent). */
   slashActions?: SlashActions;
+  /** A team chat's own "/" shortcuts (e.g. /strategies). */
+  groupCommands?: PromptCommand[];
   /** Others write here on their own now (a trading session): keep reading the thread. */
   follow?: boolean;
   /** Under the thread while no reply is being written (a trading session at work). */
@@ -388,6 +391,7 @@ export function ChatView({
           onStop={chat.stop}
           group={group}
           slashActions={slashActions}
+          groupCommands={groupCommands}
           placeholder={placeholder}
         />
       </div>
@@ -1679,6 +1683,7 @@ function Composer({
   onStop,
   group,
   slashActions,
+  groupCommands,
   placeholder,
 }: {
   organisationId: string;
@@ -1694,6 +1699,8 @@ function Composer({
   group?: { name: string; members: Agent[] };
   /** What the "/" shortcuts that stay in the app do. Without them, no "/" menu (team chats). */
   slashActions?: SlashActions;
+  /** A team chat's "/" shortcuts, in place of an agent's. */
+  groupCommands?: PromptCommand[];
   /** The hint while it's free to type in, in place of the usual one. */
   placeholder?: string;
 }) {
@@ -1711,10 +1718,10 @@ function Composer({
     () => (allMarkets.data ? marketCommandOptions(allMarkets.data.markets) : undefined),
     [allMarkets.data],
   );
-  // A chat with one agent: "/" offers its shortcuts.
+  // A chat with one agent: "/" offers its shortcuts; a team chat, its own.
   const commands = React.useMemo(
-    () => (slashActions && !group ? slashCommands(slashActions, marketOptions) : []),
-    [slashActions, group, marketOptions],
+    () => (group ? (groupCommands ?? []) : slashActions ? slashCommands(slashActions, marketOptions) : []),
+    [slashActions, group, groupCommands, marketOptions],
   );
   // Who's being talked to: the agent, or the whole team.
   const name = group ? group.name : displayName(agentName);

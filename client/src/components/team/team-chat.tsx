@@ -1,19 +1,22 @@
 "use client"
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ChartCandlestickIcon, ChevronRightIcon } from "lucide-react"
+import * as React from "react"
+import { ChartCandlestickIcon, ChevronRightIcon, SparklesIcon } from "lucide-react"
 
 import { ConversationHeader } from "@/components/agents/agent-chat"
 import { AgentAvatarStack } from "@/components/agents/agent-avatar"
 import { ChatView } from "@/components/agents/chat-view"
 import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
+import type { PromptCommand } from "@/components/kokonutui/ai-prompt"
 import { CloseSplitButton, SplitButton } from "@/components/agents/split-controls"
 import { Button } from "@/components/ui/button"
 import { effectiveModel, useWorkspace } from "@/components/agents/use-workspace"
+import { strategyLine, useTradingStrategies } from "@/components/team/trading-strategies"
 import { useTeamChat } from "@/components/team/use-team-chat"
 import { SessionWorking, useTradingSession, WorkingDot } from "@/components/team/use-trading-session"
 import { useAnimation } from "@/hooks/use-animation"
-import type { TradingSession } from "@/lib/api/types"
+import type { TradingSession, TradingStrategy } from "@/lib/api/types"
 import { teamKey } from "@/lib/team-key"
 import { cn } from "@/lib/utils"
 import { usePanel, useSessionStore } from "@/stores/session-store"
@@ -44,6 +47,17 @@ export function TeamChat({
   const panel = usePanel(key, pane, side || splitting)
   const setPanel = useSessionStore((s) => s.setPanel)
   const { session, running: trading } = useTradingSession(teamChatId, !!chat)
+  const strategies = useTradingStrategies()
+  const requestStrategy = useSessionStore((s) => s.requestStrategy)
+  // "/strategies": pick one, and the session form opens beside the chat, filled in with it.
+  const commands = React.useMemo(
+    () =>
+      strategyCommands(strategies.data ?? [], (strategy) => {
+        requestStrategy({ teamChatId, strategyId: strategy.id })
+        setPanel(key, pane, "trading")
+      }),
+    [strategies.data, requestStrategy, setPanel, teamChatId, key, pane],
+  )
 
   const conversation = useQuery({
     ...trpc.conversations.get.queryOptions({
@@ -122,6 +136,7 @@ export function TeamChat({
           agentRole={lead.role}
           model={effectiveModel(lead, workspace)}
           group={{ name: chat.name, members, href: `/team/${chat.id}` }}
+          groupCommands={commands}
           follow={trading}
           footer={trading && session ? <SessionWorking session={session} /> : undefined}
           placeholder={trading && session ? steerHint(session) : undefined}
@@ -130,6 +145,39 @@ export function TeamChat({
       )}
     </div>
   )
+}
+
+/** A group chat's "/" menu: /strategies, with each strategy (from Playbooks) as its options. */
+function strategyCommands(strategies: TradingStrategy[], start: (strategy: TradingStrategy) => void): PromptCommand[] {
+  if (!strategies.length) return []
+  const taken = new Set<string>()
+  // What's typed for each: its name as a word ("momentum-rotation"), told apart if two share it.
+  const labelOf = (s: TradingStrategy) => {
+    const base = s.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "strategy"
+    let label = base
+    for (let n = 2; taken.has(label); n++) label = `${base}-${n}`
+    taken.add(label)
+    return label
+  }
+  const ordered = [...strategies.filter((s) => s.own), ...strategies.filter((s) => !s.own)]
+  return [
+    {
+      id: "strategies",
+      label: "strategies",
+      description: "Start a trade from a strategy",
+      icon: <SparklesIcon />,
+      group: "Trading",
+      options: ordered.map((s) => ({
+        id: s.id,
+        label: labelOf(s),
+        title: s.name,
+        description: `${s.own ? "Yours" : s.style} · ${strategyLine(s)}`,
+        icon: s.own ? <SparklesIcon /> : <ChartCandlestickIcon />,
+        keywords: [s.style, ...s.rules.markets],
+        run: () => start(s),
+      })),
+    },
+  ]
 }
 
 /** The composer's hint while a session runs: the user can steer it, e.g. "@boki close ETH". */
