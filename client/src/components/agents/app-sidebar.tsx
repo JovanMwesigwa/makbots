@@ -538,7 +538,8 @@ function TeamRow({
                 <ActivityLine activity={activity} role={who} />
               )}
             </span>
-            {!!activity?.unread && <UnreadCount count={activity.unread} />}
+            {/* The open chat is being read: no badge on it, even before the server says so. */}
+            {!!activity?.unread && !active && <UnreadCount count={activity.unread} />}
           </span>
         </span>
       </SidebarMenuButton>
@@ -669,7 +670,8 @@ function AgentRow({
             <span className="min-w-0 flex-1">
               <ActivityLine activity={activity} role={agent.role} />
             </span>
-            {!!activity?.unread && <UnreadCount count={activity.unread} />}
+            {/* The open chat is being read: no badge on it, even before the server says so. */}
+            {!!activity?.unread && !active && <UnreadCount count={activity.unread} />}
           </span>
         </span>
       </SidebarMenuButton>

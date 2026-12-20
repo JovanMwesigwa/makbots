@@ -385,6 +385,32 @@ describe('Chat (e2e)', () => {
     await owner.get(id).expect(404);
   });
 
+  it("marks every one of the agent's conversations read when its chat is opened, so no badge is left", async () => {
+    const me = await account('badge');
+    const [a, b] = [randomUUID(), randomUUID()];
+    answers = ['Morning brief.', 'Hi.'];
+    await me.send(a, 'Brief me');
+    await me.settled(a);
+    await me.send(b, 'Hello');
+    await me.settled(b);
+    const unread = async () =>
+      (
+        await http().get(me.base).auth(me.token, { type: 'bearer' }).expect(200)
+      ).body.filter((c: { unread: boolean }) => c.unread).length;
+    expect(await unread()).toBe(2);
+
+    // Opening the chat on one of them: both are seen.
+    await http()
+      .post(`${me.base}/${b}/read`)
+      .auth(me.token, { type: 'bearer' })
+      .expect(204);
+    expect(await unread()).toBe(0);
+    await http()
+      .post(`${me.base}/${randomUUID()}/read`)
+      .auth(me.token, { type: 'bearer' })
+      .expect(404);
+  });
+
   it('refuses an empty message or an unknown time zone', async () => {
     const { token, base } = await account('empty');
     await http()

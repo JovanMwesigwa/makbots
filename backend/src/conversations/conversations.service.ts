@@ -237,7 +237,12 @@ export class ConversationsService {
     return conversation;
   }
 
-  /** The user has seen the conversation as it is now. */
+  /**
+   * The user has the chat open and in view: nothing in it is unread. For an
+   * agent's own chat that's every one of its conversations with the user
+   * (the sidebar's badge counts them all, so one left unread would keep it);
+   * for a group chat, just that one. Returns the ids marked.
+   */
   async markRead(
     user: PublicUser,
     organisationId: string,
@@ -245,11 +250,30 @@ export class ConversationsService {
     conversationId: string,
   ) {
     await this.agentFor(user, organisationId, agentId);
-    const { count } = await this.prisma.conversation.updateMany({
-      where: { id: conversationId, organisationId, agentId, userId: user.id },
-      data: { lastReadAt: new Date() },
+    const mine = { organisationId, agentId, userId: user.id };
+    const open = await this.prisma.conversation.findFirst({
+      where: { ...mine, id: conversationId },
+      select: { teamChat: { select: { id: true } } },
     });
-    if (count === 0) throw new NotFoundException('Conversation not found');
+    if (!open) throw new NotFoundException('Conversation not found');
+    const now = new Date();
+    const unseen = open.teamChat
+      ? []
+      : await this.prisma.conversation.findMany({
+          where: {
+            ...mine,
+            teamChat: null,
+            id: { not: conversationId },
+            lastMessageAt: { gt: this.prisma.conversation.fields.lastReadAt },
+          },
+          select: { id: true },
+        });
+    const ids = [conversationId, ...unseen.map((c) => c.id)];
+    await this.prisma.conversation.updateMany({
+      where: { ...mine, id: { in: ids } },
+      data: { lastReadAt: now },
+    });
+    return ids;
   }
 
   async delete(
