@@ -11,6 +11,7 @@
 //! authenticated channel and ask the user here, never from the remote page.
 
 mod browser;
+mod downloads;
 mod external;
 mod signin;
 mod updates;
@@ -131,6 +132,7 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let opener = app.clone();
     let navigator = app.clone();
     let loaded = app.clone();
+    let downloader = app.clone();
     // /api/desktop/start marks the window as the app's (sign in then
     // continues in the browser), then goes on to makbots.
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("/api/desktop/start".into()))
@@ -146,6 +148,8 @@ fn main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
                 && external::navigate(&navigator, url)
                 && updates::navigate(&navigator, url)
         })
+        // Downloads (a session's receipt) are saved to Downloads and shown.
+        .on_download(downloads::handler(downloader))
         .on_page_load(move |_window, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                 updates::restore(&loaded);
