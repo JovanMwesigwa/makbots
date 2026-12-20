@@ -35,6 +35,8 @@ export interface PublicUser {
   onboarding: Onboarding | null
   /** Chats pinned to the top of the sidebar (agent or team chat ids), most recent first. */
   pinnedChats: string[]
+  /** The sidebar's other chats in the order the user dragged them to; ones not in it follow. */
+  chatOrder: string[]
   /** False for an account that signs in only with Google (Settings then asks for no password). Sent by GET and PATCH /auth/me. */
   hasPassword?: boolean
   createdAt: string

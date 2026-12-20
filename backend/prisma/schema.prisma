@@ -29,6 +29,8 @@ model User {
   onboarding      Onboarding?
   /// Chats pinned to the top of the sidebar (agent or team chat ids), most recent first.
   pinnedChats     String[]    @default([]) @map("pinned_chats") @db.Uuid
+  /// The sidebar's other chats in the order the user dragged them to (agent or team chat ids); ones not in it follow.
+  chatOrder       String[]    @default([]) @map("chat_order") @db.Uuid
   createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -117,6 +119,8 @@ model Membership {
   userId         String           @map("user_id") @db.Uuid
   organisationId String           @map("organisation_id") @db.Uuid
   role           OrganisationRole @default(MEMBER)
+  /// Their first group chat here (everyone in it) was made: one they delete isn't made again.
+  teamChatMade   Boolean          @default(false) @map("team_chat_made")
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 

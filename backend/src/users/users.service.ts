@@ -12,6 +12,7 @@ export const publicUserSelect = {
   emailVerifiedAt: true,
   onboarding: true,
   pinnedChats: true,
+  chatOrder: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.UserSelect;
@@ -71,6 +72,7 @@ export class UsersService {
       name?: string | null;
       onboarding?: Onboarding | null;
       pinnedChats?: string[];
+      chatOrder?: string[];
     },
   ): Promise<PublicUser> {
     try {

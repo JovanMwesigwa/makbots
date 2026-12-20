@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -57,5 +59,16 @@ export class TeamChatController {
     @Body() body: UpdateTeamChatDto,
   ) {
     return this.teamChat.update(user, organisationId, teamChatId, body);
+  }
+
+  /** Deletes it and everything said in it, its trading sessions included. Not while one runs, or while the team is replying. */
+  @Delete(':teamChatId')
+  @HttpCode(204)
+  async remove(
+    @CurrentUser() user: PublicUser,
+    @Param('organisationId', ParseUUIDPipe) organisationId: string,
+    @Param('teamChatId', ParseUUIDPipe) teamChatId: string,
+  ) {
+    await this.teamChat.remove(user, organisationId, teamChatId);
   }
 }

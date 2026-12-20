@@ -87,6 +87,8 @@ export const authRouter = createTRPCRouter({
         onboarding: z.enum(ONBOARDING_STEPS).nullable().optional(),
         /** Chats pinned to the top of the sidebar, most recent first. */
         pinnedChats: z.array(z.uuid()).max(50, "Pin at most 50 chats.").optional(),
+        /** The sidebar's other chats, in the order the user dragged them to. */
+        chatOrder: z.array(z.uuid()).max(200).optional(),
       }),
     )
     .mutation(({ ctx, input }) =>

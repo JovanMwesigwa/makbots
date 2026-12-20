@@ -39,4 +39,11 @@ export class UpdateMeDto {
   @ArrayMaxSize(50, { message: 'Pin at most 50 chats.' })
   @IsUUID('4', { each: true })
   pinnedChats?: string[];
+
+  /** The sidebar's other chats in the order the user dragged them to (agent or team chat ids). */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200, { message: 'Order at most 200 chats.' })
+  @IsUUID('4', { each: true })
+  chatOrder?: string[];
 }

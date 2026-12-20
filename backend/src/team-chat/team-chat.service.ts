@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -50,12 +51,17 @@ export class TeamChatService {
 
   /**
    * The user's group chats in the organisation, oldest first. The first is
-   * made the first time (every agent in it); none with no agents.
+   * made the first time (every agent in it); none with no agents, and not
+   * again once they've had one (they may have deleted it).
    */
   async list(user: PublicUser, organisationId: string) {
     await this.allowed(user, organisationId);
     let chats = await this.findAll(user.id, organisationId);
-    if (!chats.length) {
+    const made = await this.prisma.membership.findUnique({
+      where: { userId_organisationId: { userId: user.id, organisationId } },
+      select: { teamChatMade: true },
+    });
+    if (!chats.length && !made?.teamChatMade) {
       const agents = await this.agentsOf(organisationId);
       if (!agents.length) return [];
       await this.prisma.$transaction(async (tx) => {
@@ -66,6 +72,10 @@ export class TeamChatService {
         });
         if (!made)
           await this.make(tx, user.id, organisationId, 'Team talk', agents);
+        await tx.membership.updateMany({
+          where: { userId: user.id, organisationId },
+          data: { teamChatMade: true },
+        });
       });
       chats = await this.findAll(user.id, organisationId);
     }
@@ -126,6 +136,49 @@ export class TeamChatService {
         });
     });
     return this.view(await this.findOne(user.id, organisationId, teamChatId));
+  }
+
+  /**
+   * Deletes the group chat: its conversation goes, and with it its messages
+   * and trading sessions. Not while a session runs (its positions must be
+   * closed first) or while the team is writing a reply. It's taken off the
+   * user's pins and sidebar order too.
+   */
+  async remove(user: PublicUser, organisationId: string, teamChatId: string) {
+    await this.allowed(user, organisationId);
+    const chat = await this.findOne(user.id, organisationId, teamChatId);
+    const running = await this.prisma.tradingSession.count({
+      where: {
+        conversationId: chat.conversationId,
+        status: { not: 'ended' },
+      },
+    });
+    if (running)
+      throw new ConflictException(
+        'A trading session is running in this group: stop it first.',
+      );
+    const busy = await this.prisma.conversation.findUnique({
+      where: { id: chat.conversationId },
+      select: { runningSince: true },
+    });
+    if (busy?.runningSince)
+      throw new ConflictException(
+        'The team is replying: try again once it has finished.',
+      );
+    await this.prisma.$transaction(async (tx) => {
+      const me = await tx.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { pinnedChats: true, chatOrder: true },
+      });
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          pinnedChats: me.pinnedChats.filter((id) => id !== chat.id),
+          chatOrder: me.chatOrder.filter((id) => id !== chat.id),
+        },
+      });
+      await tx.conversation.delete({ where: { id: chat.conversationId } });
+    });
   }
 
   /**
