@@ -10,6 +10,7 @@ import { Choice, money, price, SideBadge, signed } from "@/components/apps/perps
 import { SessionReceipt } from "@/components/team/session-receipt"
 import { DownloadReceipt } from "@/components/team/download-receipt"
 import { useTeamChat } from "@/components/team/use-team-chat"
+import { SaveStrategyButton, strategyLine, useTradingStrategies } from "@/components/team/trading-strategies"
 import { span, useNow, useTradingSession, WorkingDot } from "@/components/team/use-trading-session"
 import {
   AlertDialog,
@@ -23,6 +24,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
@@ -32,8 +34,9 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
-import type { PerpMarket, SessionProposal, SessionRole, SessionTrade, TradingSession } from "@/lib/api/types"
+import type { PerpMarket, SessionProposal, SessionRole, SessionTrade, TradingSession, TradingStrategy } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
+import { useSessionStore } from "@/stores/session-store"
 import { useTRPC } from "@/trpc/client"
 
 const ICON =
@@ -96,6 +99,22 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
   // A new one after the last ended.
   const [starting, setStarting] = React.useState(false)
   const running = session && session.status !== "ended"
+  const request = useSessionStore((s) => s.strategyRequest)
+  const requestStrategy = useSessionStore((s) => s.requestStrategy)
+  const asked = request?.teamChatId === teamChatId ? request.n : null
+
+  // A strategy picked in Playbooks: the form, filled with it (StartForm takes it from there).
+  const [seen, setSeen] = React.useState<number | null>(null)
+  if (asked !== null && asked !== seen && !current.isPending) {
+    setSeen(asked)
+    if (session && !running) setStarting(true)
+  }
+  // Not while one runs: it can't start then.
+  React.useEffect(() => {
+    if (asked === null || current.isPending || !running) return
+    requestStrategy(null)
+    toast.add({ title: "This group is trading now", description: "Stop its session first, then start the strategy." })
+  }, [asked, current.isPending, running, requestStrategy])
 
   return (
     <section aria-label="Trading session" className="flex h-full min-h-0 flex-col">
@@ -485,6 +504,7 @@ function SessionActions({
               Start New Trade
             </Button>
           )}
+          <SaveStrategyButton session={session} disabled={busy} />
           <Button
             size="sm"
             variant="outline"
@@ -588,6 +608,10 @@ function StartForm({
   const { members } = useTeamChat(teamChatId)
   const [d, setD] = React.useState<Draft>(EMPTY)
   const set = (patch: Partial<Draft>) => setD((now) => ({ ...now, ...patch }))
+  const strategies = useTradingStrategies()
+  const [from, setFrom] = React.useState<string | null>(null)
+  const request = useSessionStore((s) => s.strategyRequest)
+  const requestStrategy = useSessionStore((s) => s.requestStrategy)
   const start = useMutation(
     trpc.tradingSessions.start.mutationOptions({
       onSuccess: (data) => {
@@ -598,6 +622,42 @@ function StartForm({
       onError: (error) => toast.add({ title: "Couldn't start it", description: errorInfo(error).message, type: "error" }),
     }),
   )
+
+  /** Fills the form with a strategy: its money, length, limits, and each role's words (roles stay as they are). */
+  const startFrom = (strategy: TradingStrategy) => {
+    setFrom(strategy.id)
+    setD((now) => {
+      const briefs: Record<string, string> = {}
+      for (const a of members) {
+        const role = now.roles[a.id] ?? DEFAULT_ROLES[a.name.toLowerCase()]
+        if (role && role !== "none") briefs[a.id] = strategy.briefs[role] ?? ROLE_BRIEFS[role]
+      }
+      return {
+        ...now,
+        budget: String(strategy.budgetUsd),
+        hours: String(+(strategy.minutes / 60).toFixed(2)),
+        markets: strategy.rules.markets,
+        maxLeverage: String(strategy.rules.maxLeverage),
+        stopLossPercent: String(strategy.rules.stopLossPercent),
+        maxOpenPositions: String(strategy.rules.maxOpenPositions),
+        maxTradePercent: String(strategy.rules.maxTradePercent),
+        maxDrawdownPercent: String(strategy.rules.maxDrawdownPercent),
+        briefs,
+      }
+    })
+  }
+  // One picked in Playbooks for this group, once the strategies and members are in.
+  const asked = request?.teamChatId === teamChatId ? request : null
+  const [taken, setTaken] = React.useState<number | null>(null)
+  if (asked && asked.n !== taken && strategies.data && members.length > 0) {
+    setTaken(asked.n)
+    const strategy = strategies.data.find((s) => s.id === asked.strategyId)
+    if (strategy) startFrom(strategy)
+  }
+  // Taken: done with it, so a later form starts blank.
+  React.useEffect(() => {
+    if (asked && asked.n === taken) requestStrategy(null)
+  }, [asked, taken, requestStrategy])
 
   const markets = d.markets
   // What the user picked, else the agent's default role; its words, else the role's own.
@@ -652,6 +712,8 @@ function StartForm({
         Put up USDC and let your team trade Hyperliquid on its own. They find markets, plan trades and check each other in
         the chat, within limits you set.
       </p>
+
+      <StrategyPicker strategies={strategies.data} value={from} onChange={startFrom} />
 
       <Section title="Session" form aside={d.mode ? (d.mode === "paper" ? "Paper" : "Live") : undefined}>
         <Choice
@@ -802,6 +864,63 @@ function StartForm({
         {missing.length > 0 && <span className="t-meta text-g-3">Still to fill in: {missing.join(", ")}</span>}
       </div>
     </form>
+  )
+}
+
+/** "Start from": fills the form with one of the templates or the user's own strategies (from Playbooks). */
+function StrategyPicker({
+  strategies,
+  value,
+  onChange,
+}: {
+  strategies: TradingStrategy[] | undefined
+  value: string | null
+  onChange: (strategy: TradingStrategy) => void
+}) {
+  if (!strategies?.length) return null
+  const ours = strategies.filter((s) => !s.own)
+  const own = strategies.filter((s) => s.own)
+  const picked = strategies.find((s) => s.id === value)
+  const item = (s: TradingStrategy) => (
+    <SelectItem key={s.id} value={s.id}>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate">{s.name}</span>
+        <span className="truncate t-meta text-g-3">{strategyLine(s)}</span>
+      </span>
+    </SelectItem>
+  )
+  return (
+    <div className="flex flex-col gap-1.5 pb-6">
+      <span className="flex items-center gap-1 t-caption text-g-4">
+        <span id="session-strategy">Start from a strategy</span>
+        <Hint text="Fills in the form from a strategy in Playbooks: its money, length, markets, limits and what each role does. Change anything before you start." />
+      </span>
+      <Select
+        items={strategies.map((s) => ({ value: s.id, label: s.name }))}
+        value={value}
+        onValueChange={(id) => {
+          const strategy = strategies.find((s) => s.id === id)
+          if (strategy) onChange(strategy)
+        }}
+      >
+        <SelectTrigger className="w-full" aria-labelledby="session-strategy">
+          <SelectValue placeholder="None: fill it in yourself" />
+        </SelectTrigger>
+        <SelectContent>
+          {own.length > 0 && (
+            <SelectGroup>
+              <SelectLabel>Yours</SelectLabel>
+              {own.map(item)}
+            </SelectGroup>
+          )}
+          <SelectGroup>
+            <SelectLabel>Templates</SelectLabel>
+            {ours.map(item)}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {picked?.summary && <p className="t-meta text-g-3">{picked.summary}</p>}
+    </div>
   )
 }
 

@@ -55,6 +55,7 @@ model User {
   perpsPositions       PerpsPosition[]
   perpsStrategies      PerpsStrategy[]
   tradingSessions      TradingSession[]
+  tradingStrategies    TradingStrategy[]
   predictionPositions  PredictionPosition[]
   polymarketAccount    PolymarketAccount?
   limitlessAccount     LimitlessAccount?
@@ -104,6 +105,7 @@ model Organisation {
   perpsPositions      PerpsPosition[]
   perpsStrategies     PerpsStrategy[]
   tradingSessions     TradingSession[]
+  tradingStrategies   TradingStrategy[]
   predictionPositions PredictionPosition[]
 
   @@map("organisations")
@@ -724,6 +726,30 @@ model PlaybookEvent {
 
   @@index([playbookId, createdAt(sort: Desc)])
   @@map("playbook_events")
+}
+
+/// A trading session's setup the user saved, to start again in any of their
+/// group chats (ours are in strategy-templates.ts).
+model TradingStrategy {
+  id             String   @id @default(uuid()) @db.Uuid
+  organisationId String   @map("organisation_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  name           String
+  summary        String?
+  /// The USDC to put up, as text.
+  budgetUsd      String   @map("budget_usd")
+  minutes        Int
+  /// Its limits (session-book.ts, SessionRules).
+  rules          Json
+  /// What each role does: { scout?, analyst?, risk?, trader? }.
+  briefs         Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, organisationId])
+  @@map("trading_strategies")
 }
 
 /// A user's own Telegram bot (made with BotFather), answered by one of their

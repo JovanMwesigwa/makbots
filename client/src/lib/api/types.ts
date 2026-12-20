@@ -1114,6 +1114,22 @@ export interface AgentPredictionRules {
 export type SessionRole = "scout" | "analyst" | "risk" | "trader"
 
 /** A trading session's limits, held by code. */
+/** A trading session's setup to start from: one of makbots' templates, or the user's own (saved from a session). */
+export interface TradingStrategy {
+  /** The template's key, or the user's own one's id. */
+  id: string
+  own: boolean
+  name: string
+  summary: string
+  /** What kind it is: "Momentum", "Pairs"… ("Yours" for the user's own). */
+  style: string
+  budgetUsd: number
+  minutes: number
+  rules: SessionRules
+  /** What each role does; a role left out keeps its own words. */
+  briefs: Partial<Record<SessionRole, string>>
+}
+
 export interface SessionRules {
   markets: string[]
   maxLeverage: number

@@ -69,6 +69,10 @@ interface SessionState {
   /** The conversation each pane's chat has open now (not kept): what the history panel marks. */
   openChats: Partial<Record<SplitPane, string>>
   setOpenChat: (pane: SplitPane, conversationId: string | null) => void
+  /** A trading strategy to fill a group chat's session form with (from Playbooks); `n` tells one ask from the next. Not kept. */
+  strategyRequest: { teamChatId: string; strategyId: string; n: number } | null
+  /** Asks that group chat's session form to start from that strategy (null: done with it). */
+  requestStrategy: (request: { teamChatId: string; strategyId: string } | null) => void
 }
 
 /** The page's chat ("main"), or the one beside it ("side"). */
@@ -114,6 +118,9 @@ export const useSessionStore = create<SessionState>()(
       openRequest: null,
       openConversation: (pane, conversationId, isNew) =>
         set((state) => ({ openRequest: { pane, conversationId, isNew, n: (state.openRequest?.n ?? 0) + 1 } })),
+      strategyRequest: null,
+      requestStrategy: (request) =>
+        set((state) => ({ strategyRequest: request && { ...request, n: (state.strategyRequest?.n ?? 0) + 1 } })),
       openChats: {},
       setOpenChat: (pane, conversationId) =>
         set((state) => {
