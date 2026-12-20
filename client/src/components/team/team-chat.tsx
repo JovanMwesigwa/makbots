@@ -89,15 +89,16 @@ export function TeamChat({
         }
         menu={
           <div className="flex items-center gap-1">
+            {/* No session: the primary call to start one. Running: which one, and that it's working. */}
             <Button
-              variant="ghost"
+              variant={trading ? "ghost" : "default"}
               size="sm"
               aria-pressed={panel === "trading"}
-              className={cn(panel === "trading" && "bg-foreground/[0.06]")}
+              className={cn(trading && panel === "trading" && "bg-foreground/[0.06]")}
               onClick={() => setPanel(key, pane, panel === "trading" ? null : "trading")}
             >
               <ChartCandlestickIcon data-icon="inline-start" />
-              {trading ? (session?.mode === "paper" ? "Paper session" : "Live session") : "Trade"}
+              {trading ? (session?.mode === "paper" ? "Paper session" : "Live session") : "Start Trade"}
               {trading && <WorkingDot />}
             </Button>
             {!side && !splitting && <SplitButton current={key} />}

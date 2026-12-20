@@ -73,19 +73,25 @@ describe('Organisations roles', () => {
     });
   });
 
-  it('creates the twelve default agents with every organisation', async () => {
+  it('creates the four-agent trading desk with every organisation', async () => {
     const maya = await newUser('maya', 'Maya');
     const org = await organisations.create(maya, { name: 'TeamShifts' });
     createdOrgIds.push(org.id);
 
     const agents = await agentsService.list(maya, org.id);
     expect(agents.map((a) => a.name)).toEqual(['mak', 'koko', 'boki', 'tiko']);
+    expect(agents.map((a) => a.role)).toEqual([
+      'Head trader',
+      'Research analyst',
+      'Risk manager',
+      'Market scout',
+    ]);
     expect(agents[0]).toMatchObject({
-      role: 'Trader',
+      role: 'Head trader',
       memory: '',
       createdById: maya.id,
       instructions: expect.stringMatching(
-        /^You run Maya's trading and wallets at TeamShifts\.\n\n.*Maya reads you on Telegram/s,
+        /^You are the head trader on TeamShifts's desk.*\n\n.*Maya reads you on Telegram/s,
       ),
     });
     for (const agent of agents) {
@@ -108,7 +114,7 @@ describe('Organisations roles', () => {
     const org = await newOrg(admin);
     const [mak] = await agentsService.list(admin, org.id);
     expect(mak.instructions).toMatch(
-      /^You run the founder's trading and wallets at Acme\.\n\n.*The founder reads you/s,
+      /^You are the head trader on Acme's desk.*\n\n.*The founder reads you/s,
     );
   });
 
