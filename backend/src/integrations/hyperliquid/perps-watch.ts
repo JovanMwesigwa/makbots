@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { PerpsPosition } from '../../generated/prisma/client.js';
-import { inngest } from '../../inngest/client.js';
+import { TimersService } from '../../timers/timers.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { TradeOrdersService } from '../../trading/trade-orders.service.js';
 import { priceWords, usd } from './hyperliquid-markets.js';
@@ -12,7 +12,8 @@ import {
   type PerpFill,
 } from './hyperliquid.service.js';
 
-export const PERPS_WATCH = 'perps/watch';
+/** A user's next position check, on the heartbeat (PerpsWatchTimers). */
+export const PERPS_WATCH = 'perps-watch';
 
 export interface PerpsWatchCheck {
   userId: string;
@@ -30,24 +31,23 @@ export const WARN_EVERY_MS = 60 * 60_000;
 
 /**
  * The next check's time: on a WATCH_MS grid, so checks planned from two
- * places (a second position opened) land on the same time and are sent
- * once (the event id dedupes them), one chain per user.
+ * places (a second position opened) land on the same time: one check per
+ * user.
  */
 export const nextCheck = (now = Date.now(), every = WATCH_MS) =>
   new Date((Math.floor(now / every) + 1) * every).toISOString();
 
 /**
- * Hands position checks to Inngest (`perps-watch`): each check plans the
- * next while the user has positions agents opened. Tests replace it.
+ * Plans a user's next position check (PerpsWatchTimers runs it, and each
+ * check plans the next while they have positions agents opened). Tests
+ * replace it.
  */
 @Injectable()
 export class PerpsWatchQueue {
+  constructor(private readonly timers: TimersService) {}
+
   async plan(check: PerpsWatchCheck): Promise<void> {
-    await inngest.send({
-      id: `perps-watch-${check.userId}-${check.at}`,
-      name: PERPS_WATCH,
-      data: check,
-    });
+    await this.timers.plan(PERPS_WATCH, check.userId, check.at);
   }
 }
 
@@ -429,57 +429,18 @@ export class PerpsWatcher {
 }
 
 /**
- * The Inngest functions (served at /api/inngest). `fn`: each user's chain,
- * which sleeps until due, checks, and plans the next. `sweep`: every 15
- * minutes, checks everyone with a watched position and restarts their
- * chain, so a chain that broke can't leave a close unreported.
+ * Each user's position checks, on the heartbeat (TimersService): a check
+ * says when the next is due while they have positions agents opened. And a
+ * sweep every 15 minutes that makes everyone with a watched position due,
+ * so a lost timer can't leave a close unreported.
  */
 @Injectable()
-export class PerpsWatchFunction {
-  readonly fn;
-  readonly sweep;
-
-  constructor(watcher: PerpsWatcher, queue: PerpsWatchQueue) {
-    this.fn = inngest.createFunction(
-      {
-        id: 'perps-watch',
-        name: 'Perps position watch',
-        triggers: [{ event: PERPS_WATCH }],
-        // One chain per user: planning twice (two positions opened) makes one run.
-        concurrency: { key: 'event.data.userId', limit: 1 },
-        retries: 2,
-      },
-      async ({ event, step }) => {
-        const due = event.data as PerpsWatchCheck;
-        await step.sleepUntil('wait-until-due', due.at);
-        const next = await step.run('check', () => watcher.check(due.userId));
-        if (next)
-          await step.run('plan-next', () =>
-            queue.plan({ userId: due.userId, at: next }),
-          );
-        return { next };
-      },
-    );
-
-    this.sweep = inngest.createFunction(
-      {
-        id: 'perps-watch-sweep',
-        name: 'Perps position watch sweep',
-        triggers: [{ cron: '*/15 * * * *' }],
-        concurrency: { limit: 1 },
-        retries: 1,
-      },
-      async ({ step }) => {
-        const users = await step.run('users', () => watcher.usersWatched());
-        for (const userId of users)
-          await step.run(`check-${userId}`, async () => {
-            const next = await watcher.check(userId);
-            // The chain's event id is per time, so this restarts it or joins it.
-            if (next) await queue.plan({ userId, at: next });
-            return null;
-          });
-        return { users: users.length };
-      },
-    );
+export class PerpsWatchTimers {
+  constructor(timers: TimersService, watcher: PerpsWatcher) {
+    timers.register(PERPS_WATCH, (userId) => watcher.check(userId));
+    timers.every('perps-watch-sweep', 15 * 60_000, async () => {
+      for (const userId of await watcher.usersWatched())
+        await timers.plan(PERPS_WATCH, userId, new Date());
+    });
   }
 }

@@ -5,6 +5,7 @@ import {
   PLAYBOOK_DUE,
   type PlaybookDue,
 } from './playbook-queue.js';
+import { TimersService } from '../timers/timers.service.js';
 import { PlaybooksService } from './playbooks.service.js';
 
 /**
@@ -16,10 +17,8 @@ import { PlaybooksService } from './playbooks.service.js';
 @Injectable()
 export class PlaybookRunFunction {
   readonly fn;
-  /** Every 15 minutes: playbooks whose runs stopped coming start again. */
-  readonly sweep;
 
-  constructor(playbooks: PlaybooksService) {
+  constructor(playbooks: PlaybooksService, timers: TimersService) {
     this.fn = inngest.createFunction(
       {
         id: 'playbook-run',
@@ -42,17 +41,10 @@ export class PlaybookRunFunction {
       },
     );
 
-    this.sweep = inngest.createFunction(
-      {
-        id: 'playbook-sweep',
-        name: 'Playbook sweep',
-        triggers: [{ cron: '*/15 * * * *' }],
-        concurrency: { limit: 1 },
-        retries: 1,
-      },
-      async ({ step }) => ({
-        restarted: await step.run('sweep', () => playbooks.sweep()),
-      }),
-    );
+    // Every 15 minutes, on the heartbeat (not an Inngest cron, which counted
+    // against its allowance): restarts a playbook whose chain broke.
+    timers.every('playbook-sweep', 15 * 60_000, async () => {
+      await playbooks.sweep();
+    });
   }
 }

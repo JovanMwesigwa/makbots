@@ -7,15 +7,15 @@ import { UsersModule } from '../users/users.module.js';
 import { MarketTape } from './market-tape.js';
 import { SessionQueue } from './session-queue.js';
 import { SessionTools } from './session.tools.js';
-import { TradingSessionFunction } from './trading-session.function.js';
+import { TradingSessionTimers } from './trading-session-timers.js';
 import { TradingSessionsController } from './trading-sessions.controller.js';
 import { TradingSessionsService } from './trading-sessions.service.js';
 
 /**
  * Trading sessions: a group chat's agents trading Hyperliquid perps on
  * their own from a budget, on paper or live (trading-sessions.service.ts),
- * checked every 15 s on Inngest (TradingSessionFunction, served by
- * main.ts), with the agents' tools by role (session.tools.ts).
+ * checked every 15 s on the heartbeat (TradingSessionTimers), with the
+ * agents' tools by role (session.tools.ts).
  */
 @Module({
   imports: [
@@ -31,8 +31,7 @@ import { TradingSessionsService } from './trading-sessions.service.js';
     SessionQueue,
     TradingSessionsService,
     SessionTools,
-    TradingSessionFunction,
+    TradingSessionTimers,
   ],
-  exports: [TradingSessionFunction],
 })
 export class TradingSessionsModule {}

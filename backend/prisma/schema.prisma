@@ -1368,3 +1368,20 @@ model SessionWatch {
   @@index([sessionId, status])
   @@map("session_watches")
 }
+
+/// Work due at a time, run by the heartbeat (src/timers): a trading session's
+/// next check, a user's position watch, an order check… One row per thing
+/// (kind and key); planning it again keeps the earlier time.
+model Timer {
+  /// What runs: 'trading-session', 'perps-watch'…
+  kind         String
+  /// Which one: a session, user or order id ('' for a periodic job).
+  key          String
+  dueAt        DateTime  @map("due_at") @db.Timestamptz(3)
+  /// Set while a heartbeat runs it, so it runs once; past, it's free again.
+  claimedUntil DateTime? @map("claimed_until") @db.Timestamptz(3)
+
+  @@id([kind, key])
+  @@index([dueAt])
+  @@map("timers")
+}

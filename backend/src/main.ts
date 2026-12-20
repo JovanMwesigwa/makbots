@@ -7,12 +7,7 @@ import { AppModule, ObserveInstrument } from './app.module.js';
 import { AgentReplyFunction } from './conversations/agent-reply.function.js';
 import { functions, inngest } from './inngest/index.js';
 import { PlaybookRunFunction } from './playbooks/playbook-run.function.js';
-import { TradingSessionFunction } from './trading-sessions/trading-session.function.js';
 import { ScheduleRunFunction } from './schedules/schedule-run.function.js';
-import { TradeOrderCheckFunction } from './trading/trade-order-check.function.js';
-import { PerpsWatchFunction } from './integrations/hyperliquid/perps-watch.js';
-import { PerpsStrategiesFunction } from './integrations/hyperliquid/perps-strategies.js';
-import { PredictionSettleFunction } from './integrations/predictions/prediction-settle.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
@@ -39,6 +34,8 @@ async function bootstrap() {
   // The Inngest endpoint. Plain Express middleware, so it sits outside Nest's
   // auth guards; Inngest Cloud requests are verified with INNGEST_SIGNING_KEY.
   // Functions that need Nest's services are built by providers: add them here.
+  // Checks due at a time (sessions, position watches, orders) and the sweeps
+  // aren't here: they run on the heartbeat (src/timers).
   app.use(
     '/api/inngest',
     serve({
@@ -48,15 +45,6 @@ async function bootstrap() {
         app.get(AgentReplyFunction).fn,
         app.get(ScheduleRunFunction).fn,
         app.get(PlaybookRunFunction).fn,
-        app.get(PlaybookRunFunction).sweep,
-        app.get(TradeOrderCheckFunction).fn,
-        app.get(PerpsWatchFunction).fn,
-        app.get(PerpsWatchFunction).sweep,
-        app.get(PerpsStrategiesFunction).fn,
-        app.get(TradingSessionFunction).fn,
-        app.get(TradingSessionFunction).sweep,
-        app.get(PredictionSettleFunction).fn,
-        app.get(PredictionSettleFunction).sweep,
       ],
     }),
   );

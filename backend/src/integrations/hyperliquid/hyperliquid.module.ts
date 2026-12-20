@@ -13,11 +13,11 @@ import { HyperliquidTools } from './hyperliquid.tools.js';
 import { PerpsRulesService } from './perps-rules.service.js';
 import {
   PerpsStrategies,
-  PerpsStrategiesFunction,
+  PerpsStrategiesTimers,
   PerpsStrategyQueue,
 } from './perps-strategies.js';
 import {
-  PerpsWatchFunction,
+  PerpsWatchTimers,
   PerpsWatchQueue,
   PerpsWatcher,
 } from './perps-watch.js';
@@ -41,16 +41,11 @@ import {
     HyperliquidActions,
     PerpsWatchQueue,
     PerpsWatcher,
-    PerpsWatchFunction,
+    PerpsWatchTimers,
     PerpsStrategyQueue,
     PerpsStrategies,
-    PerpsStrategiesFunction,
+    PerpsStrategiesTimers,
   ],
-  exports: [
-    PerpsWatchFunction,
-    PerpsStrategiesFunction,
-    Hyperliquid,
-    PerpsWatcher,
-  ],
+  exports: [PerpsWatchTimers, PerpsStrategiesTimers, Hyperliquid, PerpsWatcher],
 })
 export class HyperliquidModule {}
