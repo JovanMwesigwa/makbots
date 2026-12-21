@@ -980,7 +980,6 @@ function StartForm({
       </Section>
 
       <Section title="Limits" form>
-        <RiskMeter d={d} set={set} />
         <div className="flex flex-col gap-1.5">
           <span className="flex items-center gap-1 t-caption text-g-4">
             <label htmlFor="session-markets">Markets</label>
@@ -1039,6 +1038,7 @@ function StartForm({
             NUMBER.test(d.budget) ? `of what's put up · ends at $${+((Number(d.budget) * (100 - n)) / 100).toFixed(2)}` : "of what's put up"
           }
         />
+        <RiskMeter d={d} set={set} />
       </Section>
 
       <Section title="Roles" form aside={members.length}>
