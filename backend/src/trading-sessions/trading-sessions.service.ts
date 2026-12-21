@@ -117,6 +117,8 @@ export interface StartSession {
 /** What changing a running session asks for (each part optional). */
 export interface UpdateSession {
   rules?: SessionRules;
+  /** The whole crew as it should be now, by agent id. */
+  roles?: Record<string, SessionRole>;
   /** By agent id: its words ("" for its role's own). */
   briefs?: Record<string, string>;
   /** How long it runs, from its start, in minutes. */
@@ -385,10 +387,58 @@ export class TradingSessionsService {
     const session = await this.owned(user, organisationId, sessionId);
     if (session.status !== 'running')
       throw new ConflictException('Only a running session can be changed.');
-    const roles = session.roles as Record<string, SessionRole>;
+    const was = session.roles as Record<string, SessionRole>;
     const before = session.rules as unknown as SessionRules;
     const changes: string[] = [];
     const data: Prisma.TradingSessionUpdateInput = {};
+
+    // The crew: who's in it and in which seat, from the group's agents.
+    let roles = was;
+    if (dto.roles) {
+      const next = Object.entries(dto.roles);
+      const group = await this.prisma.teamChat.findFirst({
+        where: { conversationId: session.conversationId },
+        select: { agentIds: true },
+      });
+      if (next.some(([id]) => !group?.agentIds.includes(id)))
+        throw new BadRequestException(
+          'Every agent in it must be in the group.',
+        );
+      if (next.some(([, role]) => !SESSION_ROLES.includes(role)))
+        throw new BadRequestException(
+          'Each agent is a scout, analyst, risk manager or trader.',
+        );
+      if (!next.some(([, role]) => role === 'trader'))
+        throw new BadRequestException(
+          'Give at least one agent the trader role.',
+        );
+      const ids = [
+        ...new Set([...Object.keys(was), ...Object.keys(dto.roles)]),
+      ];
+      const names = new Map(
+        (
+          await this.prisma.agent.findMany({
+            where: { id: { in: ids } },
+            select: { id: true, name: true },
+          })
+        ).map((a) => [a.id, a.name]),
+      );
+      for (const id of ids) {
+        const from = was[id];
+        const to = dto.roles[id];
+        if (from === to) continue;
+        const who = `@${names.get(id) ?? 'an agent'}`;
+        changes.push(
+          !from
+            ? `${who} joins as ${ROLE_NAMES[to].toLowerCase()}`
+            : !to
+              ? `${who} sits out from now on`
+              : `${who}: ${ROLE_NAMES[from].toLowerCase()} → ${ROLE_NAMES[to].toLowerCase()}`,
+        );
+      }
+      roles = { ...dto.roles };
+      data.roles = roles;
+    }
 
     if (dto.rules) {
       const problems = rulesProblems(dto.rules);
@@ -416,9 +466,23 @@ export class TradingSessionsService {
       data.rules = rules as object;
     }
 
-    if (dto.briefs) {
-      const briefs = { ...((session.briefs ?? {}) as Record<string, string>) };
-      for (const [id, text] of Object.entries(dto.briefs)) {
+    if (
+      dto.roles &&
+      !dto.rules &&
+      !(session.rules as unknown as SessionRules).markets.length &&
+      !Object.values(roles).includes('scout')
+    )
+      throw new BadRequestException(
+        'Keep a scout, or pick markets: there would be no one to pick them.',
+      );
+
+    if (dto.briefs || dto.roles) {
+      const briefs = Object.fromEntries(
+        Object.entries((session.briefs ?? {}) as Record<string, string>).filter(
+          ([id]) => roles[id],
+        ),
+      );
+      for (const [id, text] of Object.entries(dto.briefs ?? {})) {
         if (!roles[id] || typeof text !== 'string')
           throw new BadRequestException(
             "Briefs are for the session's crew, by agent id.",
@@ -428,13 +492,16 @@ export class TradingSessionsService {
           throw new BadRequestException(
             `Keep each role's description under ${MAX_BRIEF_LENGTH} characters.`,
           );
-        const was = briefs[id]?.trim() || ROLE_BRIEFS[roles[id]];
+        const before = briefs[id]?.trim() || ROLE_BRIEFS[roles[id]];
         const now = brief || ROLE_BRIEFS[roles[id]];
-        if (was === now) continue;
+        if (before === now) continue;
         if (brief) briefs[id] = brief;
         else delete briefs[id];
-        const name = (await this.members(session)).find(
-          (m) => m.id === id,
+        const name = (
+          await this.prisma.agent.findUnique({
+            where: { id },
+            select: { name: true },
+          })
         )?.name;
         changes.push(`@${name ?? 'an agent'}'s job: ${now}`);
       }
@@ -468,7 +535,7 @@ export class TradingSessionsService {
     );
     await this.queueWake(
       updated,
-      `The user changed the session's settings:\n${list}\nThey hold from the next trade (open positions keep their stops). Adjust to them: tighten or close what no longer fits, and say in a line what you're changing.`,
+      `The user changed the session's settings:\n${list}\nThey hold from the next trade (open positions keep their stops). Adjust to them: tighten or close what no longer fits, and say in a line what you're changing. Anyone new to the crew or to a seat: take it up now.`,
     );
     return this.view(updated);
   }

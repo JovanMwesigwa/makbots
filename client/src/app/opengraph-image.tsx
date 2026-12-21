@@ -4,19 +4,24 @@ import { ImageResponse } from "next/og"
 
 /**
  * The card a shared link shows (X, Slack, WhatsApp, LinkedIn…): the front
- * page's look, its headline, and a trade waiting for approval, so it reads
- * as trading at a glance. Made at build time. Literal colours: the image
- * renderer has no CSS variables (they're the light theme's, globals.css).
+ * page's night look and headline, and the live view's picture of a crew at
+ * work (the brain in the middle, the four seats around it). Made at build
+ * time. Literal colours: the image renderer has no CSS variables.
  */
 
 export const alt =
-  "Makbots: trade at the speed of a message. Perps and prediction markets, on your desktop or in the cloud. A BTC long on Hyperliquid waits for approval."
+  "Makbots: an AI trading desk that works as one. A scout, an analyst, a risk manager and a trader trade Hyperliquid together, within limits code enforces."
 export const size = { width: 1200, height: 630 }
 export const contentType = "image/png"
 
-const TEXT = "#191e27"
-const TEXT_2 = "#3f4550"
-const TEXT_3 = "#535963"
+const TEXT = "#f4f5fa"
+const TEXT_2 = "#b9bccb"
+const TEXT_3 = "#868a9c"
+
+/** The orb's box, and where the seats sit around its middle. */
+const ORB = 470
+const MID = ORB / 2
+const RADIUS = 170
 
 /** A file from public/, as a data URL the renderer can draw. */
 async function asset(path: string, type: string) {
@@ -24,19 +29,51 @@ async function asset(path: string, type: string) {
   return `data:${type};base64,${data.toString("base64")}`
 }
 
+/** The lines from the middle to each seat, and the specks drifting along them. */
+function web(points: { x: number; y: number; colour: string }[]) {
+  const lines = points
+    .map(
+      (p) =>
+        `<line x1="${MID}" y1="${MID}" x2="${p.x}" y2="${p.y}" stroke="${p.colour}" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>`,
+    )
+    .join("")
+  const ring = points
+    .map((p, i) => {
+      const next = points[(i + 1) % points.length]
+      return `<line x1="${p.x}" y1="${p.y}" x2="${next.x}" y2="${next.y}" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1.5"/>`
+    })
+    .join("")
+  const specks = points
+    .flatMap((p) =>
+      [0.32, 0.58, 0.8].map((t, j) => {
+        const x = MID + (p.x - MID) * t
+        const y = MID + (p.y - MID) * t
+        return `<circle cx="${x}" cy="${y}" r="${j === 1 ? 3.5 : 2.2}" fill="${p.colour}" fill-opacity="${j === 1 ? 0.95 : 0.6}"/>`
+      }),
+    )
+    .join("")
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${ORB}" height="${ORB}" viewBox="0 0 ${ORB} ${ORB}">${ring}${lines}${specks}</svg>`
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`
+}
+
 export default async function Image() {
-  const [mak, koko, boki, tiko, eth, base, solana, arbitrum, polygon, celo] = await Promise.all([
+  const [mak, koko, boki, tiko] = await Promise.all([
     asset("avators/mak.png", "image/png"),
     asset("avators/koko.png", "image/png"),
     asset("avators/boki.png", "image/png"),
     asset("avators/tiko.png", "image/png"),
-    asset("assets/chains/ethereum.svg", "image/svg+xml"),
-    asset("assets/chains/base.svg", "image/svg+xml"),
-    asset("assets/chains/solana.svg", "image/svg+xml"),
-    asset("assets/chains/arbitrum.svg", "image/svg+xml"),
-    asset("assets/chains/polygon.svg", "image/svg+xml"),
-    asset("assets/chains/celo.svg", "image/svg+xml"),
   ])
+  // The crew, clockwise from the top, as the live view seats them.
+  const crew = [
+    { src: tiko, name: "Tiko", role: "Scout", colour: "#60a5fa", angle: -90 },
+    { src: koko, name: "Koko", role: "Analyst", colour: "#c084fc", angle: 0 },
+    { src: boki, name: "Boki", role: "Risk", colour: "#f472b6", angle: 90 },
+    { src: mak, name: "Mak", role: "Trader", colour: "#34d399", angle: 180 },
+  ].map((m) => ({
+    ...m,
+    x: MID + RADIUS * Math.cos((m.angle * Math.PI) / 180),
+    y: MID + RADIUS * Math.sin((m.angle * Math.PI) / 180),
+  }))
 
   return new ImageResponse(
     (
@@ -47,118 +84,181 @@ export default async function Image() {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          padding: "0 72px",
+          padding: "0 64px 0 72px",
           color: TEXT,
-          backgroundColor: "#e8eef8",
+          backgroundColor: "#06070d",
           backgroundImage:
-            "radial-gradient(circle at 6% 0%, #adccfccc, #adccfc00 45%), radial-gradient(circle at 96% 4%, #cde1ff, #cde1ff00 40%), radial-gradient(circle at 80% 95%, #c7b5f066, #c7b5f000 45%), radial-gradient(circle at 12% 100%, #ffefd1aa, #ffefd100 40%)",
+            "radial-gradient(circle at 78% 50%, #7c5cff40, #7c5cff00 38%), radial-gradient(circle at 4% 0%, #3b82f633, #3b82f600 40%), radial-gradient(circle at 96% 100%, #34d39922, #34d39900 38%), radial-gradient(circle at 10% 100%, #c084fc22, #c084fc00 40%)",
         }}
       >
         {/* Left: who and what. */}
-        <div style={{ display: "flex", flexDirection: "column", width: 600 }}>
+        <div style={{ display: "flex", flexDirection: "column", width: 590 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
             <img src={mak} width={52} height={52} alt="" />
             <span style={{ fontSize: 30, fontWeight: 700, letterSpacing: "-0.02em" }}>Makbots</span>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", marginTop: 34, fontSize: 74, fontWeight: 700, lineHeight: 1.04, letterSpacing: "-0.035em" }}>
-            <span>Trade at the</span>
-            <span>speed of</span>
-            <span
-              style={{
-                backgroundImage: "linear-gradient(90deg, #4371d0, #7c64d8)",
-                backgroundClip: "text",
-                color: "transparent",
-              }}
-            >
-              a message.
-            </span>
-          </div>
-          <div style={{ display: "flex", marginTop: 26, fontSize: 27, lineHeight: 1.4, color: TEXT_2 }}>
-            Trades and bets on Hyperliquid, Polymarket and more. On your desktop or in the cloud.
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 34 }}>
-            {[base, eth, solana, arbitrum, polygon, celo].map((src, i) => (
-              <img key={i} src={src} width={34} height={34} alt="" style={{ borderRadius: 999 }} />
-            ))}
-            <span style={{ marginLeft: 8, fontSize: 21, color: TEXT_3, whiteSpace: "nowrap" }}>and more networks</span>
-          </div>
-        </div>
-
-        {/* Right: an agent asking to approve a trade, as in the app. */}
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 18 }}>
-          <div style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
-            {[koko, boki, tiko].map((src, i) => (
-              <img key={i} src={src} width={46} height={46} alt="" />
-            ))}
           </div>
           <div
             style={{
               display: "flex",
               flexDirection: "column",
-              width: 430,
-              padding: 26,
-              gap: 18,
-              borderRadius: 24,
-              backgroundColor: "#ffffff",
-              boxShadow: "0 2px 4px #1e3c8c14, 0 24px 56px -16px #1e3c8c55",
-              border: "1px solid #16224012",
+              marginTop: 34,
+              fontSize: 70,
+              fontWeight: 700,
+              lineHeight: 1.05,
+              letterSpacing: "-0.035em",
             }}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <img src={mak} width={36} height={36} alt="" />
-              <span style={{ fontSize: 22, fontWeight: 600 }}>Mak</span>
-              <span style={{ fontSize: 18, color: TEXT_3 }}>· Trader</span>
+            <span>An AI trading desk</span>
+            <div style={{ display: "flex", gap: 18 }}>
+              <span>that</span>
+              <span
+                style={{
+                  backgroundImage: "linear-gradient(90deg, #60a5fa, #c084fc 55%, #34d399)",
+                  backgroundClip: "text",
+                  color: "transparent",
+                }}
+              >
+                works as one.
+              </span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 22, fontWeight: 600 }}>
-                <div
-                  style={{
-                    display: "flex",
-                    width: 28,
-                    height: 28,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderRadius: 8,
-                    backgroundColor: "#0F1A1F",
-                    color: "#97FCE4",
-                    fontSize: 12,
-                    fontWeight: 700,
-                  }}
-                >
-                  HL
-                </div>
-                BTC · Hyperliquid
-              </div>
-              <span style={{ fontSize: 18, fontWeight: 600, color: "#186b45" }}>Long 5x</span>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: 18, borderRadius: 16, backgroundColor: "#f2f5fa" }}>
-              {[
-                { label: "Size", value: "$500" },
-                { label: "Entry", value: "~$96,140" },
-                { label: "Stop-loss", value: "$95,000" },
-                { label: "Take-profit", value: "$110,000" },
-              ].map((row) => (
-                <div key={row.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                  <span style={{ fontSize: 19, color: TEXT_3 }}>{row.label}</span>
-                  <span style={{ fontSize: 21, fontWeight: 600 }}>{row.value}</span>
-                </div>
-              ))}
-            </div>
+          </div>
+          <div style={{ display: "flex", marginTop: 26, fontSize: 26, lineHeight: 1.4, color: TEXT_2 }}>
+            A crew of agents trades Hyperliquid together for hours, within limits code enforces. Watch it live.
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 32 }}>
+            {["Paper or live", "Risk meter", "Steer any time"].map((label) => (
+              <span
+                key={label}
+                style={{
+                  display: "flex",
+                  padding: "8px 16px",
+                  borderRadius: 999,
+                  fontSize: 19,
+                  color: TEXT_2,
+                  backgroundColor: "#ffffff0f",
+                  border: "1px solid #ffffff1a",
+                }}
+              >
+                {label}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Right: the live view: the brain, its crew, the signals between them. */}
+        <div style={{ display: "flex", position: "relative", width: ORB, height: ORB }}>
+          {/* Rings. */}
+          {[RADIUS * 2 + 40, RADIUS * 2 - 60, 150].map((d, i) => (
             <div
+              key={d}
               style={{
+                position: "absolute",
+                left: MID - d / 2,
+                top: MID - d / 2,
+                width: d,
+                height: d,
+                borderRadius: 999,
+                border: `1.5px solid ${i === 2 ? "#a78bfa55" : "#ffffff14"}`,
+              }}
+            />
+          ))}
+          <img src={web(crew)} width={ORB} height={ORB} alt="" style={{ position: "absolute", left: 0, top: 0 }} />
+          {/* The brain. */}
+          <div
+            style={{
+              position: "absolute",
+              left: MID - 110,
+              top: MID - 110,
+              width: 220,
+              height: 220,
+              borderRadius: 999,
+              backgroundImage: "radial-gradient(circle, #8b5cf680, #6366f133 45%, #6366f100 70%)",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              left: MID - 48,
+              top: MID - 48,
+              width: 96,
+              height: 96,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: 999,
+              backgroundColor: "#14122a",
+              border: "2px solid #a78bfa88",
+              boxShadow: "0 0 48px #8b5cf6aa",
+            }}
+          >
+            <img src={mak} width={66} height={66} alt="" />
+          </div>
+          {/* The seats. */}
+          {crew.map((m) => (
+            <div
+              key={m.role}
+              style={{
+                position: "absolute",
+                left: m.x - 60,
+                top: m.y - 34,
+                width: 120,
                 display: "flex",
-                height: 50,
+                flexDirection: "column",
                 alignItems: "center",
-                justifyContent: "center",
-                borderRadius: 12,
-                backgroundColor: "#1f8959",
-                color: "#ffffff",
-                fontSize: 20,
-                fontWeight: 600,
+                gap: 6,
               }}
             >
-              Buy / Long BTC
+              <div
+                style={{
+                  display: "flex",
+                  width: 68,
+                  height: 68,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  borderRadius: 999,
+                  backgroundColor: "#0d0e18",
+                  border: `2.5px solid ${m.colour}`,
+                  boxShadow: `0 0 28px ${m.colour}88`,
+                }}
+              >
+                <img src={m.src} width={54} height={54} alt="" />
+              </div>
+              <span
+                style={{
+                  display: "flex",
+                  padding: "3px 10px",
+                  borderRadius: 999,
+                  fontSize: 15,
+                  fontWeight: 600,
+                  color: m.colour,
+                  backgroundColor: "#06070dcc",
+                  border: `1px solid ${m.colour}55`,
+                }}
+              >
+                {m.role}
+              </span>
             </div>
+          ))}
+          {/* The session, as the live view says it. */}
+          <div
+            style={{
+              position: "absolute",
+              right: -8,
+              bottom: -4,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "6px 14px",
+              borderRadius: 999,
+              fontSize: 16,
+              color: TEXT_3,
+              backgroundColor: "#ffffff0d",
+              border: "1px solid #ffffff14",
+            }}
+          >
+            <div style={{ display: "flex", width: 8, height: 8, borderRadius: 999, backgroundColor: "#34d399" }} />
+            <span style={{ color: TEXT_2 }}>Trading</span>
+            <span>· +$12.40</span>
           </div>
         </div>
       </div>

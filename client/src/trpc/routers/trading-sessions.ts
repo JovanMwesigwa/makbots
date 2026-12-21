@@ -69,6 +69,7 @@ export const tradingSessionsRouter = createTRPCRouter({
       organisation.extend({
         id: z.uuid(),
         rules: rules.optional(),
+        roles: z.record(z.uuid(), z.enum(["scout", "analyst", "risk", "trader"])).optional(),
         briefs: briefs.optional(),
         minutes: z.number().int().positive().optional(),
       }),
