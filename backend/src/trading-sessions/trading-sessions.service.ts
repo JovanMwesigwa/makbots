@@ -331,7 +331,7 @@ export class TradingSessionsService {
     const running = await this.prisma.tradingSession.findFirst({
       where: {
         conversationId: group.conversationId,
-        status: { in: ['funding', 'running', 'ending'] },
+        status: { in: ['funding', 'running', 'paused', 'ending'] },
       },
     });
     if (running)
@@ -631,7 +631,7 @@ export class TradingSessionsService {
       where: {
         userId,
         mode: 'live',
-        status: { in: ['funding', 'running', 'ending'] },
+        status: { in: ['funding', 'running', 'paused', 'ending'] },
         ...(except && { id: { not: except } }),
       },
       select: {
@@ -848,7 +848,7 @@ export class TradingSessionsService {
         id: { not: session.id },
         OR: [
           { startedAt: { gt: session.startedAt } },
-          { status: { in: ['funding', 'running', 'ending'] } },
+          { status: { in: ['funding', 'running', 'paused', 'ending'] } },
         ],
       },
       select: { id: true },
@@ -908,6 +908,72 @@ export class TradingSessionsService {
     );
   }
 
+  /**
+   * The user pauses it: no more rounds or trades, and its clock stops, but
+   * what it holds stays open with its stops and targets, and the loss limit
+   * still holds (tick). Continued with carryOn.
+   */
+  async pause(user: PublicUser, organisationId: string, sessionId: string) {
+    const session = await this.owned(user, organisationId, sessionId);
+    if (session.status !== 'running')
+      throw new ConflictException(
+        session.status === 'paused'
+          ? "It's paused already."
+          : 'Only a running session can be paused.',
+      );
+    const { count } = await this.prisma.tradingSession.updateMany({
+      where: { id: session.id, status: 'running' },
+      data: { status: 'paused', pausedAt: new Date() },
+    });
+    if (!count) throw new ConflictException('It was just changed: try again.');
+    const open = await this.openTrades(session.id);
+    await this.announce(
+      session,
+      `**Session paused.** The crew stops trading and the clock stops until you continue.${open.length ? ` The ${open.length} open position${open.length === 1 ? '' : 's'} stay${open.length === 1 ? 's' : ''} open with ${open.length === 1 ? 'its' : 'their'} stops and targets, and the loss limit still holds.` : ''}`,
+    );
+    return this.view(
+      await this.prisma.tradingSession.findUniqueOrThrow({
+        where: { id: session.id },
+      }),
+    );
+  }
+
+  /** A paused session goes on: its end moves by the time it was paused. */
+  async carryOn(user: PublicUser, organisationId: string, sessionId: string) {
+    const session = await this.owned(user, organisationId, sessionId);
+    if (session.status !== 'paused' || !session.pausedAt)
+      throw new ConflictException("It isn't paused.");
+    const now = new Date();
+    const endsAt = new Date(
+      session.endsAt.getTime() + (now.getTime() - session.pausedAt.getTime()),
+    );
+    const { count } = await this.prisma.tradingSession.updateMany({
+      where: { id: session.id, status: 'paused' },
+      data: {
+        status: 'running',
+        pausedAt: null,
+        pendingWakes: [],
+        endsAt,
+        nextRoundAt: now,
+      },
+    });
+    if (!count) throw new ConflictException('It was just changed: try again.');
+    const going = await this.prisma.tradingSession.findUniqueOrThrow({
+      where: { id: session.id },
+    });
+    await this.announce(
+      going,
+      `**Session continued**, until ${this.timeWords(going.endsAt, going.timeZone)}. ${await this.crewWords(going)}`,
+    );
+    await this.tick(going.id);
+    await this.queue.plan({ sessionId: going.id, at: nextSessionTick() });
+    return this.view(
+      await this.prisma.tradingSession.findUniqueOrThrow({
+        where: { id: session.id },
+      }),
+    );
+  }
+
   /** The user stops it: everything it holds is closed. */
   async stop(user: PublicUser, organisationId: string, sessionId: string) {
     await this.member(user, organisationId);
@@ -917,7 +983,8 @@ export class TradingSessionsService {
     if (!session) throw new NotFoundException('No such session.');
     if (session.status === 'funding')
       await this.unfunded(session, 'You called it off.', 'stopped');
-    if (session.status === 'running') await this.finish(session, 'stopped');
+    if (session.status === 'running' || session.status === 'paused')
+      await this.finish(session, 'stopped');
     return this.view(
       await this.prisma.tradingSession.findUniqueOrThrow({
         where: { id: session.id },
@@ -1063,7 +1130,8 @@ export class TradingSessionsService {
     if (!session) throw new NotFoundException('No such session.');
     if (session.status === 'funding')
       await this.unfunded(session, 'You called it off.', 'stopped');
-    if (session.status === 'running') await this.finish(session, 'stopped');
+    if (session.status === 'running' || session.status === 'paused')
+      await this.finish(session, 'stopped');
     session = await this.prisma.tradingSession.findUniqueOrThrow({
       where: { id: session.id },
     });
@@ -1136,7 +1204,8 @@ export class TradingSessionsService {
     });
     if (!session) return null;
     if (session.status === 'funding') return this.fund(session);
-    if (session.status !== 'running') return null;
+    if (session.status !== 'running' && session.status !== 'paused')
+      return null;
     let mids: Map<string, number>;
     try {
       mids = await this.mids(session);
@@ -1153,6 +1222,8 @@ export class TradingSessionsService {
       await this.finish(session, 'drawdown');
       return null;
     }
+    // Paused: its stops, targets and loss limit hold; the clock and the crew wait.
+    if (session.status === 'paused') return nextSessionTick();
     if (Date.now() >= session.endsAt.getTime()) {
       await this.finish(session, 'time');
       return null;
@@ -1176,7 +1247,7 @@ export class TradingSessionsService {
   /** Running sessions, for the sweep that restarts a broken chain. */
   async running(): Promise<string[]> {
     const rows = await this.prisma.tradingSession.findMany({
-      where: { status: { in: ['funding', 'running'] } },
+      where: { status: { in: ['funding', 'running', 'paused'] } },
       select: { id: true },
     });
     return rows.map((r) => r.id);
@@ -2460,8 +2531,8 @@ export class TradingSessionsService {
     why: 'time' | 'drawdown' | 'stopped' | 'failed',
   ) {
     const { count } = await this.prisma.tradingSession.updateMany({
-      where: { id: session.id, status: 'running' },
-      data: { status: 'ending' },
+      where: { id: session.id, status: { in: ['running', 'paused'] } },
+      data: { status: 'ending', pausedAt: null },
     });
     if (!count) return;
     for (const trade of await this.openTrades(session.id)) {
@@ -2691,11 +2762,13 @@ export class TradingSessionsService {
       }),
     ]);
     const mids =
-      session.status === 'running'
+      session.status === 'running' || session.status === 'paused'
         ? await this.mids(session).catch(() => new Map<string, number>())
         : new Map<string, number>();
     const book =
-      session.status === 'running' || !session.result
+      session.status === 'running' ||
+      session.status === 'paused' ||
+      !session.result
         ? bookOf(Number(session.budgetUsd), trades.map(bookTrade), mids)
         : (session.result as unknown as Book);
     const agents = new Map(
@@ -2722,6 +2795,7 @@ export class TradingSessionsService {
       endedAt: session.endedAt?.toISOString() ?? null,
       nextRoundAt:
         session.status === 'running' ? session.nextRoundAt.toISOString() : null,
+      pausedAt: session.pausedAt?.toISOString() ?? null,
       funding: this.fundingView(session),
       members,
       book,

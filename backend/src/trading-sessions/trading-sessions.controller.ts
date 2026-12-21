@@ -113,4 +113,26 @@ export class TradingSessionsController {
   ) {
     return this.sessions.resume(user, organisationId, sessionId);
   }
+
+  /** Pauses a running session: no trading, the clock stopped, positions kept. */
+  @Post(':sessionId/pause')
+  @HttpCode(200)
+  pause(
+    @CurrentUser() user: PublicUser,
+    @Param('organisationId', ParseUUIDPipe) organisationId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+  ) {
+    return this.sessions.pause(user, organisationId, sessionId);
+  }
+
+  /** Continues a paused session. */
+  @Post(':sessionId/continue')
+  @HttpCode(200)
+  carryOn(
+    @CurrentUser() user: PublicUser,
+    @Param('organisationId', ParseUUIDPipe) organisationId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+  ) {
+    return this.sessions.carryOn(user, organisationId, sessionId);
+  }
 }

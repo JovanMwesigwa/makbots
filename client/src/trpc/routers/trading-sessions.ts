@@ -97,6 +97,26 @@ export const tradingSessionsRouter = createTRPCRouter({
       }),
     ),
 
+  /** Pauses a running session: no trading and its clock stopped; positions kept with their stops. */
+  pause: protectedProcedure
+    .input(organisation.extend({ id: z.uuid() }))
+    .mutation(({ ctx, input }) =>
+      backend<TradingSession>(`${base(input.organisationId)}/${input.id}/pause`, {
+        method: "POST",
+        token: ctx.accessToken,
+      }),
+    ),
+
+  /** Continues a paused session; its end moves by the time it was paused. */
+  continue: protectedProcedure
+    .input(organisation.extend({ id: z.uuid() }))
+    .mutation(({ ctx, input }) =>
+      backend<TradingSession>(`${base(input.organisationId)}/${input.id}/continue`, {
+        method: "POST",
+        token: ctx.accessToken,
+      }),
+    ),
+
   /** Picks a stopped (or failed) session up again, for the time it had left. */
   resume: protectedProcedure
     .input(organisation.extend({ id: z.uuid() }))
