@@ -2,9 +2,9 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeftIcon, Trash2Icon } from "lucide-react"
+import { ArrowLeftIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
@@ -21,6 +21,7 @@ import { toast } from "@/components/ui/toast"
 import { useAnimation } from "@/hooks/use-animation"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
+import { hireHref } from "@/lib/hire-return"
 import type { TeamChat } from "@/lib/api/types"
 import { useTRPC } from "@/trpc/client"
 
@@ -49,8 +50,16 @@ function SettingsForm({ chat }: { chat: TeamChat | null }) {
   const queryClient = useQueryClient()
   const { organisation, agents } = useWorkspace()
   const fade = useAnimation("fade")
-  const [name, setName] = React.useState(chat?.name ?? "")
-  const [picked, setPicked] = React.useState(() => new Set(chat?.agentIds ?? []))
+  const pathname = usePathname()
+  // Back from hiring an agent: the name and members as they were left, and the one just hired.
+  const params = useSearchParams()
+  const [name, setName] = React.useState(() => params.get("name") ?? chat?.name ?? "")
+  const [picked, setPicked] = React.useState(() => {
+    const kept = params.get("picked")
+    const ids = kept !== null ? kept.split(",").filter(Boolean) : (chat?.agentIds ?? [])
+    const hired = params.get("hired")
+    return new Set(hired ? [...ids, hired] : ids)
+  })
   const [deleting, setDeleting] = React.useState(false)
   const back = chat ? `/team/${chat.id}` : "/team"
 
@@ -85,6 +94,12 @@ function SettingsForm({ chat }: { chat: TeamChat | null }) {
   const changed =
     !chat || trimmed !== chat.name || picked.size !== chat.agentIds.length || chat.agentIds.some((id) => !picked.has(id))
   const invalid = !!nameError || !trimmed || picked.size === 0
+
+  // Hiring from here: the hire screen comes back to this page, with what's been changed so far.
+  const hire = () => {
+    const keep = new URLSearchParams({ name, picked: [...picked].join(",") })
+    return hireHref(`${pathname}?${keep}`)
+  }
 
   function toggle(id: string, on: boolean) {
     setPicked((current) => {
@@ -167,6 +182,20 @@ function SettingsForm({ chat }: { chat: TeamChat | null }) {
                   </li>
                 )
               })}
+              <li>
+                <Link
+                  href={hire()}
+                  className="flex h-full items-center gap-3 rounded-lg border border-dashed border-border px-3 py-2.5 text-g-2 transition-colors hover:border-primary/40 hover:bg-accent hover:text-g-1"
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-(--g-accent-soft) text-(--g-accent-text)">
+                    <PlusIcon className="size-4" aria-hidden />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate t-label text-g-1">Hire an agent</span>
+                    <span className="truncate t-meta text-g-3">Then back here, to add them</span>
+                  </span>
+                </Link>
+              </li>
             </ul>
             <p className="t-meta text-g-3">
               {lead
