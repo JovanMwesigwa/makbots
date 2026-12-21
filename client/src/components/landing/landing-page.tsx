@@ -521,7 +521,7 @@ export function LandingPage() {
                 <BrandMark className="size-7" />
                 <span className="t-label text-g-2">Makbots · AI agents that trade together</span>
               </div>
-              <span className="t-meta text-g-4">© {new Date().getFullYear()} Makbots. Trading is risky: start on paper.</span>
+              <span className="t-meta text-g-4">© 2026 Makbots. Trading is risky: start on paper.</span>
             </div>
             <nav className="flex gap-5 t-label text-g-3">
               <Link href="/privacy" className="hover:text-g-1">Privacy</Link>

@@ -197,18 +197,25 @@ const AVATARS = Object.fromEntries(CREW.map((m) => [m.name, null]))
  */
 export function LiveViewDemo() {
   const still = useReducedMotion()
-  const [startedAt] = React.useState(() => Date.now())
+  // The clock is read in the browser only (the page is prerendered without one).
+  const [startedAt, setStartedAt] = React.useState<number | null>(null)
   const [k, setK] = React.useState(0)
   React.useEffect(() => {
-    if (still) return
+    const start = setTimeout(() => setStartedAt(Date.now()), 0)
+    if (still) return () => clearTimeout(start)
     const timer = setInterval(() => setK((n) => n + 1), BEAT_MS)
-    return () => clearInterval(timer)
+    return () => {
+      clearTimeout(start)
+      clearInterval(timer)
+    }
   }, [still])
-  const session = React.useMemo(() => sessionAt(k, startedAt), [k, startedAt])
+  const session = React.useMemo(() => (startedAt === null ? null : sessionAt(k, startedAt)), [k, startedAt])
   const writing = React.useMemo(() => ({ name: WRITER[k % BEATS], messageId: `beat-${k}` }), [k])
   return (
     <div className="flex h-[560px] w-full flex-col sm:h-[640px]">
-      <SessionConstellation session={session} groupName="Momentum crew" avatars={AVATARS} writing={still ? null : writing} />
+      {session && (
+        <SessionConstellation session={session} groupName="Momentum crew" avatars={AVATARS} writing={still ? null : writing} />
+      )}
     </div>
   )
 }
