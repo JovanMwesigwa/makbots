@@ -74,6 +74,16 @@ const ROLE_NAMES: Record<SessionRole, string> = { scout: "Scout", analyst: "Anal
 /** The role each of the team's own agents starts with in the form, by name (the user can change any). */
 const DEFAULT_ROLES: Record<string, SessionRole> = { mak: "trader", koko: "analyst", boki: "risk", tiko: "scout" }
 
+/** The seat an agent's job points to ("Market scout", "Risk manager"…), for agents hired for one. */
+function roleFromJob(job: string | undefined): SessionRole | undefined {
+  const text = job?.toLowerCase() ?? ""
+  if (text.includes("scout")) return "scout"
+  if (text.includes("analyst")) return "analyst"
+  if (text.includes("risk")) return "risk"
+  if (text.includes("trader")) return "trader"
+  return undefined
+}
+
 /** The most markets a session trades at once (session-book.ts MAX_SESSION_MARKETS). */
 const MAX_MARKETS = 12
 
@@ -992,8 +1002,8 @@ function StartForm({
 
   const markets = d.markets
   // What the user picked, else the agent's default role; its words, else the role's own.
-  const roleOf = (a: { id: string; name: string }): SessionRole | "none" | "" =>
-    d.roles[a.id] ?? DEFAULT_ROLES[a.name.toLowerCase()] ?? ""
+  const roleOf = (a: { id: string; name: string; role?: string }): SessionRole | "none" | "" =>
+    d.roles[a.id] ?? DEFAULT_ROLES[a.name.toLowerCase()] ?? roleFromJob(a.role) ?? ""
   const briefOf = (a: { id: string; name: string }) => {
     const role = roleOf(a)
     return d.briefs[a.id] ?? (role && role !== "none" ? ROLE_BRIEFS[role] : "")

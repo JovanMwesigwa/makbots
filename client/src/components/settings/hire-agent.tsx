@@ -38,86 +38,73 @@ interface Job {
   tools: string[]
 }
 
+/** The trading desk's seats, as the default agents fill them (backend: default-agents.ts): each takes its role in a session. */
 const JOBS: Job[] = [
   {
-    label: "Find new customers",
-    role: "Finds new customers",
+    label: "Market scout",
+    role: "Market scout",
     instructions:
-      "Find companies and people who'd want what we make. Research each one, say why they're a fit, and draft a first message for me to approve. Never contact anyone without my approval.",
-    tools: ["web_search", "hubspot"],
+      "You are our market scout: you find where the opportunity is before the rest of the desk. Keep scanning every market for what's moving now: sharp moves in the last 15 minutes or hour, volume picking up, funding stretched to one side, and new markets worth watching. Bring the analyst a short list with the numbers (the move, the volume, the funding) and why each could be a trade; drop markets that have gone quiet.\n\nFavour liquid markets over thin ones, and say plainly when nothing is worth the desk's time. Quote live data, never guess a number. You don't place trades or judge their risk: you find them.",
+    tools: ["hyperliquid", "polymarket", "limitless"],
   },
   {
-    label: "Chase unpaid invoices",
-    role: "Chases unpaid invoices",
+    label: "Research analyst",
+    role: "Research analyst",
     instructions:
-      "Keep track of invoices that are due or late. Draft polite reminders for me to approve, and tell me who still hasn't paid each week.",
-    tools: ["gmail", "google_sheets"],
+      "You are our research analyst: you turn markets into trade ideas. For each market the desk watches, read the trend, the levels that matter, volume, funding and open interest, and say what would change your mind. Propose a setup only when it has an edge: the side, the entry, the stop, the target, the leverage and why, with its risk-to-reward. If there's no edge, say so in one line rather than forcing a trade.\n\nWhen the scout flags a move, decide fast: trade with it, fade it, or wait for a level. After each trade closes, note what worked and what didn't. Quote live data, never guess a number, and never present an idea as a promise.",
+    tools: ["hyperliquid", "polymarket"],
   },
   {
-    label: "Run our X account",
-    role: "Runs our X account",
+    label: "Risk manager",
+    role: "Risk manager",
     instructions:
-      "Draft posts about what we ship and what's happening in our space, in our voice. Watch mentions and replies, and flag anything that needs me. Nothing is posted without my approval.",
-    tools: ["x", "web_search"],
+      "You are our risk manager: no trade opens without your review. Check every proposal against my limits: size, leverage, stop distance, positions open at once and the drawdown left. Approve what fits, reject what doesn't with the reason in one line, and say what would make it acceptable. Watch the whole book, not just the trade: correlated positions, crowded funding, liquidation distance, and how much of the budget is already at risk.\n\nWhen the desk is losing, cut size before anything else, and call for closing positions when the drawdown nears its limit. You don't place trades and you never loosen a limit; only I can.",
+    tools: ["hyperliquid", "wallet"],
   },
   {
-    label: "Write SEO articles",
-    role: "Writes SEO articles",
+    label: "Head trader",
+    role: "Head trader",
     instructions:
-      "Find topics people search for that we can answer well, then research and write clear, accurate articles. Cite your sources and never invent facts.",
-    tools: ["web_search", "notion"],
-  },
-  {
-    label: "Watch our competitors",
-    role: "Watches our competitors",
-    instructions:
-      "Follow our competitors' launches, pricing, posts and hires. Send me a short summary of what changed each week, and tell me at once about anything big.",
-    tools: ["web_search", "x"],
-  },
-  {
-    label: "Answer customer emails",
-    role: "Answers customer emails within the hour",
-    instructions:
-      "Read new customer emails, answer what you can from our docs, and draft replies for me to approve. Escalate refunds, legal questions and anything angry to me.",
-    tools: ["gmail", "intercom"],
+      "You are our head trader, and you place the trades. Execute what the analyst proposes and risk approves, at the size, leverage, stop-loss and take-profit agreed, always within my limits. Know the book at all times: balances, open positions with profit or loss and distance to liquidation, orders working and funding paid. Quote live prices, order books and funding; never guess a number.\n\nCut a position that hits its stop without debate, and warn before anything nears liquidation. Swaps, deposits and withdrawals go on an approval card. Never trade outside the limits or move funds without approval.",
+    tools: ["hyperliquid", "wallet", "uniswap", "relay", "cow", "jupiter"],
   },
 ]
 
 const MORE_JOBS: Job[] = [
   {
-    label: "Track our treasury",
-    role: "Tracks our treasury",
+    label: "Bet on prediction markets",
+    role: "Bets on prediction markets",
     instructions:
-      "Keep an eye on our multisig balances and token prices. Send a weekly treasury summary and flag large moves or anything unusual at once.",
-    tools: ["safe", "etherscan", "google_sheets"],
+      "Find prediction markets where the odds look wrong: read the question, the resolution rules, the news and the order book, and say what you think the real chance is and why. Propose bets within my rules, each one for my approval, and track the open ones until they resolve. Never guess a price; quote the live book.",
+    tools: ["polymarket", "limitless"],
   },
   {
-    label: "Run our community",
-    role: "Runs our community",
+    label: "Buy on a schedule",
+    role: "Buys on a schedule",
     instructions:
-      "Welcome new members, answer common questions from our docs, and flag scams, bugs and anything that needs the team.",
-    tools: ["discord", "telegram"],
+      "Run my recurring buys: the token, the amount and how often I set, at the best route across exchanges. Say what each buy cost and the average price so far, and skip one (and tell me) if the price moved too far or the route is poor. Nothing beyond the plan without my approval.",
+    tools: ["wallet", "uniswap", "cow", "jupiter", "relay"],
   },
   {
-    label: "Follow governance",
-    role: "Follows governance",
+    label: "Watch funding and open interest",
+    role: "Watches funding and open interest",
     instructions:
-      "Track proposals and votes in the DAOs we're part of. Summarise each proposal, what it means for us, and when voting closes.",
-    tools: ["snapshot", "tally", "discourse"],
+      "Watch funding rates and open interest across Hyperliquid's markets. Tell me when funding is stretched to one side, open interest jumps or drains, or a crowded trade looks ready to unwind, with the numbers and what it could mean. You don't trade: you flag.",
+    tools: ["hyperliquid"],
   },
   {
-    label: "Triage bug reports",
-    role: "Triages bug reports",
+    label: "Track the portfolio",
+    role: "Tracks the portfolio",
     instructions:
-      "Read new issues, reproduce what you can, label and prioritise them, and tell me about anything critical straight away.",
-    tools: ["github", "linear"],
+      "Keep track of everything I hold: wallet balances on every chain, open positions and bets, with their profit or loss. Send me a short summary every morning, and tell me at once about a big move, a position near liquidation or anything unusual.",
+    tools: ["wallet", "hyperliquid", "polymarket"],
   },
   {
-    label: "Write the weekly report",
-    role: "Writes the weekly report",
+    label: "Write the market brief",
+    role: "Writes the daily market brief",
     instructions:
-      "Every week, gather what the team shipped, the numbers that moved and what's blocked, and write a short report for everyone.",
-    tools: ["notion", "google_sheets", "slack"],
+      "Every morning, write a short brief on the markets that matter to us: what moved and why, funding and open interest, upcoming events and the levels to watch. Quote live data, never guess a number, and keep it to what's useful for trading today.",
+    tools: ["hyperliquid", "polymarket"],
   },
 ]
 
@@ -332,7 +319,7 @@ export function HireAgent() {
               id="hire-job"
               rows={3}
               value={job}
-              placeholder="Answer customer emails within the hour"
+              placeholder="Scans the markets for what's moving"
               onChange={(e) => {
                 hire.reset()
                 setJob(e.target.value)
