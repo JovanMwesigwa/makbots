@@ -102,4 +102,15 @@ export class TradingSessionsController {
   ) {
     return this.sessions.stop(user, organisationId, sessionId);
   }
+
+  /** Picks a stopped (or failed) session up again, for the time it had left. */
+  @Post(':sessionId/resume')
+  @HttpCode(200)
+  resume(
+    @CurrentUser() user: PublicUser,
+    @Param('organisationId', ParseUUIDPipe) organisationId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+  ) {
+    return this.sessions.resume(user, organisationId, sessionId);
+  }
 }

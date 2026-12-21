@@ -23,7 +23,8 @@ export function useTradingSession(teamChatId: string | null | undefined, enabled
     refetchInterval: (q) => (q.state.data && q.state.data.status !== "ended" ? REFRESH_MS : false),
   })
   const session = query.data ?? null
-  return { session, running: !!session && session.status !== "ended", query }
+  // Trading: running, or closing up (not while it waits for its USDC).
+  return { session, running: session?.status === "running" || session?.status === "ending", query }
 }
 
 /** The time now, moved on every half minute (for "26m left"). */

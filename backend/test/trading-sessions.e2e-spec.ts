@@ -46,6 +46,8 @@ const UNIVERSE = [
 type Position = { coin: string; szi: string; entryPx: string };
 let positions: Position[] = [];
 let fills: Record<string, unknown>[] = [];
+/** The main exchange's free USDC (a test empties it to see a live session wait for funding). */
+let withdrawable = '5000';
 const exchanged: Record<string, unknown>[] = [];
 
 const transport = {
@@ -153,7 +155,7 @@ function info(payload: Record<string, unknown>) {
           totalMarginUsed: '0',
         },
         crossMaintenanceMarginUsed: '0',
-        withdrawable: dex ? '0' : '5000',
+        withdrawable: dex ? '0' : withdrawable,
         assetPositions: (dex ? [] : positions).map((p) => {
           const value = Math.abs(Number(p.szi)) * Number(PRICES[p.coin]);
           return {
@@ -1103,6 +1105,29 @@ describe('Trading sessions (e2e)', () => {
     // Over: it can't be changed any more.
     await me.update(id, { minutes: 300 }, 409);
 
+    // Stopped: it can be picked up again, for the time it had left.
+    answers = ['Back on it.', 'Back on it.', 'Back on it.'];
+    const resumed = await http()
+      .post(`/organisations/${me.orgId}/trading-sessions/${id}/resume`)
+      .auth(me.token, auth)
+      .expect(200);
+    expect(resumed.body).toMatchObject({ status: 'running', endReason: null });
+    expect(new Date(resumed.body.endsAt as string).getTime()).toBeGreaterThan(
+      Date.now() + 60 * 60_000,
+    );
+    await settled();
+    expect(
+      (await messages(me.conversationId))
+        .map(textOf)
+        .some((t) => t.includes('**Trading session resumed**')),
+    ).toBe(true);
+    // Running: nothing to resume.
+    await http()
+      .post(`/organisations/${me.orgId}/trading-sessions/${id}/resume`)
+      .auth(me.token, auth)
+      .expect(409);
+    await me.stop(id);
+
     // It's in the group's list, and opens again from there (someone else's doesn't).
     const list = await me.history();
     expect(list.body).toEqual([
@@ -1259,13 +1284,14 @@ describe('Trading sessions (e2e)', () => {
     expect(trade).toMatchObject({ market: 'ETH', status: 'open' });
     expect(trade.positionId).not.toBeNull();
 
-    // Another live session on the same account can't use what this one put up.
+    // Another live session on the same account can't use what this one put
+    // up: it waits for the difference (5000 free, 400 of it set aside here).
     const { body: second } = await http()
       .post(`/organisations/${me.orgId}/team-chats`)
       .auth(me.token, auth)
       .send({ name: 'Second desk', agentIds: [me.byName.tiko] })
       .expect(201);
-    const refused = await http()
+    const short = await http()
       .post(`/organisations/${me.orgId}/trading-sessions`)
       .auth(me.token, auth)
       .send({
@@ -1276,10 +1302,12 @@ describe('Trading sessions (e2e)', () => {
         }),
         teamChatId: second.id,
       })
-      .expect(400);
-    expect(refused.body.message).toContain(
-      'set aside for your other live session',
-    );
+      .expect(201);
+    expect(short.body).toMatchObject({
+      status: 'funding',
+      funding: { amountUsd: 301 },
+    });
+    await me.stop(short.body.id as string);
 
     // Stopped by the user: the position is closed on Hyperliquid.
     move({ ETH: '4100' });
@@ -1309,6 +1337,99 @@ describe('Trading sessions (e2e)', () => {
       closedBy: 'session_end',
     });
     expect(stopped.body.trades[0].pnlUsd).toBeGreaterThan(0);
+
+    // Nothing free on Hyperliquid: it waits for USDC on Base, asks for it in
+    // the chat, moves it over itself once it's there, and starts once it's credited.
+    withdrawable = '0';
+    const hyperliquid = app.get(Hyperliquid);
+    let onBase = 0;
+    const walletUsdc = vi
+      .spyOn(hyperliquid, 'walletUsdc')
+      .mockImplementation(() =>
+        Promise.resolve({ address: ADDRESS, network: 'Base', usdc: onBase }),
+      );
+    const deposit = vi.spyOn(hyperliquid, 'deposit').mockResolvedValue({
+      deposited: '11 USDC from Base',
+      arrives: 'on Hyperliquid in about 20 seconds',
+      link: 'https://basescan.org/tx/0xabc',
+      bridged: { link: 'https://basescan.org/tx/0xabc', note: '' },
+    });
+    const waiting = await me.start(
+      setup(me, {
+        mode: 'live',
+        budgetUsd: 10,
+        roles: { [me.byName.tiko]: 'trader' },
+      }),
+    );
+    expect(waiting.body).toMatchObject({
+      status: 'funding',
+      funding: {
+        stage: 'waiting',
+        address: ADDRESS,
+        network: 'Base',
+        amountUsd: 11,
+      },
+    });
+    const fundingId = waiting.body.id as string;
+    // One at a time in a chat, a waiting one included.
+    await me.start(setup(me, { mode: 'live', budgetUsd: 10 }), 409);
+    expect(
+      (await messages(me.conversationId))
+        .map(textOf)
+        .some((t) => t.includes('Send **11 USDC on Base**')),
+    ).toBe(true);
+    // Not there yet: nothing sent.
+    await sessions.tick(fundingId);
+    expect(deposit).not.toHaveBeenCalled();
+    // It arrives: moved over, once, from Base.
+    onBase = 11;
+    await Promise.all([sessions.tick(fundingId), sessions.tick(fundingId)]);
+    expect(deposit).toHaveBeenCalledTimes(1);
+    expect(deposit.mock.calls[0][2]).toMatchObject({
+      amount: '11',
+      network: 'base',
+    });
+    expect((await me.one(fundingId)).body.funding).toMatchObject({
+      stage: 'crediting',
+      link: 'https://basescan.org/tx/0xabc',
+    });
+    // Credited on Hyperliquid: trading starts, for its full length from now.
+    withdrawable = '10.5';
+    answers = ['Watching.'];
+    await sessions.tick(fundingId);
+    await settled();
+    const begun = await me.one(fundingId);
+    expect(begun.body).toMatchObject({ status: 'running', funding: null });
+    expect(
+      new Date(begun.body.endsAt as string).getTime() -
+        new Date(begun.body.startedAt as string).getTime(),
+    ).toBe(120 * 60_000);
+    await me.stop(fundingId);
+
+    // Called off while it waits: ended, nothing traded, nothing sent.
+    withdrawable = '0';
+    onBase = 0;
+    deposit.mockClear();
+    const called = await me.start(
+      setup(me, {
+        mode: 'live',
+        budgetUsd: 10,
+        roles: { [me.byName.tiko]: 'trader' },
+      }),
+    );
+    const off = await me.stop(called.body.id as string);
+    expect(off.body).toMatchObject({ status: 'ended', endReason: 'stopped' });
+    expect(deposit).not.toHaveBeenCalled();
+    expect(
+      (await messages(me.conversationId))
+        .map(textOf)
+        .some((t) =>
+          t.includes("**Live session didn't start.** You called it off."),
+        ),
+    ).toBe(true);
+    walletUsdc.mockRestore();
+    deposit.mockRestore();
+    withdrawable = '5000';
 
     // Liquidated on Hyperliquid: the chat is told, and the crew woken, like a stop.
     move({ ETH: '4000' });

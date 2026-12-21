@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { toast } from "@/components/ui/toast"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { errorInfo } from "@/lib/api/errors"
 import type { SessionRole, TradingSession, TradingStrategy } from "@/lib/api/types"
 import { useTRPC } from "@/trpc/client"
@@ -91,22 +92,28 @@ export function SaveStrategyButton({
 
   return (
     <>
-      <Button
-        size="sm"
-        variant="outline"
-        aria-label="Save as strategy"
-        className={className}
-        disabled={disabled}
-        onClick={() => {
-          save.reset()
-          setName("")
-          setSummary("")
-          setOpen(true)
-        }}
-      >
-        <BookmarkPlusIcon data-icon="inline-start" />
-        Save
-      </Button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label="Save as strategy"
+              className={className}
+              disabled={disabled}
+              onClick={() => {
+                save.reset()
+                setName("")
+                setSummary("")
+                setOpen(true)
+              }}
+            />
+          }
+        >
+          <BookmarkPlusIcon />
+        </TooltipTrigger>
+        <TooltipContent>Save as strategy</TooltipContent>
+      </Tooltip>
       <Dialog open={open} onOpenChange={(next) => !next && !save.isPending && setOpen(false)}>
         <DialogContent className="flex flex-col gap-0 p-0 sm:max-w-md">
           <form onSubmit={submit} className="flex flex-col">
