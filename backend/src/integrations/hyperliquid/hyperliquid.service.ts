@@ -1628,6 +1628,23 @@ export class Hyperliquid {
     return { wallet, token, units, has, fees, network, problems };
   }
 
+  /** The Privy wallet's address and its USDC on a network (what a deposit can send from there). */
+  async walletUsdc(userId: string, network: CctpNetwork = 'base') {
+    const wallet = await this.dapps.pick(
+      userId,
+      network,
+      HYPERLIQUID_DAPP,
+      'privy',
+    );
+    const token = wallet.known.find((t) => t.symbol === 'USDC');
+    const units = token ? await wallet.balance(token) : 0n;
+    return {
+      address: wallet.address,
+      network: wallet.chain.name,
+      usdc: Number(fromUnits(units, token?.decimals ?? 6)),
+    };
+  }
+
   /** The network to deposit from: Base if it holds enough, else the first that does, else Base. */
   private async richest(userId: string, units: bigint): Promise<CctpNetwork> {
     for (const network of CCTP_NETWORKS) {

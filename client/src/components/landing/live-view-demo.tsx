@@ -148,6 +148,7 @@ function sessionAt(k: number, startedAt: number): TradingSession {
     mode: "paper",
     status: "running",
     endReason: null,
+    funding: null,
     budgetUsd: BUDGET,
     rules: {
       markets: ["BTC", "ETH", "SOL", "HYPE", "DOGE", "xyz:GOLD"],

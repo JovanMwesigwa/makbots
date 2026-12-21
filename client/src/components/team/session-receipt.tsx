@@ -17,6 +17,8 @@ const ENDED: Record<NonNullable<TradingSession["endReason"]>, string> = {
   time: "Time was up",
   drawdown: "Hit its loss limit",
   stopped: "Stopped by you",
+  failed: "Ran into a problem",
+  unfunded: "Never got its USDC",
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, {

@@ -4,13 +4,14 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { AuthorizationService } from '@nestjs/authorization';
 import { ChatService } from '../conversations/chat.service.js';
-import type {
+import {
   Prisma,
-  SessionTrade,
-  TradingSession,
+  type SessionTrade,
+  type TradingSession,
 } from '../generated/prisma/client.js';
 import {
   dexOf,
@@ -22,7 +23,10 @@ import { summarize } from '../integrations/hyperliquid/hyperliquid-candles.js';
 import { Hyperliquid } from '../integrations/hyperliquid/hyperliquid.service.js';
 import { paperExit, pnl } from '../integrations/hyperliquid/perps-strategy.js';
 import { PerpsWatcher } from '../integrations/hyperliquid/perps-watch.js';
-import { ToolInputError } from '../integrations/integration-tools.js';
+import {
+  IntegrationApiError,
+  ToolInputError,
+} from '../integrations/integration-tools.js';
 import { OrganisationPolicy } from '../organisations/organisation.policy.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { isTimeZone } from '../schedules/schedule-timing.js';
@@ -115,6 +119,38 @@ export interface StartSession {
 }
 
 /** What changing a running session asks for (each part optional). */
+/**
+ * A live session waiting for its money (the `funding` column): the user's
+ * Hyperliquid account hadn't enough free, so the trader asked for USDC on
+ * Base, watches the Privy wallet for it, moves it to Hyperliquid itself
+ * (starting the session was the go-ahead), and starts trading once it's
+ * credited.
+ */
+export interface Funding {
+  /** waiting: for USDC on Base; depositing: sending it; crediting: on its way to Hyperliquid; done: trading. */
+  stage: 'waiting' | 'depositing' | 'crediting' | 'done';
+  /** The Privy wallet, on Base (also the Hyperliquid account). */
+  address: string;
+  /** What's asked for and moved: the shortfall, plus Circle's fee and a little room. */
+  amountUsd: number;
+  /** How long it trades, from when it starts. */
+  minutes: number;
+  since: string;
+  depositedAt?: string;
+  link?: string;
+  tries: number;
+  error?: string;
+}
+
+/** How long a live session waits for its USDC on Base. */
+export const FUNDING_WAIT_MINUTES = 30;
+/** And then for Hyperliquid to credit the deposit (Circle's Fast Transfer is about 20 seconds). */
+const CREDIT_WAIT_MINUTES = 15;
+/** Asked for over the shortfall: Circle's fee, and a little room. */
+const FUNDING_BUFFER_USD = 1;
+/** Failed deposits before it gives up. */
+const FUNDING_TRIES = 3;
+
 export interface UpdateSession {
   rules?: SessionRules;
   /** The whole crew as it should be now, by agent id. */
@@ -293,7 +329,10 @@ export class TradingSessionsService {
       if (brief) briefs[id] = brief;
     }
     const running = await this.prisma.tradingSession.findFirst({
-      where: { conversationId: group.conversationId, status: 'running' },
+      where: {
+        conversationId: group.conversationId,
+        status: { in: ['funding', 'running', 'ending'] },
+      },
     });
     if (running)
       throw new ConflictException(
@@ -304,48 +343,39 @@ export class TradingSessionsService {
       dto.rules.markets,
       dto.rules.maxLeverage,
     );
+    // Live: the money must be free on Hyperliquid. When it isn't, the
+    // session waits for it: USDC on Base, which the trader moves over.
+    const now = new Date();
+    let funding: Funding | null = null;
+    let wallet: { usdc: number; address: string } | null = null;
+    let free = 0;
     if (dto.mode === 'live') {
-      const account = await this.hyperliquid
-        .account(user.id, true)
-        .catch((error: unknown) => {
+      free = (
+        await this.freeOnHyperliquid(user.id).catch((error: unknown) => {
           throw new BadRequestException(
             error instanceof Error ? error.message : String(error),
           );
-        });
-      // The account is shared: the user's other live sessions keep what
-      // they put up (less what's already in their positions, which
-      // Hyperliquid no longer counts as free).
-      const others = await this.prisma.tradingSession.findMany({
-        where: {
-          userId: user.id,
-          mode: 'live',
-          status: { in: ['running', 'ending'] },
-        },
-        select: {
-          budgetUsd: true,
-          trades: { where: { status: 'open' }, select: { marginUsd: true } },
-        },
-      });
-      const reserved = others.reduce(
-        (sum, s) =>
-          sum +
-          Math.max(
-            0,
-            Number(s.budgetUsd) -
-              s.trades.reduce((m, t) => m + Number(t.marginUsd), 0),
-          ),
-        0,
-      );
-      const free = Math.max(0, account.withdrawable - reserved);
-      if (free < dto.budgetUsd)
-        throw new BadRequestException(
-          reserved > 0
-            ? `Your Hyperliquid account has ${usd(account.withdrawable)} free, and ${usd(reserved)} of it is set aside for your other live session${others.length === 1 ? '' : 's'}: ${usd(free)} is left. Deposit more, put up less, or stop the other one.`
-            : `Your Hyperliquid account has ${usd(account.withdrawable)} free: deposit more, or put up less.`,
-        );
+        })
+      ).free;
+      if (free < dto.budgetUsd) {
+        wallet = await this.hyperliquid
+          .walletUsdc(user.id, 'base')
+          .catch((error: unknown) => {
+            throw new BadRequestException(
+              error instanceof Error ? error.message : String(error),
+            );
+          });
+        funding = {
+          stage: 'waiting',
+          address: wallet.address,
+          amountUsd: Math.ceil(dto.budgetUsd - free + FUNDING_BUFFER_USD),
+          minutes: dto.minutes,
+          since: now.toISOString(),
+          tries: 0,
+        };
+      }
     }
 
-    const now = new Date();
     const session = await this.prisma.tradingSession.create({
       data: {
         organisationId,
@@ -361,16 +391,19 @@ export class TradingSessionsService {
         startedAt: now,
         endsAt: new Date(now.getTime() + dto.minutes * 60_000),
         nextRoundAt: now,
+        ...(funding && { status: 'funding', funding: funding as object }),
       },
     });
-    await this.prisma.sessionSnapshot.create({
-      data: { sessionId: session.id, equityUsd: session.budgetUsd },
-    });
-    await this.announce(
-      session,
-      `**${session.mode === 'paper' ? 'Paper' : 'Live'} trading session started** with ${usd(dto.budgetUsd)} on Hyperliquid, until ${this.timeWords(session.endsAt, session.timeZone)}. ${await this.crewWords(session)}`,
-    );
-    await this.tick(session.id);
+    if (funding && wallet) {
+      const short = funding.amountUsd - wallet.usdc;
+      await this.announce(
+        session,
+        short > 0
+          ? `**Live session: waiting for USDC.** To trade with ${usd(dto.budgetUsd)}, your Hyperliquid account needs ${usd(dto.budgetUsd)} free, and it has ${usd(free)}. Send **${+short.toFixed(2)} USDC on Base** to your wallet${wallet.usdc > 0 ? ` (it has ${+wallet.usdc.toFixed(2)} there)` : ''}:\n\n\`${funding.address}\`\n\nI'm watching for it. Once it's there I'll move ${funding.amountUsd} USDC to Hyperliquid myself and we start trading. I'll wait ${FUNDING_WAIT_MINUTES} minutes; stop the session to cancel.`
+          : `**Live session: funding it.** Your Hyperliquid account has ${usd(free)} free for ${usd(dto.budgetUsd)}, so I'm moving ${funding.amountUsd} USDC from your wallet on Base to Hyperliquid, then we start trading.`,
+      );
+      await this.tick(session.id);
+    } else await this.begin(session);
     await this.queue.plan({ sessionId: session.id, at: nextSessionTick() });
     return this.view(
       await this.prisma.tradingSession.findUniqueOrThrow({
@@ -393,6 +426,13 @@ export class TradingSessionsService {
       } catch (error) {
         if (error instanceof ToolInputError)
           throw new BadRequestException(error.message);
+        // Hyperliquid unreachable or failing: said so, not "Internal server error".
+        if (error instanceof IntegrationApiError)
+          throw error.status >= 500
+            ? new ServiceUnavailableException(
+                "Couldn't reach Hyperliquid right now: try again in a moment.",
+              )
+            : new BadRequestException(error.message);
         throw error;
       }
     }
@@ -567,6 +607,307 @@ export class TradingSessionsService {
     return this.view(updated);
   }
 
+  /** A session with its money: its first snapshot, the start posted, its first round. */
+  private async begin(session: TradingSession) {
+    await this.prisma.sessionSnapshot.create({
+      data: { sessionId: session.id, equityUsd: session.budgetUsd },
+    });
+    await this.announce(
+      session,
+      `**${session.mode === 'paper' ? 'Paper' : 'Live'} trading session started** with ${usd(Number(session.budgetUsd))} on Hyperliquid, until ${this.timeWords(session.endsAt, session.timeZone)}. ${await this.crewWords(session)}`,
+    );
+    await this.tick(session.id);
+  }
+
+  /**
+   * What the user's Hyperliquid account has free for a live session: its
+   * free balance, less what their other live sessions have put up (less
+   * what's already in their positions, which Hyperliquid no longer counts
+   * as free; all of it for one still being funded).
+   */
+  private async freeOnHyperliquid(userId: string, except?: string) {
+    const account = await this.hyperliquid.account(userId, true);
+    const others = await this.prisma.tradingSession.findMany({
+      where: {
+        userId,
+        mode: 'live',
+        status: { in: ['funding', 'running', 'ending'] },
+        ...(except && { id: { not: except } }),
+      },
+      select: {
+        status: true,
+        budgetUsd: true,
+        trades: { where: { status: 'open' }, select: { marginUsd: true } },
+      },
+    });
+    const reserved = others.reduce(
+      (sum, s) =>
+        sum +
+        (s.status === 'funding'
+          ? Number(s.budgetUsd)
+          : Math.max(
+              0,
+              Number(s.budgetUsd) -
+                s.trades.reduce((m, t) => m + Number(t.marginUsd), 0),
+            )),
+      0,
+    );
+    return {
+      free: Math.max(0, account.withdrawable - reserved),
+      withdrawable: account.withdrawable,
+      reserved,
+    };
+  }
+
+  /**
+   * A live session waiting for its money, on each check: started once it's
+   * free on Hyperliquid; meanwhile the wallet on Base is watched, and USDC
+   * that's arrived is moved over (once: the stage is claimed first).
+   */
+  private async fund(session: TradingSession): Promise<string | null> {
+    const funding = session.funding as unknown as Funding;
+    const now = Date.now();
+    let free: number;
+    try {
+      free = (await this.freeOnHyperliquid(session.userId, session.id)).free;
+    } catch (error) {
+      this.logger.warn(
+        `Session ${session.id} not funded yet: ${String(error)}`,
+      );
+      return nextSessionTick(now + SESSION_RETRY_MS);
+    }
+    if (free >= Number(session.budgetUsd)) {
+      await this.funded(session, funding);
+      return nextSessionTick();
+    }
+    if (funding.stage === 'depositing' || funding.stage === 'crediting') {
+      const sent = Date.parse(funding.depositedAt ?? funding.since);
+      if (now - sent > CREDIT_WAIT_MINUTES * 60_000) {
+        await this.unfunded(
+          session,
+          `The deposit hasn't reached Hyperliquid in ${CREDIT_WAIT_MINUTES} minutes${funding.link ? ` ([transaction](${funding.link}))` : ''}. The USDC isn't lost: it lands in your Hyperliquid account, and you can start again then.`,
+        );
+        return null;
+      }
+      return nextSessionTick();
+    }
+    if (now - Date.parse(funding.since) > FUNDING_WAIT_MINUTES * 60_000) {
+      await this.unfunded(
+        session,
+        `No USDC arrived on Base in ${FUNDING_WAIT_MINUTES} minutes.`,
+      );
+      return null;
+    }
+    let has: number;
+    try {
+      has = (await this.hyperliquid.walletUsdc(session.userId, 'base')).usdc;
+    } catch (error) {
+      this.logger.warn(
+        `Session ${session.id}: wallet not read: ${String(error)}`,
+      );
+      return nextSessionTick(now + SESSION_RETRY_MS);
+    }
+    if (has < funding.amountUsd) return nextSessionTick();
+
+    // Claimed first, so two checks at once can't both send it.
+    const sending: Funding = {
+      ...funding,
+      stage: 'depositing',
+      depositedAt: new Date().toISOString(),
+    };
+    const { count } = await this.prisma.tradingSession.updateMany({
+      where: {
+        id: session.id,
+        status: 'funding',
+        funding: { path: ['stage'], equals: 'waiting' },
+      },
+      data: { funding: sending as object },
+    });
+    if (!count) return nextSessionTick();
+    try {
+      const sent = await this.hyperliquid.deposit(
+        session.userId,
+        this.traderOf(session),
+        { amount: String(funding.amountUsd), network: 'base', checkout: {} },
+      );
+      const link = 'link' in sent ? sent.link : undefined;
+      await this.prisma.tradingSession.update({
+        where: { id: session.id },
+        data: {
+          funding: {
+            ...sending,
+            stage: 'crediting',
+            error: undefined,
+            ...(link && { link }),
+          } as object,
+        },
+      });
+      await this.announce(
+        session,
+        `**${funding.amountUsd} USDC is on Base.** Moving it to your Hyperliquid account now${link ? ` ([transaction](${link}))` : ''}: it lands in about 20 seconds, then we start trading.`,
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const tries = funding.tries + 1;
+      if (tries >= FUNDING_TRIES) {
+        await this.unfunded(
+          session,
+          `I couldn't move the USDC to Hyperliquid: ${message}`,
+        );
+        return null;
+      }
+      await this.prisma.tradingSession.update({
+        where: { id: session.id },
+        data: {
+          funding: { ...funding, tries, error: message } as object,
+        },
+      });
+      if (message !== funding.error)
+        await this.announce(
+          session,
+          `Couldn't move the USDC to Hyperliquid yet: ${message} I'll try again in a minute.`,
+        );
+      return nextSessionTick(now + 60_000);
+    }
+    return nextSessionTick();
+  }
+
+  /** Its money is on Hyperliquid: it starts now, for its full length. */
+  private async funded(session: TradingSession, funding: Funding) {
+    const now = new Date();
+    const { count } = await this.prisma.tradingSession.updateMany({
+      where: { id: session.id, status: 'funding' },
+      data: {
+        status: 'running',
+        startedAt: now,
+        endsAt: new Date(now.getTime() + funding.minutes * 60_000),
+        nextRoundAt: now,
+        funding: { ...funding, stage: 'done' } as object,
+      },
+    });
+    if (!count) return;
+    await this.begin(
+      await this.prisma.tradingSession.findUniqueOrThrow({
+        where: { id: session.id },
+      }),
+    );
+  }
+
+  /** It never got its money (or the user called it off first): ended, nothing traded. */
+  private async unfunded(
+    session: TradingSession,
+    why: string,
+    reason: 'unfunded' | 'stopped' = 'unfunded',
+  ) {
+    const funding = session.funding as unknown as Funding | null;
+    const { count } = await this.prisma.tradingSession.updateMany({
+      where: { id: session.id, status: 'funding' },
+      data: {
+        status: 'ended',
+        endReason: reason,
+        endedAt: new Date(),
+        pendingWakes: [],
+        result: bookOf(Number(session.budgetUsd), [], new Map()) as object,
+      },
+    });
+    if (!count) return;
+    const moved =
+      funding && funding.stage !== 'waiting'
+        ? ` The ${funding.amountUsd} USDC moved stays in your Hyperliquid account for the next one.`
+        : '';
+    await this.announce(
+      session,
+      `**Live session didn't start.** ${why} Nothing was traded.${moved}`,
+    );
+  }
+
+  /**
+   * Picks up a session that was stopped, or ended on a problem (the
+   * network, a model): the same crew, limits and book (what it made and
+   * lost so far), trading again for the time it had left (at least the
+   * shortest session). Only the group's latest, with nothing else running
+   * there; live, the money left must still be free on Hyperliquid.
+   */
+  async resume(user: PublicUser, organisationId: string, sessionId: string) {
+    const session = await this.owned(user, organisationId, sessionId);
+    if (session.status !== 'ended')
+      throw new ConflictException(
+        "It's still going: there's nothing to resume.",
+      );
+    if (session.endReason !== 'stopped' && session.endReason !== 'failed')
+      throw new ConflictException(
+        session.endReason === 'time'
+          ? 'Its time ran out: start a new one instead.'
+          : session.endReason === 'drawdown'
+            ? 'It hit its loss limit: start a new one instead.'
+            : 'It never started: start a new one instead.',
+      );
+    const newer = await this.prisma.tradingSession.findFirst({
+      where: {
+        conversationId: session.conversationId,
+        id: { not: session.id },
+        OR: [
+          { startedAt: { gt: session.startedAt } },
+          { status: { in: ['funding', 'running', 'ending'] } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (newer)
+      throw new ConflictException(
+        'A newer session is in this group: only the latest can be resumed.',
+      );
+    const book = session.result as unknown as Book | null;
+    const left = Math.max(
+      0,
+      session.endsAt.getTime() - (session.endedAt ?? session.endsAt).getTime(),
+    );
+    const minutes = Math.max(MIN_SESSION_MINUTES, Math.ceil(left / 60_000));
+    if (session.mode === 'live') {
+      const need = book?.equityUsd ?? Number(session.budgetUsd);
+      const { free } = await this.freeOnHyperliquid(
+        session.userId,
+        session.id,
+      ).catch((error: unknown) => {
+        throw new BadRequestException(
+          error instanceof Error ? error.message : String(error),
+        );
+      });
+      if (free < need)
+        throw new BadRequestException(
+          `It needs ${usd(need)} free on Hyperliquid to pick up where it left off, and there's ${usd(free)}: deposit more, or start a new one.`,
+        );
+    }
+    const now = new Date();
+    const { count } = await this.prisma.tradingSession.updateMany({
+      where: { id: session.id, status: 'ended' },
+      data: {
+        status: 'running',
+        endReason: null,
+        endedAt: null,
+        result: Prisma.DbNull,
+        pendingWakes: [],
+        endsAt: new Date(now.getTime() + minutes * 60_000),
+        nextRoundAt: now,
+      },
+    });
+    if (!count) throw new ConflictException('It was just changed: try again.');
+    const resumed = await this.prisma.tradingSession.findUniqueOrThrow({
+      where: { id: session.id },
+    });
+    await this.announce(
+      resumed,
+      `**Trading session resumed**, picking up where it left off${book ? ` at ${usd(book.equityUsd)} (${signed(book.totalPnlUsd)} so far)` : ''}, until ${this.timeWords(resumed.endsAt, resumed.timeZone)}. ${await this.crewWords(resumed)}`,
+    );
+    await this.tick(resumed.id);
+    await this.queue.plan({ sessionId: resumed.id, at: nextSessionTick() });
+    return this.view(
+      await this.prisma.tradingSession.findUniqueOrThrow({
+        where: { id: session.id },
+      }),
+    );
+  }
+
   /** The user stops it: everything it holds is closed. */
   async stop(user: PublicUser, organisationId: string, sessionId: string) {
     await this.member(user, organisationId);
@@ -574,6 +915,8 @@ export class TradingSessionsService {
       where: { id: sessionId, userId: user.id, organisationId },
     });
     if (!session) throw new NotFoundException('No such session.');
+    if (session.status === 'funding')
+      await this.unfunded(session, 'You called it off.', 'stopped');
     if (session.status === 'running') await this.finish(session, 'stopped');
     return this.view(
       await this.prisma.tradingSession.findUniqueOrThrow({
@@ -718,6 +1061,8 @@ export class TradingSessionsService {
       where: { id: sessionId, userId: user.id, organisationId },
     });
     if (!session) throw new NotFoundException('No such session.');
+    if (session.status === 'funding')
+      await this.unfunded(session, 'You called it off.', 'stopped');
     if (session.status === 'running') await this.finish(session, 'stopped');
     session = await this.prisma.tradingSession.findUniqueOrThrow({
       where: { id: session.id },
@@ -789,7 +1134,9 @@ export class TradingSessionsService {
     const session = await this.prisma.tradingSession.findUnique({
       where: { id: sessionId },
     });
-    if (!session || session.status !== 'running') return null;
+    if (!session) return null;
+    if (session.status === 'funding') return this.fund(session);
+    if (session.status !== 'running') return null;
     let mids: Map<string, number>;
     try {
       mids = await this.mids(session);
@@ -829,7 +1176,7 @@ export class TradingSessionsService {
   /** Running sessions, for the sweep that restarts a broken chain. */
   async running(): Promise<string[]> {
     const rows = await this.prisma.tradingSession.findMany({
-      where: { status: 'running' },
+      where: { status: { in: ['funding', 'running'] } },
       select: { id: true },
     });
     return rows.map((r) => r.id);
@@ -2198,11 +2545,17 @@ export class TradingSessionsService {
   }
 
   /** A notice in the group chat (and the user's paired apps), from the first trader. */
-  private async announce(session: TradingSession, text: string) {
+  /** The crew's trader (or its first member): who speaks for the session, and moves its money. */
+  private traderOf(session: Pick<TradingSession, 'roles'>) {
     const roles = session.roles as Record<string, SessionRole>;
-    const agentId =
+    return (
       Object.entries(roles).find(([, role]) => role === 'trader')?.[0] ??
-      Object.keys(roles)[0];
+      Object.keys(roles)[0]
+    );
+  }
+
+  private async announce(session: TradingSession, text: string) {
+    const agentId = this.traderOf(session);
     await this.orders.announce(
       {
         organisationId: session.organisationId,
@@ -2293,6 +2646,23 @@ export class TradingSessionsService {
     });
   }
 
+  /** A live session's funding, while it waits: what to send where, and how far it's got. */
+  private fundingView(session: TradingSession) {
+    const funding = session.funding as unknown as Funding | null;
+    if (session.status !== 'funding' || !funding) return null;
+    return {
+      stage: funding.stage,
+      address: funding.address,
+      network: 'Base',
+      amountUsd: funding.amountUsd,
+      waitsUntil: new Date(
+        Date.parse(funding.since) + FUNDING_WAIT_MINUTES * 60_000,
+      ).toISOString(),
+      link: funding.link ?? null,
+      error: funding.error ?? null,
+    };
+  }
+
   /** The session for the group chat's panel. */
   private async view(session: TradingSession) {
     const [trades, snapshots, members, proposals, watches] = await Promise.all([
@@ -2352,6 +2722,7 @@ export class TradingSessionsService {
       endedAt: session.endedAt?.toISOString() ?? null,
       nextRoundAt:
         session.status === 'running' ? session.nextRoundAt.toISOString() : null,
+      funding: this.fundingView(session),
       members,
       book,
       proposals: proposals.map((p) => ({

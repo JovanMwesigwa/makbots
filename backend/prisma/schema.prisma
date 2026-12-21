@@ -887,9 +887,11 @@ model TradingSession {
   roles          Json
   /// What each member is there to do, in the user's words: { [agentId]: text }. Every member reads them all.
   briefs         Json      @default("{}")
-  /// running | ended
+  /// funding | running | ending | ended (funding: live, waiting for its USDC to reach Hyperliquid)
   status         String    @default("running")
-  /// Why it ended: time | drawdown | stopped | failed.
+  /// A live session's funding while it waits (trading-sessions.service.ts, Funding): the USDC asked for on Base, and the deposit.
+  funding        Json?
+  /// Why it ended: time | drawdown | stopped | failed | unfunded.
   endReason      String?   @map("end_reason")
   /// How long it may go quiet before the team checks in anyway (set by makbots, from its length).
   roundMinutes   Int       @map("round_minutes")

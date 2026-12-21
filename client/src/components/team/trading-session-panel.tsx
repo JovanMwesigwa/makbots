@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeftIcon,
   ChartCandlestickIcon,
+  CheckIcon,
   ChevronRightIcon,
   HistoryIcon,
   InfoIcon,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
+import { WalletDeposit } from "@/components/agents/wallet-deposit"
 import { useWorkspace } from "@/components/agents/use-workspace"
 import { Choice, money, price, SideBadge, signed } from "@/components/apps/perps"
 import { SessionReceipt } from "@/components/team/session-receipt"
@@ -53,6 +55,7 @@ import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
 import { dropDraft, hireHref, keepDraft, keptDraft } from "@/lib/hire-return"
 import type {
+  SessionFunding,
   PerpMarket,
   SessionProposal,
   SessionRole,
@@ -109,6 +112,8 @@ const ENDED: Record<NonNullable<TradingSession["endReason"]>, string> = {
   time: "Time was up",
   drawdown: "It hit its loss limit",
   stopped: "You stopped it",
+  failed: "It ran into a problem",
+  unfunded: "It never got its USDC",
 }
 
 const CLOSED_BY: Record<string, string> = {
@@ -194,7 +199,13 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
           {session && !starting && (
             <span className="flex items-center gap-1.5 text-[11px] leading-4 text-g-4">
               {running && <WorkingDot />}
-              {running ? <span className="font-medium text-(--g-st-working-text)">working</span> : "ended"}
+              {session.status === "funding" ? (
+                <span className="font-medium text-(--g-st-working-text)">waiting for USDC</span>
+              ) : running ? (
+                <span className="font-medium text-(--g-st-working-text)">working</span>
+              ) : (
+                "ended"
+              )}
               <span aria-hidden="true">·</span>
               {session.mode === "paper" ? "Paper" : "Live"}
             </span>
@@ -284,7 +295,7 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
         ) : (
           <StartForm
             teamChatId={teamChatId}
-            onStarted={watchLive}
+            onStarted={(started) => (started?.status === "funding" ? setStarting(false) : watchLive())}
             onCancel={session ? () => setStarting(false) : undefined}
           />
         )}
@@ -294,6 +305,72 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
 }
 
 function Overview({ session }: { session: TradingSession }) {
+  if (session.status === "funding" && session.funding) return <Funding session={session} funding={session.funding} />
+  return <Figures session={session} />
+}
+
+/** The steps of a live session's funding, and where it is. */
+const FUNDING_STEPS = [
+  { key: "waiting", label: "USDC arrives on Base" },
+  { key: "crediting", label: "Moved to Hyperliquid" },
+  { key: "done", label: "Trading starts" },
+] as const
+
+/**
+ * A live session waiting for its money: where to send the USDC (the wallet,
+ * on Base, as the deposit card shows it), and the steps after it, which the
+ * team does on its own.
+ */
+function Funding({ session, funding }: { session: TradingSession; funding: SessionFunding }) {
+  const now = useNow()
+  const at = funding.stage === "waiting" ? 0 : 1
+  return (
+    <div className="flex flex-col gap-4 py-4">
+      <p className="t-side text-g-2">
+        To trade live with {money(session.budgetUsd)}, send <strong className="text-g-1">{funding.amountUsd} USDC on Base</strong>{" "}
+        to your wallet. Once it&apos;s there, it&apos;s moved to your Hyperliquid account and trading starts: nothing else to do.
+      </p>
+      {funding.stage === "waiting" && (
+        <WalletDeposit
+          deposit={{
+            walletApp: "privy",
+            address: funding.address,
+            chain: { key: "base", name: funding.network, family: "base", mainnet: true },
+            token: { symbol: "USDC" },
+          }}
+        />
+      )}
+      <ol className="flex flex-col gap-2">
+        {FUNDING_STEPS.map((step, i) => (
+          <li key={step.key} className="flex items-center gap-2.5 t-side">
+            <span
+              className={cn(
+                "flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-medium",
+                i < at ? "bg-(--g-st-done-soft) text-(--g-st-done)" : i === at ? "bg-primary/15 text-primary" : "bg-foreground/[0.06] text-g-4",
+              )}
+            >
+              {i < at ? <CheckIcon className="size-3" /> : i === at ? <Spinner className="size-3" /> : i + 1}
+            </span>
+            <span className={i <= at ? "text-g-1" : "text-g-4"}>{step.label}</span>
+            {i === 1 && funding.link && (
+              <a href={funding.link} target="_blank" rel="noreferrer" className="t-meta text-(--g-accent-text) hover:underline">
+                Transaction
+              </a>
+            )}
+          </li>
+        ))}
+      </ol>
+      {funding.error && <p className="t-meta text-(--g-danger)">{funding.error} Trying again shortly.</p>}
+      {funding.stage === "waiting" && (
+        <p className="t-meta text-g-3">
+          Waiting {span(Math.max(0, new Date(funding.waitsUntil).getTime() - now))} more. Stop the session to call it off.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function Figures({ session }: { session: TradingSession }) {
   const { book } = session
   const running = session.status !== "ended"
   const open = session.trades.filter((t) => t.status === "open")
@@ -584,16 +661,24 @@ function Action({
   React.ComponentProps<typeof Button>,
   "size" | "variant" | "children"
 >) {
+  // An icon, named on hover (and to screen readers): the row has room for them all.
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      className={cn("flex-1", danger && "text-destructive hover:bg-destructive/10 hover:text-destructive")}
-      {...props}
-    >
-      {icon}
-      {label}
-    </Button>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={label}
+            className={cn("flex-1", danger && "text-destructive hover:bg-destructive/10 hover:text-destructive")}
+            {...props}
+          />
+        }
+      >
+        {icon}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -650,36 +735,55 @@ function SessionActions({
       onError: (error) => toast.add({ title: "Couldn't delete it", description: errorInfo(error).message, type: "error" }),
     }),
   )
-  const busy = stop.isPending || remove.isPending
+  // Stopped, or ended on a problem (the network, a model): it can go on for the time it had left.
+  const resumable = session.status === "ended" && (session.endReason === "stopped" || session.endReason === "failed")
+  const resume = useMutation(
+    trpc.tradingSessions.resume.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
+        void queryClient.invalidateQueries(trpc.tradingSessions.history.queryFilter())
+        toast.add({ title: "Session resumed", description: "The team picks up where it left off.", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't resume it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const busy = stop.isPending || remove.isPending || resume.isPending
   const positions = openCount === 1 ? "its open position" : `its ${openCount} open positions`
 
   return (
     <>
       <ButtonGroup aria-label="Session actions" className="w-full">
+        {onNew && (
+          <Action
+            label="New Trade"
+            icon={<PlusIcon />}
+            disabled={busy}
+            // Running: it's stopped first, once the user says so.
+            onClick={() => (session.status === "running" || session.status === "funding" ? setAsking("replace") : onNew())}
+          />
+        )}
         {onNew && session.status === "ending" ? (
-          <Action label="Closing…" icon={<Spinner data-icon="inline-start" />} disabled />
+          <Action label="Closing…" icon={<Spinner />} disabled />
         ) : onNew && running ? (
           <Action
-            label="Stop"
-            icon={<SquareIcon data-icon="inline-start" />}
+            label={session.status === "funding" ? "Call it off" : "Stop"}
+            icon={<SquareIcon />}
             danger
             disabled={busy}
             onClick={() => setAsking("stop")}
           />
-        ) : null}
-        {onNew && (
+        ) : onNew && resumable ? (
           <Action
-            label="New Trade"
-            icon={<PlayIcon data-icon="inline-start" />}
+            label="Resume: pick up where it left off"
+            icon={resume.isPending ? <Spinner /> : <PlayIcon />}
             disabled={busy}
-            // Running: it's stopped first, once the user says so.
-            onClick={() => (session.status === "running" ? setAsking("replace") : onNew())}
+            onClick={() => resume.mutate(ids)}
           />
-        )}
+        ) : null}
         <SaveStrategyButton session={session} disabled={busy} className="flex-1" />
         <Action
           label="Delete"
-          icon={<Trash2Icon data-icon="inline-start" />}
+          icon={<Trash2Icon />}
           danger
           disabled={busy || session.status === "ending"}
           onClick={() => setAsking("delete")}
@@ -782,6 +886,8 @@ const ENDED_WORDS: Record<NonNullable<TradingSessionSummary["endReason"]>, strin
   time: "ran its time",
   drawdown: "hit its loss limit",
   stopped: "stopped",
+  failed: "ran into a problem",
+  unfunded: "never got its USDC",
 }
 
 function SessionRow({ session: s, latest, onOpen }: { session: TradingSessionSummary; latest: boolean; onOpen: () => void }) {
@@ -931,7 +1037,8 @@ function StartForm({
   teamChatId: string
   /** A running session to change instead: filled in with it; its money and mode stay as they are. */
   editing?: TradingSession
-  onStarted: () => void
+  /** Given the session it started (or changed). */
+  onStarted: (session?: TradingSession) => void
   onCancel?: () => void
 }) {
   const trpc = useTRPC()
@@ -967,8 +1074,12 @@ function StartForm({
     trpc.tradingSessions.start.mutationOptions({
       onSuccess: (data) => {
         queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
-        toast.add({ title: data.mode === "paper" ? "Paper session started" : "Live session started", type: "success" })
-        onStarted()
+        toast.add(
+          data.status === "funding"
+            ? { title: "Waiting for USDC", description: `Send ${data.funding?.amountUsd} USDC on Base: the team takes it from there.` }
+            : { title: data.mode === "paper" ? "Paper session started" : "Live session started", type: "success" },
+        )
+        onStarted(data)
       },
       onError: (error) => toast.add({ title: "Couldn't start it", description: errorInfo(error).message, type: "error" }),
     }),

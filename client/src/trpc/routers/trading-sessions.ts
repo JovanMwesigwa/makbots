@@ -96,4 +96,14 @@ export const tradingSessionsRouter = createTRPCRouter({
         token: ctx.accessToken,
       }),
     ),
+
+  /** Picks a stopped (or failed) session up again, for the time it had left. */
+  resume: protectedProcedure
+    .input(organisation.extend({ id: z.uuid() }))
+    .mutation(({ ctx, input }) =>
+      backend<TradingSession>(`${base(input.organisationId)}/${input.id}/resume`, {
+        method: "POST",
+        token: ctx.accessToken,
+      }),
+    ),
 })

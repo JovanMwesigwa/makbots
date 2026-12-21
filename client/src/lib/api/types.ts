@@ -1194,8 +1194,11 @@ export interface SessionTrade {
 export interface TradingSession {
   id: string
   mode: "paper" | "live"
-  status: "running" | "ending" | "ended"
-  endReason: "time" | "drawdown" | "stopped" | null
+  /** funding: live, waiting for its USDC to reach Hyperliquid before it trades. */
+  status: "funding" | "running" | "ending" | "ended"
+  endReason: "time" | "drawdown" | "stopped" | "failed" | "unfunded" | null
+  /** While it's funding: the USDC asked for on Base, and how far it's got; null otherwise. */
+  funding: SessionFunding | null
   budgetUsd: number
   rules: SessionRules
   /** How long it may go quiet before the team checks in anyway (makbots sets it from its length). */
@@ -1218,15 +1221,34 @@ export interface TradingSession {
   equity: { at: string; equityUsd: number }[]
 }
 
+/**
+ * A live session waiting for its money: USDC sent to the wallet on Base,
+ * which the trader moves to Hyperliquid itself; trading starts once it's credited.
+ */
+export interface SessionFunding {
+  /** waiting: for the USDC; depositing / crediting: on its way to Hyperliquid. */
+  stage: "waiting" | "depositing" | "crediting" | "done"
+  /** The wallet to send to (also the Hyperliquid account). */
+  address: string
+  network: string
+  amountUsd: number
+  /** When it stops waiting for the USDC. */
+  waitsUntil: string
+  /** The deposit's transaction, once sent. */
+  link: string | null
+  /** Why the last deposit failed, if it did (it's tried again). */
+  error: string | null
+}
+
 /** A group chat's session in its list: when, how it ended, and its result. */
 export interface TradingSessionSummary {
   id: string
   mode: "paper" | "live"
-  status: "running" | "ending" | "ended"
+  status: "funding" | "running" | "ending" | "ended"
   budgetUsd: number
   startedAt: string
   endedAt: string | null
-  endReason: "time" | "drawdown" | "stopped" | null
+  endReason: TradingSession["endReason"]
   /** Its book at the end (null while it runs). */
   result: SessionBook | null
 }
