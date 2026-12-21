@@ -77,6 +77,9 @@ export class TradingStrategiesService {
       maxOpenPositions: dto.rules.maxOpenPositions,
       maxTradePercent: dto.rules.maxTradePercent,
       maxDrawdownPercent: dto.rules.maxDrawdownPercent,
+      ...(dto.rules.riskLevel !== undefined && {
+        riskLevel: dto.rules.riskLevel,
+      }),
     };
     const problems = rulesProblems(rules);
     if (problems.length) throw new BadRequestException(problems.join(' '));

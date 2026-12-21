@@ -10,6 +10,7 @@ import { Choice, money, price, SideBadge, signed } from "@/components/apps/perps
 import { SessionReceipt } from "@/components/team/session-receipt"
 import { DownloadReceipt } from "@/components/team/download-receipt"
 import { useTeamChat } from "@/components/team/use-team-chat"
+import { riskGuards, riskName, riskPreset } from "@/components/team/risk-level"
 import { SaveStrategyButton, strategyLine, useTradingStrategies } from "@/components/team/trading-strategies"
 import { span, useNow, useTradingSession, WorkingDot } from "@/components/team/use-trading-session"
 import {
@@ -319,6 +320,9 @@ function Overview({ session }: { session: TradingSession }) {
               ["Stop loss", `${session.rules.stopLossPercent}% of a trade's margin`],
               ["Per trade, at most", `${session.rules.maxTradePercent}% of what's put up`],
               ["Ends if down", `${session.rules.maxDrawdownPercent}%`],
+              ...(session.rules.riskLevel !== undefined
+                ? ([["Risk level", `${session.rules.riskLevel}% · ${riskName(session.rules.riskLevel)}`]] as const)
+                : []),
             ] as const
           ).map(([label, value]) => (
             <div key={label} className="flex items-baseline justify-between gap-3 py-1">
@@ -594,6 +598,8 @@ type Draft = {
   maxOpenPositions: string
   maxTradePercent: string
   maxDrawdownPercent: string
+  /** 0 to 100, or "" for none. */
+  riskLevel: string
   roles: Record<string, SessionRole | "none">
   /** What each agent is there to do: the role's own words until the user changes them. */
   briefs: Record<string, string>
@@ -609,6 +615,7 @@ const EMPTY: Draft = {
   maxOpenPositions: "",
   maxTradePercent: "",
   maxDrawdownPercent: "",
+  riskLevel: "",
   roles: {},
   briefs: {},
 }
@@ -666,6 +673,7 @@ function StartForm({
         maxOpenPositions: String(strategy.rules.maxOpenPositions),
         maxTradePercent: String(strategy.rules.maxTradePercent),
         maxDrawdownPercent: String(strategy.rules.maxDrawdownPercent),
+        riskLevel: strategy.rules.riskLevel === undefined ? "" : String(strategy.rules.riskLevel),
         briefs,
       }
     })
@@ -723,6 +731,7 @@ function StartForm({
         maxOpenPositions: Number(d.maxOpenPositions),
         maxTradePercent: Number(d.maxTradePercent),
         maxDrawdownPercent: Number(d.maxDrawdownPercent),
+        ...(d.riskLevel !== "" && { riskLevel: Number(d.riskLevel) }),
       },
       roles,
       briefs: Object.fromEntries(members.filter((a) => roles[a.id]).map((a) => [a.id, briefOf(a).trim()])),
@@ -762,6 +771,7 @@ function StartForm({
       </Section>
 
       <Section title="Limits" form>
+        <RiskMeter d={d} set={set} />
         <div className="flex flex-col gap-1.5">
           <span className="flex items-center gap-1 t-caption text-g-4">
             <label htmlFor="session-markets">Markets</label>
@@ -1050,6 +1060,101 @@ function Section({
 }
 
 /** A share in %, on a slider (any whole %) with a few presets: unset until the user picks (rules have no defaults). */
+/**
+ * The risk meter: one slider, 0 (careful) to 100 (aggressive). Moving it
+ * fills in the limits below (each still the user's to change: then it
+ * says "Custom"), and the session enforces the level in code: what a
+ * trade may lose at its stop, how wild a market it may enter, and (when
+ * careful) only with the trend.
+ */
+function RiskMeter({ d, set }: { d: Draft; set: (patch: Partial<Draft>) => void }) {
+  const on = d.riskLevel !== ""
+  const level = on ? Number(d.riskLevel) : 50
+  const preset = riskPreset(level)
+  const custom =
+    on &&
+    (Object.keys(preset) as (keyof typeof preset)[]).some((k) => d[k] !== "" && Number(d[k]) !== preset[k])
+  const guard = riskGuards(level)
+  const pick = (n: number) => {
+    const p = riskPreset(n)
+    set({
+      riskLevel: String(n),
+      maxLeverage: String(p.maxLeverage),
+      maxTradePercent: String(p.maxTradePercent),
+      stopLossPercent: String(p.stopLossPercent),
+      maxOpenPositions: String(p.maxOpenPositions),
+      maxDrawdownPercent: String(p.maxDrawdownPercent),
+    })
+  }
+  const lossUsd = NUMBER.test(d.budget) ? ` ($${+((Number(d.budget) * guard.maxLossPercent) / 100).toFixed(2)})` : ""
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="flex items-center gap-1 t-caption text-g-4">
+          Risk
+          <Hint text="How much risk the team may take. Moving it fills in the limits below, and the session holds the team to it in code: what one trade may lose at its stop, how wild a market it may enter, and when careful, only trades with the trend. Off: just the limits." />
+        </span>
+        {on ? (
+          <span className="flex min-w-0 items-center gap-1.5 truncate t-meta text-g-3">
+            <span className="t-body-strong text-g-1 tabular-nums">{level}%</span> {riskName(level)}
+            {custom && <span className="rounded-full bg-foreground/[0.06] px-1.5 text-g-3">Custom limits</span>}
+          </span>
+        ) : (
+          <span className="t-meta text-g-4">Off</span>
+        )}
+      </div>
+      <Slider
+        aria-label="Risk"
+        min={0}
+        max={100}
+        step={5}
+        value={[level]}
+        onValueChange={(v) => pick(Array.isArray(v) ? v[0] : v)}
+        className={cn(
+          "[&_[data-slot=slider-range]]:bg-[linear-gradient(90deg,#34d399,#facc15,#f87171)]",
+          !on && "[&_[data-slot=slider-range]]:opacity-0 [&_[data-slot=slider-thumb]]:opacity-50",
+        )}
+      />
+      <div className="flex flex-wrap gap-1">
+        {[
+          { label: "Off", value: null },
+          { label: "Careful", value: 20 },
+          { label: "Balanced", value: 50 },
+          { label: "Aggressive", value: 85 },
+        ].map((p) => {
+          const active = p.value === null ? !on : on && level === p.value
+          return (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => (p.value === null ? set({ riskLevel: "" }) : pick(p.value))}
+              className={cn(
+                "h-6 rounded-full px-2.5 t-meta outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
+                active ? "bg-primary text-primary-foreground" : "bg-foreground/[0.05] text-g-3 hover:text-g-1",
+              )}
+            >
+              {p.label}
+            </button>
+          )
+        })}
+      </div>
+      {on && (
+        <ul className="flex flex-col gap-0.5 t-meta text-g-3">
+          <li>
+            A trade loses at most {guard.maxLossPercent}% of what&apos;s put up{lossUsd} at its stop.
+          </li>
+          <li>
+            {guard.maxAtrPercent === null
+              ? "Any market, however fast it moves."
+              : `No markets swinging more than ${guard.maxAtrPercent}% an hour.`}
+          </li>
+          <li>{guard.withTrendOnly ? "Only trades with the trend." : "With the trend or against it."}</li>
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function PercentSlider({
   label,
   hint,

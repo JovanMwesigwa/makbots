@@ -29,6 +29,7 @@ export const tradingStrategiesRouter = createTRPCRouter({
           maxOpenPositions: z.number().int().positive(),
           maxTradePercent: z.number().positive(),
           maxDrawdownPercent: z.number().positive(),
+          riskLevel: z.number().int().min(0).max(100).optional(),
         }),
         briefs: z.object({ scout: brief, analyst: brief, risk: brief, trader: brief }).partial(),
       }),

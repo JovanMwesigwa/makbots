@@ -54,7 +54,8 @@ export function TeamChat({
   useRestoredLayout()
   const saved = useSessionStore((s) => s.liveViews[teamChatId])
   const setLiveView = useSessionStore((s) => s.setLiveView)
-  const live = !!saved?.live && !!session
+  // Only while the session is running: once it ends (or before one starts), the chat.
+  const live = !!saved?.live && trading
   const chatOpen = !saved?.chatHidden
   // Who's writing in the chat now: the live view lights them up.
   const [writing, setWriting] = React.useState<{ name: string; messageId: string } | null>(null)
@@ -148,7 +149,14 @@ export function TeamChat({
                   <MessagesSquareIcon data-icon="inline-start" />
                   Chat View
                 </Button>
-                <Button variant={live ? "default" : "outline"} size="sm" aria-pressed={live} onClick={() => setView("live")}>
+                <Button
+                  variant={live ? "default" : "outline"}
+                  size="sm"
+                  aria-pressed={live}
+                  disabled={!trading}
+                  title={trading ? undefined : "Live while a session is running"}
+                  onClick={() => setView("live")}
+                >
                   <OrbitIcon data-icon="inline-start" />
                   Live View
                 </Button>

@@ -40,6 +40,86 @@ export interface SessionRules {
   maxTradePercent: number;
   /** The session stops and closes everything once it's down this much. */
   maxDrawdownPercent: number;
+  /**
+   * How much risk the team may take, 0 (careful) to 100 (aggressive):
+   * caps what a trade may lose at its stop, keeps it out of markets
+   * swinging too hard, and (low) out of trades against the trend. See
+   * riskGuards. Unset (older sessions, templates): none of these.
+   */
+  riskLevel?: number;
+}
+
+/**
+ * What a risk level allows, in code: the most a trade may lose at its
+ * stop (% of the budget), the most an hourly candle may normally swing
+ * (ATR as % of the price; null: any), and whether a trade must go with
+ * the hourly trend (or sideways). The form's presets (client) stay
+ * inside these: a preset's per trade times its stop is under the cap.
+ */
+export function riskGuards(level: number) {
+  return {
+    maxLossPercent: round(2 + level * 0.13),
+    maxAtrPercent: level >= 80 ? null : round(1 + level * 0.025),
+    withTrendOnly: level < 40,
+  };
+}
+
+/** The risk level in a few words: how the agents should play it. */
+export function riskWords(level: number): string {
+  return level < 25
+    ? 'very careful: only clear, calm setups with the trend; small, and pass when in doubt'
+    : level < 50
+      ? 'careful: setups with the trend, sized modestly; skip wild markets'
+      : level < 75
+        ? 'balanced: trade good setups either way, size them sensibly'
+        : 'aggressive: take strong setups in fast markets, bigger and with more leverage, within the limits';
+}
+
+/** What a market's hourly candles say, for the risk checks (null: not known). */
+export interface MarketRead {
+  atrPercent: number | null;
+  trend: 'up' | 'down' | 'sideways' | null;
+}
+
+/**
+ * What keeps a trade out at the session's risk level, in words for the
+ * agent: its loss at the stop over the cap, a market swinging too hard,
+ * or (careful levels) a trade against the trend. No level: nothing.
+ */
+export function riskProblems(
+  rules: SessionRules,
+  budgetUsd: number,
+  ask: OpenAsk,
+  read: MarketRead | null,
+): string[] {
+  if (rules.riskLevel === undefined) return [];
+  const level = rules.riskLevel;
+  const guard = riskGuards(level);
+  const problems: string[] = [];
+  const isLong = ask.side === 'long';
+  if (ask.marginUsd > 0 && ask.leverage >= 1 && ask.price > 0) {
+    const stop = stopFor(rules, isLong, ask.price, ask.leverage, ask.stopLoss);
+    const lossUsd =
+      ask.marginUsd * ask.leverage * (Math.abs(ask.price - stop) / ask.price);
+    const capUsd = (budgetUsd * guard.maxLossPercent) / 100;
+    if (lossUsd > capUsd + 0.005)
+      problems.push(
+        `At this session's risk level (${level}%), a trade may lose at most $${round(capUsd)} at its stop (${guard.maxLossPercent}% of the budget): this one could lose $${round(lossUsd)}. Make it smaller or tighten its stop.`,
+      );
+  }
+  if (
+    guard.maxAtrPercent !== null &&
+    read?.atrPercent != null &&
+    read.atrPercent > guard.maxAtrPercent
+  )
+    problems.push(
+      `${ask.market} is swinging too hard for this session's risk level (${level}%): its hourly candles move ${round(read.atrPercent)}% on average, the most allowed is ${guard.maxAtrPercent}%.`,
+    );
+  if (guard.withTrendOnly && read?.trend === (isLong ? 'down' : 'up'))
+    problems.push(
+      `At this session's risk level (${level}%) trades go with the trend: ${ask.market}'s hourly trend is ${read?.trend}, so no ${ask.side}.`,
+    );
+  return problems;
 }
 
 /** The ranges each limit must be in. */
@@ -390,6 +470,13 @@ export function rulesProblems(rules: SessionRules): string[] {
     problems.push('maxOpenPositions must be a whole number.');
   if (rules.markets.length > MAX_SESSION_MARKETS)
     problems.push(`Pick at most ${MAX_SESSION_MARKETS} markets.`);
+  if (
+    rules.riskLevel !== undefined &&
+    (!Number.isInteger(rules.riskLevel) ||
+      rules.riskLevel < 0 ||
+      rules.riskLevel > 100)
+  )
+    problems.push('riskLevel must be a whole number from 0 to 100.');
   return problems;
 }
 
@@ -405,5 +492,25 @@ export function rulesInWords(rules: SessionRules, budgetUsd: number): string {
     `At most ${rules.maxOpenPositions} position${rules.maxOpenPositions === 1 ? '' : 's'} open, one per market.`,
     `At most $${perTrade} of margin per trade (${rules.maxTradePercent}% of the budget).`,
     `If the session is down ${rules.maxDrawdownPercent}% it stops and closes everything.`,
+    ...(rules.riskLevel !== undefined
+      ? [riskInWords(rules.riskLevel, budgetUsd)]
+      : []),
   ].join(' ');
+}
+
+/** The risk level and what it enforces, as the agents read it. */
+function riskInWords(level: number, budgetUsd: number): string {
+  const guard = riskGuards(level);
+  return [
+    `Risk level: ${level}% (${riskWords(level)}).`,
+    `A trade may lose at most $${round((budgetUsd * guard.maxLossPercent) / 100)} at its stop (${guard.maxLossPercent}% of the budget): size it and set its stop to fit.`,
+    guard.maxAtrPercent !== null
+      ? `No markets whose hourly candles move more than ${guard.maxAtrPercent}% on average.`
+      : '',
+    guard.withTrendOnly
+      ? 'Only trades with the hourly trend (or in a sideways market).'
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
