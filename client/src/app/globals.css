@@ -2,7 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-/* Dark styles skip anything inside a [data-theme="light"] subtree (the front page is always light). */
+/* Dark styles skip anything inside a [data-theme="light"] subtree (one with its own light theme). */
 @custom-variant dark (&:is(.dark *):not(:where([data-theme="light"], [data-theme="light"] *)));
 
 /*

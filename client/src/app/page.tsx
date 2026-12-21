@@ -1,11 +1,17 @@
 import { Suspense } from "react"
 import { connection } from "next/server"
+import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 
 import { AppShellSkeleton } from "@/components/agents/app-shell-skeleton"
+import { chatPath, LAST_CHAT_COOKIE } from "@/lib/last-chat"
 import { requireWorkspace } from "@/server/workspace"
 
-/** Home: the first agent (or onboarding / sign in, see requireWorkspace). */
+/**
+ * Home: the chat the user was last in; else the group chat (the first,
+ * made the first time); with no agents, setting up (or onboarding / sign
+ * in, see requireWorkspace).
+ */
 export default function Home() {
   return (
     <Suspense fallback={<AppShellSkeleton />}>
@@ -17,5 +23,9 @@ export default function Home() {
 async function GoHome(): Promise<React.ReactNode> {
   await connection()
   const { agents } = await requireWorkspace()
-  redirect(agents[0] ? `/agents/${agents[0].id}` : "/settings/organisation")
+  if (!agents.length) redirect("/settings/organisation")
+  const last = chatPath(decodeURIComponent((await cookies()).get(LAST_CHAT_COOKIE)?.value ?? ""))
+  // An agent's chat only while it's still on the team (a group that's gone says so, and the cookie is cleared on delete).
+  const live = last?.startsWith("/agents/") ? agents.some((a) => last === `/agents/${a.id}`) : !!last
+  redirect(last && live ? last : "/team")
 }

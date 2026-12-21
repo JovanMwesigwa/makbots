@@ -1,5 +1,5 @@
 /*
- * The front page's glassy sky and its motion: logos that slide by,
+ * The front page's night sky and its motion: logos that slide by,
  * sections that rise in as they scroll into view, a spotlight that follows
  * the cursor across cards, and a soft glow under the cursor. All of it is
  * still for people who ask for less motion.
@@ -13,13 +13,14 @@
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  /* Night, with the live view's violet, blue and green glowing in it. */
   background:
-    radial-gradient(60% 50% at 50% -10%, #ffffff 0%, #ffffff00 70%),
-    radial-gradient(40% 40% at 8% 12%, #bfd8ffcc 0%, #bfd8ff00 70%),
-    radial-gradient(36% 34% at 92% 8%, #d4e5ffe6 0%, #d4e5ff00 70%),
-    radial-gradient(42% 36% at 80% 95%, #a9c8f566 0%, #a9c8f500 70%),
-    radial-gradient(36% 30% at 12% 96%, #ffeed480 0%, #ffeed400 70%),
-    linear-gradient(180deg, #dce9fd 0%, #eaf1fc 45%, #f3f6fc 100%);
+    radial-gradient(60% 45% at 50% -8%, #7c5cff38 0%, #7c5cff00 70%),
+    radial-gradient(40% 40% at 6% 14%, #3b82f62e 0%, #3b82f600 70%),
+    radial-gradient(36% 34% at 94% 10%, #c084fc24 0%, #c084fc00 70%),
+    radial-gradient(42% 36% at 82% 92%, #34d3991a 0%, #34d39900 70%),
+    radial-gradient(36% 30% at 10% 96%, #60a5fa1f 0%, #60a5fa00 70%),
+    linear-gradient(180deg, #07070d 0%, #090a14 50%, #05060b 100%);
 }
 
 /* ---------- Logos sliding by ---------- */
@@ -75,7 +76,7 @@
   z-index: -1;
   border-radius: inherit;
   opacity: 0;
-  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%), #6d9ff033, transparent 70%);
+  background: radial-gradient(260px circle at var(--mx, 50%) var(--my, 50%), #8b7dff2e, transparent 70%);
   transition: opacity 0.3s ease;
 }
 .lp-card:hover {
@@ -96,8 +97,8 @@
   margin: -210px 0 0 -210px;
   border-radius: 50%;
   pointer-events: none;
-  background: radial-gradient(closest-side, #ffffffb3, #cfe0ff4d 45%, transparent 70%);
-  mix-blend-mode: soft-light;
+  background: radial-gradient(closest-side, #8b7dff2e, #60a5fa14 45%, transparent 70%);
+  mix-blend-mode: screen;
   opacity: 0;
   transition: opacity 0.4s ease;
 }

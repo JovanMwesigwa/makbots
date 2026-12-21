@@ -180,8 +180,9 @@ export function SessionConstellation({
   groupName: string
   /** Each member's character, by name. */
   avatars: Record<string, string | null>
-  chatOpen: boolean
-  onToggleChat: () => void
+  chatOpen?: boolean
+  /** Hides or shows the chat beside it; without it (the front page's preview), no button. */
+  onToggleChat?: () => void
   /** The agent writing in the chat now, by name (each reply its own id). */
   writing: { name: string; messageId: string } | null
 }) {
@@ -260,9 +261,11 @@ export function SessionConstellation({
           <Stat label="DD max" value={`${drawdown.toFixed(1)}%`} tone={drawdown > 0.05 ? "down" : "plain"} />
           <Stat label="Exposure" value={`${exposure.toFixed(1)}%`} tone="violet" />
         </dl>
-        <PanelToggle label={chatOpen ? "Hide the chat" : "Show the chat"} onClick={onToggleChat}>
-          {chatOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
-        </PanelToggle>
+        {onToggleChat && (
+          <PanelToggle label={chatOpen ? "Hide the chat" : "Show the chat"} onClick={onToggleChat}>
+            {chatOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
+          </PanelToggle>
+        )}
       </div>
 
       {tape.length > 0 && (

@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   HistoryIcon,
   InfoIcon,
+  SlidersHorizontalIcon,
   PlayIcon,
   SquareIcon,
   Trash2Icon,
@@ -120,9 +121,12 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
   const [starting, setStarting] = React.useState(false)
   // The group's sessions ("list"), or a past one opened from it (its id); null: the latest.
   const [browsing, setBrowsing] = React.useState<"list" | string | null>(null)
+  // Changing the running session's settings.
+  const [editing, setEditing] = React.useState(false)
   const latest = () => {
     setBrowsing(null)
     setStarting(false)
+    setEditing(false)
   }
   const running = session && session.status !== "ended"
   const request = useSessionStore((s) => s.strategyRequest)
@@ -164,6 +168,24 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
           )}
         </div>
         <span className="ml-auto flex items-center gap-1">
+          {session?.status === "running" && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="Change its settings"
+                    aria-pressed={editing}
+                    className={cn(ICON, editing && "bg-foreground/[0.06] text-g-1")}
+                    onClick={() => (editing ? setEditing(false) : (latest(), setEditing(true)))}
+                  />
+                }
+              >
+                <SlidersHorizontalIcon className="size-4" />
+              </TooltipTrigger>
+              <TooltipContent>Change its settings</TooltipContent>
+            </Tooltip>
+          )}
           {session && (
             <Tooltip>
               <TooltipTrigger
@@ -190,7 +212,7 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
         </span>
       </header>
       {/* Its actions on a row of their own under the header, the width of the panel: room to breathe. */}
-      {session && !starting && browsing === null && (
+      {session && !starting && !editing && browsing === null && (
         <div className="shrink-0 border-b border-border px-4 py-3">
           <SessionActions teamChatId={teamChatId} session={session} onNew={() => setStarting(true)} />
         </div>
@@ -204,6 +226,14 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
           </div>
         ) : current.isError ? (
           <p className="py-4 t-side text-g-3">{errorInfo(current.error).message}</p>
+        ) : editing && session?.status === "running" ? (
+          <StartForm
+            key={session.id}
+            teamChatId={teamChatId}
+            editing={session}
+            onStarted={() => setEditing(false)}
+            onCancel={() => setEditing(false)}
+          />
         ) : browsing === "list" ? (
           <SessionList
             teamChatId={teamChatId}
@@ -832,26 +862,61 @@ const EMPTY: Draft = {
 const NUMBER = /^\d+(\.\d+)?$/
 const WHOLE = /^\d+$/
 
+const ROLE_LABELS: Record<SessionRole, string> = { scout: "Scout", analyst: "Analyst", risk: "Risk", trader: "Trader" }
+
+/** The form filled in with a running session, to change it. */
+function draftOf(s: TradingSession): Draft {
+  return {
+    mode: s.mode,
+    budget: String(s.budgetUsd),
+    hours: String(+((new Date(s.endsAt).getTime() - new Date(s.startedAt).getTime()) / 3_600_000).toFixed(2)),
+    markets: s.rules.markets,
+    maxLeverage: String(s.rules.maxLeverage),
+    stopLossPercent: String(s.rules.stopLossPercent),
+    maxOpenPositions: String(s.rules.maxOpenPositions),
+    maxTradePercent: String(s.rules.maxTradePercent),
+    maxDrawdownPercent: String(s.rules.maxDrawdownPercent),
+    riskLevel: s.rules.riskLevel === undefined ? "" : String(s.rules.riskLevel),
+    roles: Object.fromEntries(s.members.map((m) => [m.id, m.role])),
+    briefs: Object.fromEntries(s.members.map((m) => [m.id, m.brief])),
+  }
+}
+
 /** Starts a session: every limit is the user's to set (the backend checks their bounds). */
 function StartForm({
   teamChatId,
+  editing,
   onStarted,
   onCancel,
 }: {
   teamChatId: string
+  /** A running session to change instead: filled in with it; its money, mode and roles stay as they are. */
+  editing?: TradingSession
   onStarted: () => void
   onCancel?: () => void
 }) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const { organisation } = useWorkspace()
-  const { members } = useTeamChat(teamChatId)
-  const [d, setD] = React.useState<Draft>(EMPTY)
+  const { members: everyone } = useTeamChat(teamChatId)
+  // Changing one: only its crew.
+  const members = editing ? everyone.filter((a) => editing.members.some((m) => m.id === a.id)) : everyone
+  const [d, setD] = React.useState<Draft>(() => (editing ? draftOf(editing) : EMPTY))
   const set = (patch: Partial<Draft>) => setD((now) => ({ ...now, ...patch }))
   const strategies = useTradingStrategies()
   const [from, setFrom] = React.useState<string | null>(null)
   const request = useSessionStore((s) => s.strategyRequest)
   const requestStrategy = useSessionStore((s) => s.requestStrategy)
+  const update = useMutation(
+    trpc.tradingSessions.update.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
+        toast.add({ title: "Settings changed", description: "The team works to them from now on.", type: "success" })
+        onStarted()
+      },
+      onError: (error) => toast.add({ title: "Couldn't change them", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
   const start = useMutation(
     trpc.tradingSessions.start.mutationOptions({
       onSuccess: (data) => {
@@ -927,6 +992,24 @@ function StartForm({
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     if (missing.length || !d.mode) return
+    if (editing) {
+      update.mutate({
+        organisationId: organisation.id,
+        id: editing.id,
+        minutes: Math.round(Number(d.hours) * 60),
+        rules: {
+          markets,
+          maxLeverage: Number(d.maxLeverage),
+          stopLossPercent: Number(d.stopLossPercent),
+          maxOpenPositions: Number(d.maxOpenPositions),
+          maxTradePercent: Number(d.maxTradePercent),
+          maxDrawdownPercent: Number(d.maxDrawdownPercent),
+          ...(d.riskLevel !== "" && { riskLevel: Number(d.riskLevel) }),
+        },
+        briefs: Object.fromEntries(members.map((a) => [a.id, briefOf(a).trim()])),
+      })
+      return
+    }
     start.mutate({
       organisationId: organisation.id,
       teamChatId,
@@ -950,33 +1033,59 @@ function StartForm({
 
   return (
     <form className="flex flex-col" onSubmit={submit}>
-      <p className="py-4 t-side text-g-3">
-        Put up USDC and let your team trade Hyperliquid on its own. They find markets, plan trades and check each other in
-        the chat, within limits you set.
-      </p>
-
-      <StrategyPicker strategies={strategies.data} value={from} onChange={startFrom} />
+      {editing ? (
+        <p className="py-4 t-side text-g-3">
+          Change how the team trades while it runs. New limits hold from the next trade (open positions keep their stops),
+          and the team is told in the chat.
+        </p>
+      ) : (
+        <>
+          <p className="py-4 t-side text-g-3">
+            Put up USDC and let your team trade Hyperliquid on its own. They find markets, plan trades and check each other
+            in the chat, within limits you set.
+          </p>
+          <StrategyPicker strategies={strategies.data} value={from} onChange={startFrom} />
+        </>
+      )}
 
       <Section title="Session" form aside={d.mode ? (d.mode === "paper" ? "Paper" : "Live") : undefined}>
-        <Choice
-          label="Money"
-          hint={<Hint text="Paper trades at real Hyperliquid prices with pretend money: nothing leaves your account. Live places real orders with your Hyperliquid account's USDC." />}
-          value={d.mode}
-          onChange={(mode) => set({ mode })}
-          options={[
-            { value: "paper", label: "Paper" },
-            { value: "live", label: "Live" },
-          ]}
-        />
-        {d.mode && (
-          <p className="-mt-6 t-meta text-g-3">
-            {d.mode === "paper"
-              ? "Real prices, pretend money: fills at the price now, with Hyperliquid's fees."
-              : "Your Hyperliquid account's USDC, real orders. Markets you already hold outside the session are left alone."}
+        {editing ? (
+          <p className="t-side text-g-3">
+            {editing.mode === "paper" ? "Paper" : "Live"} · {money(editing.budgetUsd)} put up. These stay as they are.
           </p>
+        ) : (
+          <>
+            <Choice
+              label="Money"
+              hint={<Hint text="Paper trades at real Hyperliquid prices with pretend money: nothing leaves your account. Live places real orders with your Hyperliquid account's USDC." />}
+              value={d.mode}
+              onChange={(mode) => set({ mode })}
+              options={[
+                { value: "paper", label: "Paper" },
+                { value: "live", label: "Live" },
+              ]}
+            />
+            {d.mode && (
+              <p className="-mt-6 t-meta text-g-3">
+                {d.mode === "paper"
+                  ? "Real prices, pretend money: fills at the price now, with Hyperliquid's fees."
+                  : "Your Hyperliquid account's USDC, real orders. Markets you already hold outside the session are left alone."}
+              </p>
+            )}
+            <Amount label="Put up" hint="The USDC the team trades with. The balance starts here, and profit and loss are counted against it. $10 at least: each trade must be worth $10 or more on Hyperliquid (margin times leverage)." prefix="$" suffix="USDC" value={d.budget} onChange={(budget) => set({ budget })} />
+          </>
         )}
-        <Amount label="Put up" hint="The USDC the team trades with. The balance starts here, and profit and loss are counted against it. $10 at least: each trade must be worth $10 or more on Hyperliquid (margin times leverage)." prefix="$" suffix="USDC" value={d.budget} onChange={(budget) => set({ budget })} />
-        <Amount label="Run for" hint="How long the session runs. At the end every open position is closed and the result posted in the chat. 15 minutes to 72 hours." suffix="hours" value={d.hours} onChange={(hours) => set({ hours })} />
+        <Amount
+          label="Run for"
+          hint={
+            editing
+              ? "How long the session runs in all, counted from its start: more to run it longer, less to end it sooner. At the end every open position is closed. Up to 72 hours."
+              : "How long the session runs. At the end every open position is closed and the result posted in the chat. 15 minutes to 72 hours."
+          }
+          suffix="hours"
+          value={d.hours}
+          onChange={(hours) => set({ hours })}
+        />
       </Section>
 
       <Section title="Limits" form>
@@ -1049,28 +1158,32 @@ function StartForm({
                 <AgentAvatar name={a.name} avatar={a.avatar} className="size-6" />
                 <span className="t-label text-g-1">{displayName(a.name)}</span>
               </span>
-              <Choice
-                label={`${displayName(a.name)}'s role`}
-                hint={<Hint text="Scout: finds the markets worth trading and adds or drops them. Analyst: finds setups and sets price watches. Risk: reviews every trade before it opens, and guards the open ones. Trader: proposes trades and manages them. Sits out: not in the session. It needs a trader." />}
-                value={roleOf(a)}
-                onChange={(role) => {
-                  const before = roleOf(a)
-                  const brief = briefOf(a)
-                  // A new role brings its own words, unless the user wrote theirs.
-                  const untouched = !brief || (before && before !== "none" && brief === ROLE_BRIEFS[before])
-                  set({
-                    roles: { ...d.roles, [a.id]: role },
-                    ...(untouched && { briefs: { ...d.briefs, [a.id]: role === "none" ? "" : ROLE_BRIEFS[role] } }),
-                  })
-                }}
-                options={[
-                  { value: "scout", label: "Scout" },
-                  { value: "analyst", label: "Analyst" },
-                  { value: "risk", label: "Risk" },
-                  { value: "trader", label: "Trader" },
-                  { value: "none", label: "Sits out" },
-                ]}
-              />
+              {editing ? (
+                <p className="t-meta text-g-3">{ROLE_LABELS[roleOf(a) as SessionRole] ?? ""}</p>
+              ) : (
+                <Choice
+                  label={`${displayName(a.name)}'s role`}
+                  hint={<Hint text="Scout: finds the markets worth trading and adds or drops them. Analyst: finds setups and sets price watches. Risk: reviews every trade before it opens, and guards the open ones. Trader: proposes trades and manages them. Sits out: not in the session. It needs a trader." />}
+                  value={roleOf(a)}
+                  onChange={(role) => {
+                    const before = roleOf(a)
+                    const brief = briefOf(a)
+                    // A new role brings its own words, unless the user wrote theirs.
+                    const untouched = !brief || (before && before !== "none" && brief === ROLE_BRIEFS[before])
+                    set({
+                      roles: { ...d.roles, [a.id]: role },
+                      ...(untouched && { briefs: { ...d.briefs, [a.id]: role === "none" ? "" : ROLE_BRIEFS[role] } }),
+                    })
+                  }}
+                  options={[
+                    { value: "scout", label: "Scout" },
+                    { value: "analyst", label: "Analyst" },
+                    { value: "risk", label: "Risk" },
+                    { value: "trader", label: "Trader" },
+                    { value: "none", label: "Sits out" },
+                  ]}
+                />
+              )}
               {roleOf(a) && roleOf(a) !== "none" && (
                 <div className="flex flex-col gap-1.5">
                   <span className="flex items-center gap-1 t-caption text-g-4">
@@ -1094,10 +1207,17 @@ function StartForm({
 
       <div className="flex flex-col gap-2 border-t border-border py-4">
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={missing.length > 0 || start.isPending}>
-            {start.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
-            {d.mode === "live" ? "Start live session" : d.mode === "paper" ? "Start paper session" : "Start session"}
-          </Button>
+          {editing ? (
+            <Button type="submit" disabled={missing.length > 0 || update.isPending}>
+              {update.isPending ? <Spinner data-icon="inline-start" /> : <SlidersHorizontalIcon data-icon="inline-start" />}
+              Save changes
+            </Button>
+          ) : (
+            <Button type="submit" disabled={missing.length > 0 || start.isPending}>
+              {start.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+              {d.mode === "live" ? "Start live session" : d.mode === "paper" ? "Start paper session" : "Start session"}
+            </Button>
+          )}
           {onCancel && (
             <Button type="button" variant="ghost" onClick={onCancel}>
               Back

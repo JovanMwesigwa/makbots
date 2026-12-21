@@ -317,6 +317,12 @@ describe('Trading sessions (e2e)', () => {
           .expect(200),
       one: (id: string, status = 200) =>
         http().get(`${base}/${id}`).auth(token, auth).expect(status),
+      update: (id: string, body: object, status = 200) =>
+        http()
+          .patch(`${base}/${id}`)
+          .auth(token, auth)
+          .send(body)
+          .expect(status),
     };
   }
 
@@ -1021,12 +1027,50 @@ describe('Trading sessions (e2e)', () => {
     await settled();
     // One at a time in a chat.
     await me.start(setup(me), 409);
+
+    // Changed while it runs: limits, risk level, an agent's words, its length; the chat is told.
+    const id = started.body.id as string;
+    const changed = await me.update(id, {
+      rules: { ...setup(me).rules, maxLeverage: 2, riskLevel: 30 },
+      briefs: { [me.byName.tiko]: 'Only trade BTC.' },
+      minutes: 180,
+    });
+    expect(changed.body.rules).toMatchObject({
+      markets: ['BTC', 'ETH'],
+      maxLeverage: 2,
+      riskLevel: 30,
+    });
+    expect(
+      new Date(changed.body.endsAt as string).getTime() -
+        new Date(changed.body.startedAt as string).getTime(),
+    ).toBe(180 * 60_000);
+    expect(
+      (changed.body.members as { name: string; brief: string }[]).find(
+        (m) => m.name === 'tiko',
+      )?.brief,
+    ).toBe('Only trade BTC.');
+    const told = (await messages(me.conversationId))
+      .map(textOf)
+      .find((t) => t.includes('Session settings changed'));
+    expect(told).toContain('leverage, at most: 5x → 2x');
+    expect(told).toContain('risk level: off → 30%');
+    // Out of bounds, or a brief for someone not in the crew, is refused.
+    await me.update(id, { rules: { ...setup(me).rules, riskLevel: 120 } }, 400);
+    await me.update(id, { briefs: { [me.byName.koko]: 'Hi' } }, 200);
+    await me.update(
+      id,
+      { briefs: { '00000000-0000-4000-8000-000000000000': 'Hi' } },
+      400,
+    );
+
     const stopped = await me.stop(started.body.id as string);
     expect(stopped.body).toMatchObject({
       status: 'ended',
       endReason: 'stopped',
     });
     expect(await sessions.tick(started.body.id as string)).toBeNull();
+    // Over: it can't be changed any more.
+    await me.update(id, { minutes: 300 }, 409);
 
     // It's in the group's list, and opens again from there (someone else's doesn't).
     const list = await me.history();
