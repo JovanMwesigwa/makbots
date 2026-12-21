@@ -305,7 +305,7 @@ export function SessionConstellation({
         </div>
       )}
 
-      <Constellation agents={agents} progress={progress} latest={events[0] ?? null} writing={writing} still={still} name={groupName}>
+      <Constellation agents={agents} progress={progress} latest={events[0] ?? null} writing={writing} still={still}>
         {/* What just happened, newest on top. */}
         <ol className="pointer-events-none absolute top-4 right-4 flex w-52 flex-col items-end gap-1.5">
           {events.map((e) => (
@@ -323,7 +323,7 @@ export function SessionConstellation({
           ))}
         </ol>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center">
+        <div className="pointer-events-none absolute right-4 bottom-3 flex flex-col items-end">
           <span className="font-mono text-[11px] tracking-[0.2em] text-white/45">{running ? "TIME LEFT" : "SESSION"}</span>
           <span className="font-mono text-2xl font-semibold text-white tabular-nums">
             {running ? span(ends - now) : "ended"}
@@ -427,7 +427,6 @@ function Constellation({
   latest,
   writing,
   still,
-  name,
   children,
 }: {
   agents: Agent[]
@@ -437,7 +436,6 @@ function Constellation({
   /** Who's writing in the chat: they surge, as if clicked, and again while they write. */
   writing: { name: string; messageId: string } | null
   still: boolean
-  name: string
   children: React.ReactNode
 }) {
   const box = React.useRef<HTMLDivElement>(null)
@@ -889,12 +887,6 @@ function Constellation({
   return (
     <div ref={box} className="relative min-h-[260px] flex-1 touch-none overflow-hidden select-none">
       <canvas ref={canvas} aria-hidden className="absolute inset-0" />
-      <div className="pointer-events-none absolute inset-x-0 top-3 flex flex-col items-center text-center">
-        <span className="font-mono text-[13px] font-semibold tracking-[0.18em] text-white uppercase">{name}</span>
-        <span className="font-mono text-[11px] text-white/45">
-          {agents.length} {agents.length === 1 ? "agent" : "agents"} wired into one session
-        </span>
-      </div>
       <div
         ref={brain}
         style={{ transform: "translate(-50%, -50%)" }}
