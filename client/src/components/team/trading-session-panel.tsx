@@ -1,6 +1,8 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
+import { usePathname } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   ArrowLeftIcon,
@@ -10,6 +12,7 @@ import {
   InfoIcon,
   SlidersHorizontalIcon,
   PlayIcon,
+  PlusIcon,
   SquareIcon,
   Trash2Icon,
   XIcon,
@@ -37,6 +40,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { useSidebar } from "@/components/ui/sidebar"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -47,6 +51,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
+import { dropDraft, hireHref, keepDraft, keptDraft } from "@/lib/hire-return"
 import type {
   PerpMarket,
   SessionProposal,
@@ -118,7 +123,7 @@ const timeFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: 
 export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: string; onClose?: () => void }) {
   const { session, query: current } = useTradingSession(teamChatId)
   // A new one after the last ended.
-  const [starting, setStarting] = React.useState(false)
+  const [starting, setStarting] = React.useState(() => keptDraft(teamChatId) !== null)
   // The group's sessions ("list"), or a past one opened from it (its id); null: the latest.
   const [browsing, setBrowsing] = React.useState<"list" | string | null>(null)
   // Changing the running session's settings.
@@ -129,6 +134,15 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
     setEditing(false)
   }
   const running = session && session.status !== "ended"
+  // A session just started: straight to the live view (the app sidebar folds away, the chat beside it), this panel closed.
+  const setLiveView = useSessionStore((s) => s.setLiveView)
+  const { setOpen: setSidebarOpen, isMobile } = useSidebar()
+  const watchLive = () => {
+    setStarting(false)
+    setLiveView(teamChatId, { live: true, chatHidden: false })
+    if (!isMobile) setSidebarOpen(false)
+    onClose?.()
+  }
   const request = useSessionStore((s) => s.strategyRequest)
   const requestStrategy = useSessionStore((s) => s.requestStrategy)
   const asked = request?.teamChatId === teamChatId ? request.n : null
@@ -251,7 +265,7 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
         ) : (
           <StartForm
             teamChatId={teamChatId}
-            onStarted={() => setStarting(false)}
+            onStarted={watchLive}
             onCancel={session ? () => setStarting(false) : undefined}
           />
         )}
@@ -271,6 +285,7 @@ function Overview({ session }: { session: TradingSession }) {
   const reviewed = session.proposals.filter((p) => p.status !== "pending")
   const watching = session.watches.filter((w) => w.status === "watching")
   const now = useNow()
+  const { agents } = useWorkspace()
 
   const rows: [string, React.ReactNode, string?][] = [
     ["Put up", money(book.budgetUsd)],
@@ -386,11 +401,18 @@ function Overview({ session }: { session: TradingSession }) {
       <Section title="Crew" aside={session.members.length} defaultOpen={false}>
         <ul className="-mx-2 flex flex-col divide-y divide-border/60">
           {session.members.map((m) => (
-            <li key={m.id} className="flex flex-col gap-0.5 px-2 py-2">
-              <span className="t-label text-g-1">
-                {displayName(m.name)} <span className="t-meta text-g-3">· {ROLE_NAMES[m.role]}</span>
+            <li key={m.id} className="flex gap-2.5 px-2 py-2">
+              <AgentAvatar
+                name={m.name}
+                avatar={agents.find((a) => a.id === m.id)?.avatar}
+                className="mt-0.5 size-7 shrink-0"
+              />
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="t-label text-g-1">
+                  {displayName(m.name)} <span className="t-meta text-g-3">· {ROLE_NAMES[m.role]}</span>
+                </span>
+                <p className="t-meta text-g-3">{m.brief}</p>
               </span>
-              <p className="t-meta text-g-3">{m.brief}</p>
             </li>
           ))}
         </ul>
@@ -901,7 +923,10 @@ function StartForm({
   const { members: everyone } = useTeamChat(teamChatId)
   // Changing one: only its crew.
   const members = editing ? everyone.filter((a) => editing.members.some((m) => m.id === a.id)) : everyone
-  const [d, setD] = React.useState<Draft>(() => (editing ? draftOf(editing) : EMPTY))
+  const [d, setD] = React.useState<Draft>(() => (editing ? draftOf(editing) : (keptDraft<Draft>(teamChatId) ?? EMPTY)))
+  // Kept only for the way back from hiring an agent.
+  React.useEffect(() => dropDraft(teamChatId), [teamChatId])
+  const pathname = usePathname()
   const set = (patch: Partial<Draft>) => setD((now) => ({ ...now, ...patch }))
   const strategies = useTradingStrategies()
   const [from, setFrom] = React.useState<string | null>(null)
@@ -1202,6 +1227,23 @@ function StartForm({
               )}
             </li>
           ))}
+          {!editing && (
+            <li className="px-2 py-3">
+              <Link
+                href={hireHref(pathname, teamChatId)}
+                onClick={() => keepDraft(teamChatId, d)}
+                className="flex items-center gap-2.5 rounded-lg border border-dashed border-border px-3 py-2.5 transition-colors hover:border-primary/40 hover:bg-accent"
+              >
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-(--g-accent-soft) text-(--g-accent-text)">
+                  <PlusIcon className="size-3.5" aria-hidden />
+                </span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="t-label text-g-1">Hire an agent</span>
+                  <span className="t-meta text-g-3">They join this group, then back here to give them a role</span>
+                </span>
+              </Link>
+            </li>
+          )}
         </ul>
       </Section>
 

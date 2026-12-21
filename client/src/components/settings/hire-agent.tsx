@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronLeftIcon } from "lucide-react"
 
@@ -21,6 +21,7 @@ import { toast } from "@/components/ui/toast"
 import { useAnimation } from "@/hooks/use-animation"
 import { CHARACTERS, displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
+import { backPath, withHired } from "@/lib/hire-return"
 import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 
@@ -139,6 +140,11 @@ export function HireAgent() {
   const queryClient = useQueryClient()
   const workspace = useWorkspace()
   const rise = useAnimation("rise")
+  // Hired from somewhere else (a group's members): back there afterwards, with them.
+  const params = useSearchParams()
+  const back = backPath(params.get("back"))
+  // Hired to crew a group's session: they join that group too.
+  const group = params.get("group")
 
   const taken = React.useMemo(() => new Set(workspace.agents.map((a) => a.name.toLowerCase())), [workspace.agents])
   // Start with a character nobody here looks like yet, if there is one.
@@ -160,6 +166,7 @@ export function HireAgent() {
 
   const hire = useMutation(trpc.agents.create.mutationOptions())
   const switchTo = useMutation(trpc.organisations.switch.mutationOptions())
+  const join = useMutation(trpc.teamChat.update.mutationOptions())
   const server = hire.error ? errorInfo(hire.error) : null
 
   const chosen = CHARACTERS.find((c) => c.key === character)!
@@ -207,9 +214,20 @@ export function HireAgent() {
         ...(own && { aiProvider: own.provider, model: own.model }),
       })
       if (!here) await switchTo.mutateAsync({ organisationId })
+      if (here && group) {
+        const chats = await queryClient.fetchQuery(trpc.teamChat.list.queryOptions({ organisationId }))
+        const chat = chats.find((c) => c.id === group)
+        if (chat) {
+          await join
+            .mutateAsync({ organisationId, teamChatId: chat.id, agentIds: [...chat.agentIds, agent.id] })
+            .catch(() =>
+              toast.add({ title: `Couldn't add ${displayName(agent.name)} to ${chat.name}`, description: "Add them from the group's members.", type: "error" }),
+            )
+        }
+      }
       await queryClient.invalidateQueries()
       toast.add({ title: `${displayName(agent.name)} is on the team`, type: "success" })
-      router.push(`/agents/${agent.id}`)
+      router.push(back && here ? withHired(back, agent.id) : `/agents/${agent.id}`)
     } catch {
       // Shown by the fields (hire.error), or below the button.
     }
@@ -233,7 +251,7 @@ export function HireAgent() {
           {...rise}
         >
           <div className="flex flex-col gap-4">
-            <Button variant="ghost" size="sm" className="-ml-2 w-fit" nativeButton={false} render={<Link href="/settings/agents" />}>
+            <Button variant="ghost" size="sm" className="-ml-2 w-fit" nativeButton={false} render={<Link href={back ?? "/settings/agents"} />}>
               <ChevronLeftIcon data-icon="inline-start" />
               Back
             </Button>
