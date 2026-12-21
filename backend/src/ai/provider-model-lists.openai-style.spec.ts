@@ -38,6 +38,22 @@ describe('listProviderModels for OpenAI-style providers', () => {
     expect(init?.headers).toMatchObject({ authorization: 'Bearer k-mistral' });
   });
 
+  it("leaves out voice models that can't chat (gpt-live)", async () => {
+    fetchMock.mockResolvedValue(
+      json({
+        data: [
+          { id: 'gpt-live-1.2', created: 300 },
+          { id: 'gpt-5.5', created: 200 },
+          { id: 'gpt-realtime-2', created: 100 },
+        ],
+      }),
+    );
+
+    const models = await listProviderModels(AiProvider.OPENAI, 'k-openai');
+
+    expect(models.map((m) => m.id)).toEqual(['gpt-5.5']);
+  });
+
   it('reads lists that are a bare array, with display names (Together)', async () => {
     fetchMock.mockResolvedValue(
       json([

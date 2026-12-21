@@ -13,7 +13,7 @@ import {
 } from '../trading-sessions/session-scope.js';
 import { slashToolPrefixes } from './slash-commands.js';
 import { Injectable, Logger } from '@nestjs/common';
-import { AiService } from '@nestjs/ai';
+import { AiModelError, AiService } from '@nestjs/ai';
 import { convertToModelMessages, readUIMessageStream } from 'ai';
 import {
   AgentModels,
@@ -522,8 +522,26 @@ export class AgentReplyService {
     candidates: ResolvedModel[],
     error: unknown,
   ): Promise<string | undefined> {
-    if (!isModelGone(error)) return undefined;
-    const modelId = modelOfError(error) ?? candidates[0].modelId;
+    // After backups: each attempt's own failure. A backup the provider won't
+    // serve is left out of the picks from now on; the chosen model's decides.
+    const attempts = error instanceof AiModelError ? error.attempts : [];
+    const chosen = candidates[0].modelId;
+    for (const attempt of attempts) {
+      if (attempt.model.modelId === chosen || !isModelGone(attempt.error))
+        continue;
+      const backup = candidates.find(
+        (c) => c.modelId === attempt.model.modelId,
+      );
+      if (backup)
+        await this.agentModels
+          .modelGone(organisationId, backup.provider, backup.modelId)
+          .catch(() => undefined);
+    }
+    const own = attempts.length
+      ? attempts.filter((a) => a.model.modelId === chosen).at(-1)?.error
+      : error;
+    if (!isModelGone(own)) return undefined;
+    const modelId = modelOfError(own) ?? candidates[0].modelId;
     const gone = candidates.find((c) => c.modelId === modelId) ?? candidates[0];
     const healed = await this.agentModels
       .modelGone(organisationId, gone.provider, gone.modelId)
