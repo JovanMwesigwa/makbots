@@ -42,7 +42,15 @@ export function useTradingStrategies() {
 }
 
 /** Saves a session's setup (its limits, budget, length and each role's words) to Playbooks, to start again in any group. */
-export function SaveStrategyButton({ session, disabled }: { session: TradingSession; disabled?: boolean }) {
+export function SaveStrategyButton({
+  session,
+  disabled,
+  className,
+}: {
+  session: TradingSession
+  disabled?: boolean
+  className?: string
+}) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const { organisation } = useWorkspace()
@@ -85,7 +93,9 @@ export function SaveStrategyButton({ session, disabled }: { session: TradingSess
     <>
       <Button
         size="sm"
-        variant="secondary"
+        variant="outline"
+        aria-label="Save as strategy"
+        className={className}
         disabled={disabled}
         onClick={() => {
           save.reset()
@@ -95,7 +105,7 @@ export function SaveStrategyButton({ session, disabled }: { session: TradingSess
         }}
       >
         <BookmarkPlusIcon data-icon="inline-start" />
-        Save as strategy
+        Save
       </Button>
       <Dialog open={open} onOpenChange={(next) => !next && !save.isPending && setOpen(false)}>
         <DialogContent className="flex flex-col gap-0 p-0 sm:max-w-md">

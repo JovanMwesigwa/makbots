@@ -284,8 +284,9 @@ function ConversationNav({ pathname }: { pathname: string }) {
 
   return (
     <>
-      <SidebarHeader className="gap-2 p-3 pb-1" {...fade}>
-        <InputGroup data-search>
+      {/* Search and "Create group" wait for room: while the sidebar opens they'd spill out of it. */}
+      <SidebarHeader className="@container gap-2 p-3 pb-1" {...fade}>
+        <InputGroup data-search className="@max-[11rem]:hidden motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300">
           <InputGroupAddon>
             <SearchIcon />
           </InputGroupAddon>
@@ -296,7 +297,7 @@ function ConversationNav({ pathname }: { pathname: string }) {
             aria-label="Search agents"
           />
         </InputGroup>
-        <CreateGroupButton className="my-1.5 h-10 w-full in-data-[collapsible=icon]:hidden" />
+        <CreateGroupButton className="my-1.5 h-10 w-full in-data-[collapsible=icon]:hidden @max-[11rem]:hidden motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300" />
       </SidebarHeader>
 
       <SidebarContent>
@@ -372,7 +373,7 @@ function SettingsNav({ pathname }: { pathname: string }) {
   return (
     <>
       <SidebarHeader className="gap-3 px-2 pt-3 pb-1" {...fade}>
-        <div className="flex items-center justify-between in-data-[collapsible=icon]:flex-col-reverse in-data-[collapsible=icon]:gap-1">
+        <div className="flex items-center justify-between in-data-[collapsible=icon]:flex-col-reverse in-data-[collapsible=icon]:justify-center in-data-[collapsible=icon]:gap-1">
           <SidebarMenu className="w-auto">
             <SidebarMenuItem>
               <SettingsRow label="Back" icon={ChevronLeftIcon} onClick={back} />

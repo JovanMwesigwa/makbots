@@ -10,6 +10,8 @@ import {
   BrainIcon,
   HistoryIcon,
   MoreHorizontalIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
   ReceiptTextIcon,
   SettingsIcon,
   SquarePenIcon,
@@ -32,7 +34,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { SidebarTrigger } from "@/components/ui/sidebar"
+import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAnimation } from "@/hooks/use-animation"
 import { effectiveModel, useAgent } from "@/components/agents/use-workspace"
 import { displayName } from "@/lib/agents"
@@ -160,6 +163,7 @@ export function AgentChat({
   return (
     <div className="flex h-full min-h-0 flex-col" {...fade}>
       <ConversationHeader
+        sidebarToggle={!side}
         href={profile}
         avatar={<AgentAvatar name={agent.name} avatar={agent.avatar} className="size-10" />}
         title={displayName(agent.name)}
@@ -264,6 +268,25 @@ export function AgentChat({
   )
 }
 
+/** Collapses or opens the app sidebar, from a chat's header (wide screens; narrow ones have the trigger). */
+function SidebarToggle() {
+  const { state, toggleSidebar } = useSidebar()
+  const open = state === "expanded"
+  const label = open ? "Collapse sidebar" : "Expand sidebar"
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button variant="ghost" size="icon-sm" aria-label={label} className="hidden md:inline-flex" onClick={toggleSidebar} />
+        }
+      >
+        {open ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 export function ConversationHeader({
   avatar,
   title,
@@ -271,6 +294,7 @@ export function ConversationHeader({
   menu,
   href,
   linkLabel = "Open profile",
+  sidebarToggle = false,
 }: {
   avatar: React.ReactNode
   title: React.ReactNode
@@ -280,6 +304,8 @@ export function ConversationHeader({
   href?: string
   /** What the link does, for screen readers. */
   linkLabel?: string
+  /** Shows the app sidebar's collapse button here on wide screens too (the page's chat, not one beside it). */
+  sidebarToggle?: boolean
 }) {
   const avatarHop = useAnimation(["avatar-hop", "highlight"])
   const identity = (
@@ -294,6 +320,7 @@ export function ConversationHeader({
   return (
     <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-border bg-background px-4 md:px-6">
       <SidebarTrigger className="md:hidden" />
+      {sidebarToggle && <SidebarToggle />}
       {href ? (
         <Link
           href={href}
