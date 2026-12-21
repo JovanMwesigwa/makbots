@@ -41,6 +41,7 @@ describe('Trading strategies (e2e)', () => {
       maxOpenPositions: 2,
       maxTradePercent: 50,
       maxDrawdownPercent: 20,
+      riskLevel: 30,
     },
     briefs: { trader: '  Take profit fast.  ', analyst: '' },
   };
@@ -86,7 +87,7 @@ describe('Trading strategies (e2e)', () => {
       name: 'My scalper',
       budgetUsd: 25,
       minutes: 120,
-      rules: { markets: ['ETH', 'BTC'], maxLeverage: 3 },
+      rules: { markets: ['ETH', 'BTC'], maxLeverage: 3, riskLevel: 30 },
       briefs: { trader: 'Take profit fast.' },
     });
 
@@ -103,6 +104,11 @@ describe('Trading strategies (e2e)', () => {
       .post(base)
       .auth(me.token, auth)
       .send({ ...saved, briefs: { boss: 'Hi' } })
+      .expect(400);
+    await http()
+      .post(base)
+      .auth(me.token, auth)
+      .send({ ...saved, rules: { ...saved.rules, riskLevel: 120 } })
       .expect(400);
 
     // Someone else can't see into or delete from it.

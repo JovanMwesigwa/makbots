@@ -17,6 +17,7 @@ import {
   priceWords,
   usd,
 } from '../integrations/hyperliquid/hyperliquid-markets.js';
+import { summarize } from '../integrations/hyperliquid/hyperliquid-candles.js';
 import { Hyperliquid } from '../integrations/hyperliquid/hyperliquid.service.js';
 import { paperExit, pnl } from '../integrations/hyperliquid/perps-strategy.js';
 import { PerpsWatcher } from '../integrations/hyperliquid/perps-watch.js';
@@ -45,9 +46,11 @@ import {
   openProblems,
   paperFee,
   paperFill,
+  riskProblems,
   rulesProblems,
   stopFor,
   type Book,
+  type MarketRead,
   type BookTrade,
   type SessionMode,
   type SessionRole,
@@ -1128,8 +1131,39 @@ export class TradingSessionsService {
     });
     if (ask.leverage > market.maxLeverage)
       problems.push(`${market.name} trades at ${market.maxLeverage}x at most.`);
+    if (rules.riskLevel !== undefined)
+      problems.push(
+        ...riskProblems(
+          rules,
+          book.budgetUsd,
+          {
+            market: market.name,
+            side: ask.side,
+            marginUsd: ask.marginUsd,
+            leverage: ask.leverage,
+            price: mid,
+            stopLoss: ask.stopLoss,
+          },
+          await this.readMarket(market.name),
+        ),
+      );
     if (problems.length) throw new ToolInputError(problems.join(' '));
     return { rules, market, mid, isLong };
+  }
+
+  /** A market's hourly swing and trend, for the risk checks: null when the candles can't be read (they're skipped then). */
+  private async readMarket(market: string): Promise<MarketRead | null> {
+    try {
+      const found = await this.hyperliquid.candles(market, '1h', 100);
+      const summary = summarize(found.candles);
+      if (!summary) return null;
+      return {
+        atrPercent: summary.atrPercent ?? null,
+        trend: (summary.trend ?? null) as MarketRead['trend'],
+      };
+    } catch {
+      return null;
+    }
   }
 
   /**

@@ -41,6 +41,7 @@ export const tradingSessionsRouter = createTRPCRouter({
           maxOpenPositions: z.number().int().positive(),
           maxTradePercent: z.number().positive(),
           maxDrawdownPercent: z.number().positive(),
+          riskLevel: z.number().int().min(0).max(100).optional(),
         }),
         roles: z.record(z.uuid(), z.enum(["scout", "analyst", "risk", "trader"])),
         /** What each agent is there to do, in the user's words. */

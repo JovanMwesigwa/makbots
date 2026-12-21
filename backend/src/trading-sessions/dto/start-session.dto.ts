@@ -56,6 +56,13 @@ export class SessionRulesDto {
   @Min(RULE_LIMITS.maxDrawdownPercent[0])
   @Max(RULE_LIMITS.maxDrawdownPercent[1])
   maxDrawdownPercent: number;
+
+  /** 0 (careful) to 100 (aggressive): what the code lets through (riskGuards). Unset: no risk checks. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  riskLevel?: number;
 }
 
 /** POST /organisations/:organisationId/trading-sessions — starts one in one of the user's group chats. */

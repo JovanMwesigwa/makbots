@@ -1142,6 +1142,8 @@ export interface SessionRules {
   maxTradePercent: number
   /** The session ends once it has lost this percent of the budget. */
   maxDrawdownPercent: number
+  /** 0 (careful) to 100 (aggressive): what the code lets through. Unset: no risk checks. */
+  riskLevel?: number
 }
 
 /** Where a session's money stands. */
