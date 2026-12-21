@@ -24,7 +24,7 @@ export function useTradingSession(teamChatId: string | null | undefined, enabled
   })
   const session = query.data ?? null
   // Trading: running, or closing up (not while it waits for its USDC).
-  return { session, running: session?.status === "running" || session?.status === "ending", query }
+  return { session, running: session?.status === "running" || session?.status === "paused" || session?.status === "ending", query }
 }
 
 /** The time now, moved on every half minute (for "26m left"). */

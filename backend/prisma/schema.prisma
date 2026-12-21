@@ -887,8 +887,10 @@ model TradingSession {
   roles          Json
   /// What each member is there to do, in the user's words: { [agentId]: text }. Every member reads them all.
   briefs         Json      @default("{}")
-  /// funding | running | ending | ended (funding: live, waiting for its USDC to reach Hyperliquid)
+  /// funding | running | paused | ending | ended (funding: live, waiting for its USDC to reach Hyperliquid; paused: the user paused it, see pausedAt)
   status         String    @default("running")
+  /// When the user paused it: on continuing, its end moves by the time it was paused.
+  pausedAt       DateTime? @map("paused_at")
   /// A live session's funding while it waits (trading-sessions.service.ts, Funding): the USDC asked for on Base, and the deposit.
   funding        Json?
   /// Why it ended: time | drawdown | stopped | failed | unfunded.

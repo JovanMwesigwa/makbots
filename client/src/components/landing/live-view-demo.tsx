@@ -148,6 +148,7 @@ function sessionAt(k: number, startedAt: number): TradingSession {
     mode: "paper",
     status: "running",
     endReason: null,
+    pausedAt: null,
     funding: null,
     budgetUsd: BUDGET,
     rules: {

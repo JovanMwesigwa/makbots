@@ -1195,9 +1195,11 @@ export interface TradingSession {
   id: string
   mode: "paper" | "live"
   /** funding: live, waiting for its USDC to reach Hyperliquid before it trades. */
-  status: "funding" | "running" | "ending" | "ended"
+  status: "funding" | "running" | "paused" | "ending" | "ended"
   endReason: "time" | "drawdown" | "stopped" | "failed" | "unfunded" | null
   /** While it's funding: the USDC asked for on Base, and how far it's got; null otherwise. */
+  /** When the user paused it (status "paused"), else null. */
+  pausedAt: string | null
   funding: SessionFunding | null
   budgetUsd: number
   rules: SessionRules
@@ -1244,7 +1246,7 @@ export interface SessionFunding {
 export interface TradingSessionSummary {
   id: string
   mode: "paper" | "live"
-  status: "funding" | "running" | "ending" | "ended"
+  status: "funding" | "running" | "paused" | "ending" | "ended"
   budgetUsd: number
   startedAt: string
   endedAt: string | null

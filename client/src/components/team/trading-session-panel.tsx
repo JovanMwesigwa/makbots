@@ -12,6 +12,7 @@ import {
   HistoryIcon,
   InfoIcon,
   SlidersHorizontalIcon,
+  PauseIcon,
   PlayIcon,
   PlusIcon,
   SquareIcon,
@@ -198,9 +199,11 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
           <h2 className="truncate t-body-strong leading-tight text-g-1">Trading session</h2>
           {session && !starting && (
             <span className="flex items-center gap-1.5 text-[11px] leading-4 text-g-4">
-              {running && <WorkingDot />}
+              {running && session.status !== "paused" && <WorkingDot />}
               {session.status === "funding" ? (
                 <span className="font-medium text-(--g-st-working-text)">waiting for USDC</span>
+              ) : session.status === "paused" ? (
+                <span className="font-medium text-g-2">paused</span>
               ) : running ? (
                 <span className="font-medium text-(--g-st-working-text)">working</span>
               ) : (
@@ -426,7 +429,9 @@ function Figures({ session }: { session: TradingSession }) {
               <span className={cn("t-label tabular-nums", tone(book.totalPnlUsd))}>{signed(book.totalPnlUsd)}</span>
             </div>
             <span className="t-meta text-g-3">
-              {running
+              {session.status === "paused" && session.pausedAt
+                ? `Paused · ${span(new Date(session.endsAt).getTime() - new Date(session.pausedAt).getTime())} left when it continues`
+                : running
                 ? `${span(new Date(session.endsAt).getTime() - now)} left · ends ${timeFormat.format(new Date(session.endsAt))}`
                 : `${session.endReason ? ENDED[session.endReason] : "Ended"} · ${timeFormat.format(new Date(session.endedAt ?? session.endsAt))}`}
             </span>
@@ -747,7 +752,26 @@ function SessionActions({
       onError: (error) => toast.add({ title: "Couldn't resume it", description: errorInfo(error).message, type: "error" }),
     }),
   )
-  const busy = stop.isPending || remove.isPending || resume.isPending
+  // Paused: the crew waits and the clock stops; its positions keep their stops.
+  const pause = useMutation(
+    trpc.tradingSessions.pause.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
+        toast.add({ title: "Session paused", description: "Open positions keep their stops. Continue when you're ready.", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't pause it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const carryOn = useMutation(
+    trpc.tradingSessions.continue.mutationOptions({
+      onSuccess: (data) => {
+        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
+        toast.add({ title: "Session continued", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't continue it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const busy = stop.isPending || remove.isPending || resume.isPending || pause.isPending || carryOn.isPending
   const positions = openCount === 1 ? "its open position" : `its ${openCount} open positions`
 
   return (
@@ -759,9 +783,28 @@ function SessionActions({
             icon={<PlusIcon />}
             disabled={busy}
             // Running: it's stopped first, once the user says so.
-            onClick={() => (session.status === "running" || session.status === "funding" ? setAsking("replace") : onNew())}
+            onClick={() =>
+              session.status === "running" || session.status === "paused" || session.status === "funding"
+                ? setAsking("replace")
+                : onNew()
+            }
           />
         )}
+        {onNew && session.status === "running" ? (
+          <Action
+            label="Pause"
+            icon={pause.isPending ? <Spinner /> : <PauseIcon />}
+            disabled={busy}
+            onClick={() => pause.mutate(ids)}
+          />
+        ) : onNew && session.status === "paused" ? (
+          <Action
+            label="Continue"
+            icon={carryOn.isPending ? <Spinner /> : <PlayIcon />}
+            disabled={busy}
+            onClick={() => carryOn.mutate(ids)}
+          />
+        ) : null}
         {onNew && session.status === "ending" ? (
           <Action label="Closing…" icon={<Spinner />} disabled />
         ) : onNew && running ? (
@@ -906,7 +949,9 @@ function SessionRow({ session: s, latest, onOpen }: { session: TradingSessionSum
           {started.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
         </span>
         <span className="flex items-center gap-1.5 text-[11px] leading-4 text-g-4">
-          {running ? (
+          {s.status === "paused" ? (
+            <span className="font-medium text-g-2">paused</span>
+          ) : running ? (
             <>
               <WorkingDot />
               <span className="font-medium text-(--g-st-working-text)">working</span>

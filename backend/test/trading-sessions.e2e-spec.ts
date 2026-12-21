@@ -1126,6 +1126,32 @@ describe('Trading sessions (e2e)', () => {
       .post(`/organisations/${me.orgId}/trading-sessions/${id}/resume`)
       .auth(me.token, auth)
       .expect(409);
+
+    // Paused: no rounds, the clock stopped; continued, its end moves on.
+    const act = (what: string, code: number) =>
+      http()
+        .post(`/organisations/${me.orgId}/trading-sessions/${id}/${what}`)
+        .auth(me.token, auth)
+        .expect(code);
+    await act('continue', 409);
+    const paused = await act('pause', 200);
+    expect(paused.body).toMatchObject({ status: 'paused', nextRoundAt: null });
+    expect(paused.body.pausedAt).toEqual(expect.any(String));
+    await act('pause', 409);
+    await act('resume', 409);
+    await me.update(id, { minutes: 300 }, 409);
+    await settled();
+    const continued = await act('continue', 200);
+    expect(continued.body).toMatchObject({ status: 'running', pausedAt: null });
+    expect(
+      new Date(continued.body.endsAt as string).getTime(),
+    ).toBeGreaterThanOrEqual(new Date(paused.body.endsAt as string).getTime());
+    await settled();
+    const said = (await messages(me.conversationId)).map(textOf);
+    expect(said.some((t) => t.includes('**Session paused.**'))).toBe(true);
+    expect(said.some((t) => t.includes('**Session continued**'))).toBe(true);
+    // Stopped while paused: it ends like any other.
+    await act('pause', 200);
     await me.stop(id);
 
     // It's in the group's list, and opens again from there (someone else's doesn't).
