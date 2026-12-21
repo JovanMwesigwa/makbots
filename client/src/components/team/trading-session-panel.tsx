@@ -2,7 +2,17 @@
 
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ChartCandlestickIcon, ChevronRightIcon, InfoIcon, PlayIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react"
+import {
+  ArrowLeftIcon,
+  ChartCandlestickIcon,
+  ChevronRightIcon,
+  HistoryIcon,
+  InfoIcon,
+  PlayIcon,
+  SquareIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useWorkspace } from "@/components/agents/use-workspace"
@@ -36,7 +46,15 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
-import type { PerpMarket, SessionProposal, SessionRole, SessionTrade, TradingSession, TradingStrategy } from "@/lib/api/types"
+import type {
+  PerpMarket,
+  SessionProposal,
+  SessionRole,
+  SessionTrade,
+  TradingSession,
+  TradingSessionSummary,
+  TradingStrategy,
+} from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 import { useSessionStore } from "@/stores/session-store"
 import { useTRPC } from "@/trpc/client"
@@ -100,6 +118,12 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
   const { session, query: current } = useTradingSession(teamChatId)
   // A new one after the last ended.
   const [starting, setStarting] = React.useState(false)
+  // The group's sessions ("list"), or a past one opened from it (its id); null: the latest.
+  const [browsing, setBrowsing] = React.useState<"list" | string | null>(null)
+  const latest = () => {
+    setBrowsing(null)
+    setStarting(false)
+  }
   const running = session && session.status !== "ended"
   const request = useSessionStore((s) => s.strategyRequest)
   const requestStrategy = useSessionStore((s) => s.requestStrategy)
@@ -139,14 +163,34 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
             </span>
           )}
         </div>
-        {onClose && (
-          <button type="button" aria-label="Hide the trading session" className={cn(ICON, "ml-auto")} onClick={onClose}>
-            <XIcon className="size-4" />
-          </button>
-        )}
+        <span className="ml-auto flex items-center gap-1">
+          {session && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="All sessions"
+                    aria-pressed={browsing !== null}
+                    className={cn(ICON, browsing !== null && "bg-foreground/[0.06] text-g-1")}
+                    onClick={() => (browsing === null ? setBrowsing("list") : latest())}
+                  />
+                }
+              >
+                <HistoryIcon className="size-4" />
+              </TooltipTrigger>
+              <TooltipContent>All sessions</TooltipContent>
+            </Tooltip>
+          )}
+          {onClose && (
+            <button type="button" aria-label="Hide the trading session" className={ICON} onClick={onClose}>
+              <XIcon className="size-4" />
+            </button>
+          )}
+        </span>
       </header>
       {/* Its actions on a row of their own under the header, the width of the panel: room to breathe. */}
-      {session && !starting && (
+      {session && !starting && browsing === null && (
         <div className="shrink-0 border-b border-border px-4 py-3">
           <SessionActions teamChatId={teamChatId} session={session} onNew={() => setStarting(true)} />
         </div>
@@ -160,6 +204,18 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
           </div>
         ) : current.isError ? (
           <p className="py-4 t-side text-g-3">{errorInfo(current.error).message}</p>
+        ) : browsing === "list" ? (
+          <SessionList
+            teamChatId={teamChatId}
+            currentId={session?.id ?? null}
+            onOpen={(id) => (id === session?.id ? latest() : setBrowsing(id))}
+          />
+        ) : browsing !== null ? (
+          <PastSession
+            teamChatId={teamChatId}
+            id={browsing}
+            onBack={() => setBrowsing("list")}
+          />
         ) : session && !starting ? (
           <Overview session={session} />
         ) : (
@@ -482,16 +538,20 @@ function SessionActions({
   teamChatId,
   session,
   onNew,
+  onDeleted,
 }: {
   teamChatId: string
   session: TradingSession
-  onNew: () => void
+  /** Sets up a new session; absent for a past one opened from the list (only save and delete there). */
+  onNew?: () => void
+  onDeleted?: () => void
 }) {
   const openCount = session.trades.filter((t) => t.status === "open").length
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const { organisation } = useWorkspace()
-  const [asking, setAsking] = React.useState<"stop" | "delete" | null>(null)
+  // "replace": stop this one, then set up a new one.
+  const [asking, setAsking] = React.useState<"stop" | "replace" | "delete" | null>(null)
   const running = session.status !== "ended"
   const ids = { organisationId: organisation.id, id: session.id }
 
@@ -511,8 +571,10 @@ function SessionActions({
         // The thread as it is now first, then the session (the chat reloads when it changes).
         await queryClient.invalidateQueries(trpc.conversations.get.queryFilter())
         await queryClient.invalidateQueries(trpc.tradingSessions.current.queryFilter())
+        await queryClient.invalidateQueries(trpc.tradingSessions.history.queryFilter())
         setAsking(null)
         toast.add({ title: "Session deleted", type: "success" })
+        onDeleted?.()
       },
       onError: (error) => toast.add({ title: "Couldn't delete it", description: errorInfo(error).message, type: "error" }),
     }),
@@ -523,9 +585,9 @@ function SessionActions({
   return (
     <>
       <ButtonGroup aria-label="Session actions" className="w-full">
-        {session.status === "ending" ? (
+        {onNew && session.status === "ending" ? (
           <Action label="Closing…" icon={<Spinner data-icon="inline-start" />} disabled />
-        ) : running ? (
+        ) : onNew && running ? (
           <Action
             label="Stop"
             icon={<SquareIcon data-icon="inline-start" />}
@@ -533,8 +595,15 @@ function SessionActions({
             disabled={busy}
             onClick={() => setAsking("stop")}
           />
-        ) : (
-          <Action label="New Trade" icon={<PlayIcon data-icon="inline-start" />} disabled={busy} onClick={onNew} />
+        ) : null}
+        {onNew && (
+          <Action
+            label="New Trade"
+            icon={<PlayIcon data-icon="inline-start" />}
+            disabled={busy}
+            // Running: it's stopped first, once the user says so.
+            onClick={() => (session.status === "running" ? setAsking("replace") : onNew())}
+          />
         )}
         <SaveStrategyButton session={session} disabled={busy} className="flex-1" />
         <Action
@@ -549,9 +618,19 @@ function SessionActions({
       <AlertDialog open={asking !== null} onOpenChange={(open) => !open && !busy && setAsking(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{asking === "delete" ? "Delete this trade session?" : "Stop this session?"}</AlertDialogTitle>
-            <AlertDialogDescription>
+            <AlertDialogTitle>
               {asking === "delete"
+                ? "Delete this trade session?"
+                : asking === "replace"
+                  ? "Stop it and start a new trade?"
+                  : "Stop this session?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {asking === "replace"
+                ? `This session is stopped and replaced with a new one: the team stops trading${
+                    openCount ? `, ${positions} ${openCount === 1 ? "is" : "are"} closed at the price now,` : ""
+                  } and you'll get its result. Then you set up the new one.`
+                : asking === "delete"
                 ? `Its trades and results, and everything the team said in the chat while it ran, are deleted.${
                     running && openCount > 0
                       ? ` It's stopped first, and ${positions} ${openCount === 1 ? "is" : "are"} closed at the price now.`
@@ -570,21 +649,151 @@ function SessionActions({
               variant="outline"
               className={DANGER_OUTLINE}
               disabled={busy}
-              onClick={() => (asking === "stop" ? stop.mutate(ids) : remove.mutate(ids))}
+              onClick={() =>
+                asking === "delete"
+                  ? remove.mutate(ids)
+                  : stop.mutate(ids, { onSuccess: () => asking === "replace" && onNew?.() })
+              }
             >
               {busy ? (
                 <Spinner data-icon="inline-start" />
-              ) : asking === "stop" ? (
-                <SquareIcon data-icon="inline-start" />
-              ) : (
+              ) : asking === "delete" ? (
                 <Trash2Icon data-icon="inline-start" />
+              ) : (
+                <SquareIcon data-icon="inline-start" />
               )}
-              {asking === "delete" ? "Delete Trade Session" : "Stop session"}
+              {asking === "delete" ? "Delete Trade Session" : asking === "replace" ? "Stop and start new" : "Stop session"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </>
+  )
+}
+
+/** The group's sessions, newest first, like a chat's history: open one to look back at it. */
+function SessionList({
+  teamChatId,
+  currentId,
+  onOpen,
+}: {
+  teamChatId: string
+  currentId: string | null
+  onOpen: (id: string) => void
+}) {
+  const trpc = useTRPC()
+  const { organisation } = useWorkspace()
+  const list = useQuery(trpc.tradingSessions.history.queryOptions({ organisationId: organisation.id, teamChatId }))
+  if (list.isPending)
+    return (
+      <div className="flex flex-col gap-2 py-4">
+        {[0, 1, 2].map((n) => (
+          <Skeleton key={n} className="h-14 rounded-lg" />
+        ))}
+      </div>
+    )
+  if (list.isError) return <p className="py-4 t-side text-g-3">{errorInfo(list.error).message}</p>
+  return (
+    <div className="flex flex-col py-3">
+      <h3 className="px-1 pb-2 t-caption text-g-4">Sessions · {list.data.length}</h3>
+      <ul className="flex flex-col">
+        {list.data.map((s) => (
+          <li key={s.id}>
+            <SessionRow session={s} latest={s.id === currentId} onOpen={() => onOpen(s.id)} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+const ENDED_WORDS: Record<NonNullable<TradingSessionSummary["endReason"]>, string> = {
+  time: "ran its time",
+  drawdown: "hit its loss limit",
+  stopped: "stopped",
+}
+
+function SessionRow({ session: s, latest, onOpen }: { session: TradingSessionSummary; latest: boolean; onOpen: () => void }) {
+  const running = s.status !== "ended"
+  const pnl = s.result?.totalPnlUsd ?? null
+  const started = new Date(s.startedAt)
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left outline-hidden transition-colors hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.04]"
+    >
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate t-side text-g-1">
+          {started.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ·{" "}
+          {started.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+        </span>
+        <span className="flex items-center gap-1.5 text-[11px] leading-4 text-g-4">
+          {running ? (
+            <>
+              <WorkingDot />
+              <span className="font-medium text-(--g-st-working-text)">working</span>
+            </>
+          ) : (
+            (s.endReason && ENDED_WORDS[s.endReason]) || "ended"
+          )}
+          <span aria-hidden="true">·</span>
+          {s.mode === "paper" ? "Paper" : "Live"} · {money(s.budgetUsd)}
+          {latest && <span className="rounded-full bg-foreground/[0.06] px-1.5 text-g-3">Latest</span>}
+        </span>
+      </div>
+      {pnl !== null && (
+        <span className={cn("t-side tabular-nums", tone(pnl))}>
+          {signed(pnl)}
+        </span>
+      )}
+      <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-g-4" />
+    </button>
+  )
+}
+
+/** A past session, opened from the list: as it ended, with save and delete. */
+function PastSession({ teamChatId, id, onBack }: { teamChatId: string; id: string; onBack: () => void }) {
+  const trpc = useTRPC()
+  const { organisation } = useWorkspace()
+  const found = useQuery(trpc.tradingSessions.get.queryOptions({ organisationId: organisation.id, id }))
+  return (
+    <div className="flex flex-col">
+      <div className="flex flex-col gap-3 border-b border-border py-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="-ml-1 flex w-fit items-center gap-1.5 rounded-md px-1 t-side text-g-3 outline-hidden hover:text-g-1 focus-visible:text-g-1"
+        >
+          <ArrowLeftIcon className="size-4" />
+          All sessions
+        </button>
+        {found.data && (
+          <>
+            <p className="t-meta text-g-4">
+              {new Date(found.data.startedAt).toLocaleString(undefined, {
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              })}{" "}
+              · {found.data.mode === "paper" ? "Paper" : "Live"}
+            </p>
+            <SessionActions teamChatId={teamChatId} session={found.data} onDeleted={onBack} />
+          </>
+        )}
+      </div>
+      {found.isPending ? (
+        <div className="flex flex-col gap-3 py-4">
+          <Skeleton className="h-24 rounded-lg" />
+          <Skeleton className="h-40 rounded-lg" />
+        </div>
+      ) : found.isError ? (
+        <p className="py-4 t-side text-g-3">{errorInfo(found.error).message}</p>
+      ) : (
+        <Overview session={found.data} />
+      )}
+    </div>
   )
 }
 

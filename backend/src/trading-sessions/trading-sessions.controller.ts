@@ -60,6 +60,16 @@ export class TradingSessionsController {
     await this.sessions.remove(user, organisationId, sessionId);
   }
 
+  /** One of the user's sessions (a past one, opened from the group's list). */
+  @Get(':sessionId')
+  one(
+    @CurrentUser() user: PublicUser,
+    @Param('organisationId', ParseUUIDPipe) organisationId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+  ) {
+    return this.sessions.one(user, organisationId, sessionId);
+  }
+
   /** An ended session's receipt, for the slip its owner downloads. */
   @Get(':sessionId/receipt')
   receipt(

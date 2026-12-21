@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import type { TradingSession } from "@/lib/api/types"
+import type { TradingSession, TradingSessionSummary } from "@/lib/api/types"
 import { backend } from "@/server/backend"
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 
@@ -20,12 +20,20 @@ export const tradingSessionsRouter = createTRPCRouter({
         })) ?? null,
     ),
 
+  /** A group chat's sessions, newest first. */
   history: protectedProcedure
     .input(group)
     .query(({ ctx, input }) =>
-      backend<TradingSession[]>(`${base(input.organisationId)}?teamChatId=${input.teamChatId}`, {
+      backend<TradingSessionSummary[]>(`${base(input.organisationId)}?teamChatId=${input.teamChatId}`, {
         token: ctx.accessToken,
       }),
+    ),
+
+  /** One of them in full (a past one, opened from the list). */
+  get: protectedProcedure
+    .input(organisation.extend({ id: z.uuid() }))
+    .query(({ ctx, input }) =>
+      backend<TradingSession>(`${base(input.organisationId)}/${input.id}`, { token: ctx.accessToken }),
     ),
 
   start: protectedProcedure

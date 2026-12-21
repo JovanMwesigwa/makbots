@@ -1218,6 +1218,19 @@ export interface TradingSession {
   equity: { at: string; equityUsd: number }[]
 }
 
+/** A group chat's session in its list: when, how it ended, and its result. */
+export interface TradingSessionSummary {
+  id: string
+  mode: "paper" | "live"
+  status: "running" | "ending" | "ended"
+  budgetUsd: number
+  startedAt: string
+  endedAt: string | null
+  endReason: "time" | "drawdown" | "stopped" | null
+  /** Its book at the end (null while it runs). */
+  result: SessionBook | null
+}
+
 /** A trade a session's trader asked for, reviewed by its risk manager. */
 export interface SessionProposal {
   id: string
