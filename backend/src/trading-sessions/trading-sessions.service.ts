@@ -175,13 +175,18 @@ export class TradingSessionsService {
     return session ? this.view(session) : null;
   }
 
+  /** One of the user's sessions, as the panel shows it (a past one, from the group's list). */
+  async one(user: PublicUser, organisationId: string, sessionId: string) {
+    return this.view(await this.owned(user, organisationId, sessionId));
+  }
+
   /** The group chat's past sessions, newest first. */
   async history(user: PublicUser, organisationId: string, teamChatId: string) {
     const group = await this.group(user, organisationId, teamChatId);
     const rows = await this.prisma.tradingSession.findMany({
       where: { conversationId: group.conversationId, userId: user.id },
       orderBy: { startedAt: 'desc' },
-      take: 20,
+      take: 50,
     });
     return rows.map((s) => ({
       id: s.id,

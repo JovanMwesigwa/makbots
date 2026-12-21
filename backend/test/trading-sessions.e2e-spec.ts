@@ -309,6 +309,14 @@ describe('Trading sessions (e2e)', () => {
           .expect(200),
       stop: (id: string) =>
         http().post(`${base}/${id}/stop`).auth(token, auth).expect(200),
+      history: () =>
+        http()
+          .get(base)
+          .query({ teamChatId: group.id })
+          .auth(token, auth)
+          .expect(200),
+      one: (id: string, status = 200) =>
+        http().get(`${base}/${id}`).auth(token, auth).expect(status),
     };
   }
 
@@ -1019,6 +1027,20 @@ describe('Trading sessions (e2e)', () => {
       endReason: 'stopped',
     });
     expect(await sessions.tick(started.body.id as string)).toBeNull();
+
+    // It's in the group's list, and opens again from there (someone else's doesn't).
+    const list = await me.history();
+    expect(list.body).toEqual([
+      expect.objectContaining({ id: started.body.id, status: 'ended' }),
+    ]);
+    const again = await me.one(started.body.id as string);
+    expect(again.body).toMatchObject({
+      id: started.body.id,
+      status: 'ended',
+      endReason: 'stopped',
+    });
+    const other = await account('refuse-other');
+    await other.one(started.body.id as string, 404);
   });
 
   it('deletes a session and its part of the chat, stopping it first, and keeps what was said around it', async () => {
