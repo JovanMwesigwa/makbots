@@ -1,4 +1,5 @@
 import { Suspense, type CSSProperties } from "react"
+import { cookies } from "next/headers"
 import { connection } from "next/server"
 
 import { AppShellSkeleton } from "@/components/agents/app-shell-skeleton"
@@ -31,9 +32,11 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
 async function WorkspaceShell({ children }: { children: React.ReactNode }) {
   await connection()
   await requireWorkspace()
+  // Collapsed or not, as it was left (the sidebar keeps it in a cookie).
+  const sidebar = (await cookies()).get("sidebar_state")?.value
   return (
     <HydrateClient>
-      <SidebarProvider style={SIDEBAR_SIZES}>
+      <SidebarProvider style={SIDEBAR_SIZES} defaultOpen={sidebar !== "false"}>
         <AppSidebar />
         <SidebarInset>{children}</SidebarInset>
       </SidebarProvider>

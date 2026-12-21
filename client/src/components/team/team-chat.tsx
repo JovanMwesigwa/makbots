@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import * as React from "react"
-import { ChartCandlestickIcon, ChevronRightIcon, SparklesIcon } from "lucide-react"
+import { ChartCandlestickIcon, ChevronRightIcon, MessagesSquareIcon, OrbitIcon, SparklesIcon } from "lucide-react"
 
 import { ConversationHeader } from "@/components/agents/agent-chat"
 import { AgentAvatarStack } from "@/components/agents/agent-avatar"
@@ -11,7 +11,10 @@ import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
 import type { PromptCommand } from "@/components/kokonutui/ai-prompt"
 import { CloseSplitButton, SplitButton } from "@/components/agents/split-controls"
 import { Button } from "@/components/ui/button"
+import { useSidebar } from "@/components/ui/sidebar"
+import { ButtonGroup } from "@/components/ui/button-group"
 import { effectiveModel, useWorkspace } from "@/components/agents/use-workspace"
+import { SessionConstellation } from "@/components/team/session-constellation"
 import { strategyLine, useTradingStrategies } from "@/components/team/trading-strategies"
 import { useTeamChat } from "@/components/team/use-team-chat"
 import { SessionWorking, useTradingSession, WorkingDot } from "@/components/team/use-trading-session"
@@ -19,7 +22,7 @@ import { useAnimation } from "@/hooks/use-animation"
 import type { TradingSession, TradingStrategy } from "@/lib/api/types"
 import { teamKey } from "@/lib/team-key"
 import { cn } from "@/lib/utils"
-import { usePanel, useSessionStore } from "@/stores/session-store"
+import { usePanel, useRestoredLayout, useSessionStore } from "@/stores/session-store"
 import { useTRPC } from "@/trpc/client"
 
 /**
@@ -47,6 +50,25 @@ export function TeamChat({
   const panel = usePanel(key, pane, side || splitting)
   const setPanel = useSessionStore((s) => s.setPanel)
   const { session, running: trading } = useTradingSession(teamChatId, !!chat)
+  // Kept in this browser: the group opens again on the view it was left on.
+  useRestoredLayout()
+  const saved = useSessionStore((s) => s.liveViews[teamChatId])
+  const setLiveView = useSessionStore((s) => s.setLiveView)
+  const live = !!saved?.live && !!session
+  const chatOpen = !saved?.chatHidden
+  // Who's writing in the chat now: the live view lights them up.
+  const [writing, setWriting] = React.useState<{ name: string; messageId: string } | null>(null)
+  const { setOpen: setSidebarOpen, isMobile } = useSidebar()
+  // Opening the live view gives it the room: the app sidebar folds away, the chat shows beside it.
+  const setView = (view: "chat" | "live") => {
+    if (view === "live" && !live) {
+      setLiveView(teamChatId, { live: true, chatHidden: false })
+      if (!isMobile) setSidebarOpen(false)
+      // The session panel too: the live view shows the session, and both at once crowd it.
+      if (panel === "trading") setPanel(key, pane, null)
+    } else setLiveView(teamChatId, { live: view === "live" })
+  }
+  const avatars = React.useMemo(() => Object.fromEntries(members.map((m) => [m.name, m.avatar ?? null])), [members])
   const strategies = useTradingStrategies()
   const requestStrategy = useSessionStore((s) => s.requestStrategy)
   // "/strategies": pick one, and the session form opens beside the chat, filled in with it.
@@ -54,9 +76,10 @@ export function TeamChat({
     () =>
       strategyCommands(strategies.data ?? [], (strategy) => {
         requestStrategy({ teamChatId, strategyId: strategy.id })
+        setLiveView(teamChatId, { live: false })
         setPanel(key, pane, "trading")
       }),
-    [strategies.data, requestStrategy, setPanel, teamChatId, key, pane],
+    [strategies.data, requestStrategy, setLiveView, setPanel, teamChatId, key, pane],
   )
 
   const conversation = useQuery({
@@ -85,6 +108,7 @@ export function TeamChat({
   return (
     <div className="flex h-full min-h-0 flex-col" {...fade}>
       <ConversationHeader
+        sidebarToggle={!side}
         href={`/team/${chat.id}/settings`}
         linkLabel="Chat settings"
         avatar={
@@ -103,46 +127,91 @@ export function TeamChat({
         }
         menu={
           <div className="flex items-center gap-1">
-            {/* No session: the primary call to start one. Running: which one, and that it's working. */}
-            <Button
-              variant={trading ? "ghost" : "default"}
-              size="sm"
-              aria-pressed={panel === "trading"}
-              className={cn(trading && panel === "trading" && "bg-foreground/[0.06]")}
-              onClick={() => setPanel(key, pane, panel === "trading" ? null : "trading")}
-            >
-              <ChartCandlestickIcon data-icon="inline-start" />
-              {trading ? (session?.mode === "paper" ? "Paper session" : "Live session") : "Start Trade"}
-              {trading && <WorkingDot />}
-            </Button>
-            {!side && !splitting && <SplitButton current={key} />}
+            {session ? (
+              // With a session: its panel, and the chat or the live view. The one showing is in the primary colour.
+              <ButtonGroup aria-label="Session and view">
+                <Button
+                  variant={panel === "trading" ? "default" : "outline"}
+                  size="sm"
+                  aria-pressed={panel === "trading"}
+                  onClick={() => {
+                    // One or the other: opening the panel goes back to the chat.
+                    if (panel !== "trading" && live) setView("chat")
+                    setPanel(key, pane, panel === "trading" ? null : "trading")
+                  }}
+                >
+                  <ChartCandlestickIcon data-icon="inline-start" />
+                  Session
+                  {trading && <WorkingDot className={cn(panel === "trading" && "[&>span]:bg-primary-foreground")} />}
+                </Button>
+                <Button variant={live ? "outline" : "default"} size="sm" aria-pressed={!live} onClick={() => setView("chat")}>
+                  <MessagesSquareIcon data-icon="inline-start" />
+                  Chat View
+                </Button>
+                <Button variant={live ? "default" : "outline"} size="sm" aria-pressed={live} onClick={() => setView("live")}>
+                  <OrbitIcon data-icon="inline-start" />
+                  Live View
+                </Button>
+              </ButtonGroup>
+            ) : (
+              <>
+                {/* No session: the primary call to start one, and split view. */}
+                <Button size="sm" aria-pressed={panel === "trading"} onClick={() => setPanel(key, pane, panel === "trading" ? null : "trading")}>
+                  <ChartCandlestickIcon data-icon="inline-start" />
+                  Start Trade
+                </Button>
+                {!side && !splitting && <SplitButton current={key} />}
+              </>
+            )}
             {side && <CloseSplitButton />}
           </div>
         }
       />
-      {conversation.isPending ? (
-        <ConversationSkeleton bare />
-      ) : (
-        <ChatView
-          // A new lead: a fresh thread, as theirs. Another session (one deleted): the thread as it is now.
-          key={`${chat.leadId}:${session?.id ?? ""}`}
-          organisationId={workspace.organisation.id}
-          agentId={lead.id}
-          conversationId={chat.conversationId}
-          initialMessages={conversation.data?.messages ?? []}
-          initialRunning={!!conversation.data?.running}
-          agentName={lead.name}
-          agentAvatar={lead.avatar}
-          agentRole={lead.role}
-          model={effectiveModel(lead, workspace)}
-          group={{ name: chat.name, members, href: `/team/${chat.id}` }}
-          groupCommands={commands}
-          follow={trading}
-          footer={trading && session ? <SessionWorking session={session} /> : undefined}
-          placeholder={trading && session ? steerHint(session) : undefined}
-          onReplyFinished={() => void refresh()}
-        />
-      )}
+      {/* Live: the picture, with the chat beside it like a stream's. The chat stays mounted either way. */}
+      <div className={cn("flex min-h-0 flex-1", live && "flex-col lg:flex-row")}>
+        {live && session && (
+          <SessionConstellation
+            session={session}
+            groupName={chat.name}
+            avatars={avatars}
+            chatOpen={chatOpen}
+            onToggleChat={() => setLiveView(teamChatId, { chatHidden: chatOpen })}
+            writing={writing}
+          />
+        )}
+        {conversation.isPending ? (
+          <ConversationSkeleton bare />
+        ) : (
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-col",
+              live && "h-[42%] flex-none border-t border-border lg:h-auto lg:w-[380px] lg:border-t-0 lg:border-l",
+              live && !chatOpen && "hidden",
+            )}
+          >
+            <ChatView
+              // A new lead: a fresh thread, as theirs. Another session (one deleted): the thread as it is now.
+              key={`${chat.leadId}:${session?.id ?? ""}`}
+              organisationId={workspace.organisation.id}
+              agentId={lead.id}
+              conversationId={chat.conversationId}
+              initialMessages={conversation.data?.messages ?? []}
+              initialRunning={!!conversation.data?.running}
+              agentName={lead.name}
+              agentAvatar={lead.avatar}
+              agentRole={lead.role}
+              model={effectiveModel(lead, workspace)}
+              group={{ name: chat.name, members, href: `/team/${chat.id}` }}
+              groupCommands={commands}
+              follow={trading}
+              footer={trading && session ? <SessionWorking session={session} /> : undefined}
+              placeholder={trading && session ? steerHint(session) : undefined}
+              onReplyFinished={() => void refresh()}
+              onWriting={setWriting}
+            />
+          </div>
+        )}
+      </div>
     </div>
   )
 }

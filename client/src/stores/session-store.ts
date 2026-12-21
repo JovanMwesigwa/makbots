@@ -69,6 +69,9 @@ interface SessionState {
   /** The conversation each pane's chat has open now (not kept): what the history panel marks. */
   openChats: Partial<Record<SplitPane, string>>
   setOpenChat: (pane: SplitPane, conversationId: string | null) => void
+  /** How each group chat was left, by its id: on the live view, and with its chat column hidden. */
+  liveViews: Record<string, { live?: boolean; chatHidden?: boolean }>
+  setLiveView: (teamChatId: string, view: { live?: boolean; chatHidden?: boolean }) => void
   /** A trading strategy to fill a group chat's session form with (from Playbooks); `n` tells one ask from the next. Not kept. */
   strategyRequest: { teamChatId: string; strategyId: string; n: number } | null
   /** Asks that group chat's session form to start from that strategy (null: done with it). */
@@ -81,8 +84,6 @@ export type SplitPane = "main" | "side"
 /** What the panel beside a chat shows: "trading" is the group chat's (kept under TEAM), the rest an agent's. */
 export type PanelKind = "memory" | "history" | "playbooks" | "orders" | "positions" | "strategies" | "bets" | "trading"
 
-let restored = false
-
 /**
  * localStorage, written only once the saved layout has been read: a chat
  * can change the store (its run) before it is, which would save the
@@ -91,7 +92,8 @@ let restored = false
 const layoutStorage = {
   getItem: (key: string) => localStorage.getItem(key),
   setItem: (key: string, value: string) => {
-    if (restored) localStorage.setItem(key, value)
+    // Checked on the store itself, not a flag: a reloaded module (hot reload) starts unread again.
+    if (useSessionStore.persist.hasHydrated()) localStorage.setItem(key, value)
   },
   removeItem: (key: string) => localStorage.removeItem(key),
 }
@@ -118,6 +120,9 @@ export const useSessionStore = create<SessionState>()(
       openRequest: null,
       openConversation: (pane, conversationId, isNew) =>
         set((state) => ({ openRequest: { pane, conversationId, isNew, n: (state.openRequest?.n ?? 0) + 1 } })),
+      liveViews: {},
+      setLiveView: (teamChatId, view) =>
+        set((state) => ({ liveViews: { ...state.liveViews, [teamChatId]: { ...state.liveViews[teamChatId], ...view } } })),
       strategyRequest: null,
       requestStrategy: (request) =>
         set((state) => ({ strategyRequest: request && { ...request, n: (state.strategyRequest?.n ?? 0) + 1 } })),
@@ -149,7 +154,13 @@ export const useSessionStore = create<SessionState>()(
       name: "makbots:layout",
       version: 2,
       storage: createJSONStorage(() => layoutStorage),
-      partialize: ({ splitChat, splitFocus, memoryPane, panels }) => ({ splitChat, splitFocus, memoryPane, panels }),
+      partialize: ({ splitChat, splitFocus, memoryPane, panels, liveViews }) => ({
+        splitChat,
+        splitFocus,
+        memoryPane,
+        panels,
+        liveViews,
+      }),
       // Version 1 had one panel for every agent: start each agent with none.
       migrate: (saved, version) => {
         const old = (saved ?? {}) as Partial<SessionState>
@@ -164,8 +175,7 @@ export const useSessionStore = create<SessionState>()(
 /** Puts back the layout last left in this browser, once per visit (after the first render, so it matches the server's). */
 export function useRestoredLayout() {
   React.useEffect(() => {
-    if (restored) return
-    restored = true
+    if (useSessionStore.persist.hasHydrated()) return
     void useSessionStore.persist.rehydrate()
   }, [])
 }

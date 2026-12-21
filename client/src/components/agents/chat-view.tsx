@@ -205,6 +205,7 @@ export function ChatView({
   follow,
   footer,
   placeholder,
+  onWriting,
 }: {
   organisationId: string;
   agentId: string;
@@ -237,6 +238,8 @@ export function ChatView({
   footer?: React.ReactNode;
   /** The composer's hint while it's free to type in (e.g. how to steer a trading session). */
   placeholder?: string;
+  /** Who is writing a reply now (by name, and which reply), or null: for the trading session's live view. */
+  onWriting?: (writing: { name: string; messageId: string } | null) => void;
 }) {
   const chat = useConversation({
     organisationId,
@@ -280,6 +283,17 @@ export function ChatView({
     () => ({ send: chat.send, agentName, agentAvatar }),
     [chat.send, agentName, agentAvatar],
   );
+  // The reply being written now, and whose it is.
+  const streaming = [...messages]
+    .reverse()
+    .find((m) => m.role === "assistant" && m.metadata?.status === "streaming");
+  const writerName = streaming
+    ? (team.get(streaming.metadata?.agentId ?? "")?.name ?? agentName)
+    : null;
+  const writingId = streaming?.id ?? null;
+  React.useEffect(() => {
+    onWriting?.(writerName && writingId ? { name: writerName, messageId: writingId } : null);
+  }, [onWriting, writerName, writingId]);
 
   return (
     <ChatSenderProvider value={sender}>

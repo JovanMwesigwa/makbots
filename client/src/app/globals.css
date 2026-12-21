@@ -590,8 +590,7 @@
 [data-settings-row][data-active] svg {
   color: var(--g-accent);
 }
-[data-collapsible="icon"] [data-slot="sidebar-menu-item"]:has(> [data-settings-row]),
-[data-collapsible="icon"] [data-slot="sidebar-header"] > div {
+[data-collapsible="icon"] [data-slot="sidebar-menu-item"]:has(> [data-settings-row]) {
   display: flex;
   justify-content: center;
 }
@@ -849,6 +848,15 @@ button[data-slot="input-group-button"]:disabled {
   .ai-flow,
   .ai-draw {
     animation: none;
+  }
+}
+/* The live view's market ticker: one copy's width to the left, then round again. */
+@keyframes tape-run {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
   }
 }
 @keyframes ai-wave {

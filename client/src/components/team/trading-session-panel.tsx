@@ -23,6 +23,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { ButtonGroup } from "@/components/ui/button-group"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
@@ -118,22 +119,37 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
 
   return (
     <section aria-label="Trading session" className="flex h-full min-h-0 flex-col">
-      <header className="flex h-[76px] shrink-0 items-center gap-2 border-b border-border px-4">
-        <ChartCandlestickIcon aria-hidden="true" className="size-4 shrink-0 text-g-3" />
-        <h2 className="truncate t-body-strong text-g-1">Trading session</h2>
-        {session && !starting && (
-          <span className="flex items-center gap-1.5 t-meta text-g-4">
-            {running && <WorkingDot />}
-            {session.mode === "paper" ? "Paper" : "Live"} ·{" "}
-            {running ? <span className="font-medium text-(--g-st-working-text)">working</span> : "ended"}
-          </span>
-        )}
+      <header className="flex h-[76px] shrink-0 items-center gap-3 border-b border-border px-4">
+        {/* The icon, then what it is over whether it's working and paper or live. */}
+        <span
+          aria-hidden="true"
+          className="flex size-9 shrink-0 items-center justify-center rounded-[var(--g-r-lg)] bg-foreground/[0.05] text-g-2"
+        >
+          <ChartCandlestickIcon className="size-[18px]" />
+        </span>
+        <div className="flex min-w-0 flex-col">
+          <h2 className="truncate t-body-strong leading-tight text-g-1">Trading session</h2>
+          {session && !starting && (
+            <span className="flex items-center gap-1.5 text-[11px] leading-4 text-g-4">
+              {running && <WorkingDot />}
+              {running ? <span className="font-medium text-(--g-st-working-text)">working</span> : "ended"}
+              <span aria-hidden="true">·</span>
+              {session.mode === "paper" ? "Paper" : "Live"}
+            </span>
+          )}
+        </div>
         {onClose && (
           <button type="button" aria-label="Hide the trading session" className={cn(ICON, "ml-auto")} onClick={onClose}>
             <XIcon className="size-4" />
           </button>
         )}
       </header>
+      {/* Its actions on a row of their own under the header, the width of the panel: room to breathe. */}
+      {session && !starting && (
+        <div className="shrink-0 border-b border-border px-4 py-3">
+          <SessionActions teamChatId={teamChatId} session={session} onNew={() => setStarting(true)} />
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 [scrollbar-width:thin]">
         {current.isPending ? (
@@ -144,7 +160,7 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
         ) : current.isError ? (
           <p className="py-4 t-side text-g-3">{errorInfo(current.error).message}</p>
         ) : session && !starting ? (
-          <Overview teamChatId={teamChatId} session={session} onNew={() => setStarting(true)} />
+          <Overview session={session} />
         ) : (
           <StartForm
             teamChatId={teamChatId}
@@ -157,7 +173,7 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
   )
 }
 
-function Overview({ teamChatId, session, onNew }: { teamChatId: string; session: TradingSession; onNew: () => void }) {
+function Overview({ session }: { session: TradingSession }) {
   const { book } = session
   const running = session.status !== "ended"
   const open = session.trades.filter((t) => t.status === "open")
@@ -312,8 +328,7 @@ function Overview({ teamChatId, session, onNew }: { teamChatId: string; session:
           ))}
         </dl>
       </Section>
-
-      <SessionActions teamChatId={teamChatId} session={session} openCount={open.length} onNew={onNew} />
+      <div className="h-4 shrink-0" />
     </>
   )
 }
@@ -428,25 +443,47 @@ function TradeRow({ trade: t }: { trade: SessionTrade }) {
   )
 }
 
+/** A button in the header's group: an icon and a word, like the chat header's Session | Chat View | Live View. */
+function Action({
+  label,
+  icon,
+  danger,
+  ...props
+}: { label: string; icon: React.ReactNode; danger?: boolean } & Omit<
+  React.ComponentProps<typeof Button>,
+  "size" | "variant" | "children"
+>) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className={cn("flex-1", danger && "text-destructive hover:bg-destructive/10 hover:text-destructive")}
+      {...props}
+    >
+      {icon}
+      {label}
+    </Button>
+  )
+}
+
 /** An outlined button in the danger colour: stopping or deleting a session. */
 const DANGER_OUTLINE =
   "border-destructive/50 text-destructive hover:border-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:border-destructive focus-visible:ring-destructive/20 dark:border-destructive/50 dark:bg-transparent dark:hover:bg-destructive/15"
 
 /**
- * Under the session: stop it (or start a new one once it's over) and
- * delete it, side by side. Each asks first, in a dialog.
+ * In the header, as icons: stop the session (or start a new one once
+ * it's over), save it as a strategy, delete it. Stop and delete ask first.
  */
 function SessionActions({
   teamChatId,
   session,
-  openCount,
   onNew,
 }: {
   teamChatId: string
   session: TradingSession
-  openCount: number
   onNew: () => void
 }) {
+  const openCount = session.trades.filter((t) => t.status === "open").length
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const { organisation } = useWorkspace()
@@ -480,43 +517,30 @@ function SessionActions({
   const positions = openCount === 1 ? "its open position" : `its ${openCount} open positions`
 
   return (
-    <div className="flex flex-col gap-3 py-4">
-      {session.status === "ending" ? (
-        <p className="flex items-center gap-2 t-side text-g-3">
-          <Spinner /> Closing its positions…
-        </p>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          {running ? (
-            <Button
-              size="sm"
-              variant="outline"
-              className={DANGER_OUTLINE}
-              disabled={busy}
-              onClick={() => setAsking("stop")}
-            >
-              <SquareIcon data-icon="inline-start" />
-              Stop session
-            </Button>
-          ) : (
-            <Button size="sm" disabled={busy} onClick={onNew}>
-              <PlayIcon data-icon="inline-start" />
-              Start New Trade
-            </Button>
-          )}
-          <SaveStrategyButton session={session} disabled={busy} />
-          <Button
-            size="sm"
-            variant="outline"
-            className={DANGER_OUTLINE}
+    <>
+      <ButtonGroup aria-label="Session actions" className="w-full">
+        {session.status === "ending" ? (
+          <Action label="Closing…" icon={<Spinner data-icon="inline-start" />} disabled />
+        ) : running ? (
+          <Action
+            label="Stop"
+            icon={<SquareIcon data-icon="inline-start" />}
+            danger
             disabled={busy}
-            onClick={() => setAsking("delete")}
-          >
-            <Trash2Icon data-icon="inline-start" />
-            Delete Trade Session
-          </Button>
-        </div>
-      )}
+            onClick={() => setAsking("stop")}
+          />
+        ) : (
+          <Action label="New Trade" icon={<PlayIcon data-icon="inline-start" />} disabled={busy} onClick={onNew} />
+        )}
+        <SaveStrategyButton session={session} disabled={busy} className="flex-1" />
+        <Action
+          label="Delete"
+          icon={<Trash2Icon data-icon="inline-start" />}
+          danger
+          disabled={busy || session.status === "ending"}
+          onClick={() => setAsking("delete")}
+        />
+      </ButtonGroup>
 
       <AlertDialog open={asking !== null} onOpenChange={(open) => !open && !busy && setAsking(null)}>
         <AlertDialogContent>
@@ -556,7 +580,7 @@ function SessionActions({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
   )
 }
 
