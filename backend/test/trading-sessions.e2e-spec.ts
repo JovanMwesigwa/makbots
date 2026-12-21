@@ -1063,6 +1063,37 @@ describe('Trading sessions (e2e)', () => {
       400,
     );
 
+    // The crew changes too: one joins, one sits out; it needs a trader, and the group's agents only.
+    const recrewed = await me.update(id, {
+      roles: {
+        [me.byName.koko]: 'analyst',
+        [me.byName.tiko]: 'trader',
+        [me.byName.mak]: 'scout',
+      },
+    });
+    expect(
+      (recrewed.body.members as { name: string; role: string }[])
+        .map((m) => `${m.name}:${m.role}`)
+        .sort(),
+    ).toEqual(['koko:analyst', 'mak:scout', 'tiko:trader']);
+    const recrew = (await messages(me.conversationId))
+      .map(textOf)
+      .filter((t) => t.includes('Session settings changed'))
+      .at(-1);
+    expect(recrew).toContain('@mak joins as scout');
+    expect(recrew).toContain('@boki sits out');
+    await me.update(id, { roles: { [me.byName.koko]: 'analyst' } }, 400);
+    await me.update(
+      id,
+      {
+        roles: {
+          [me.byName.tiko]: 'trader',
+          '00000000-0000-4000-8000-000000000000': 'scout',
+        },
+      },
+      400,
+    );
+
     const stopped = await me.stop(started.body.id as string);
     expect(stopped.body).toMatchObject({
       status: 'ended',

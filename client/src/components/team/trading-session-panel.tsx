@@ -74,6 +74,13 @@ const ROLE_NAMES: Record<SessionRole, string> = { scout: "Scout", analyst: "Anal
 /** The role each of the team's own agents starts with in the form, by name (the user can change any). */
 const DEFAULT_ROLES: Record<string, SessionRole> = { mak: "trader", koko: "analyst", boki: "risk", tiko: "scout" }
 
+/** A session form left to hire an agent, kept for the way back (hire-return.ts). */
+interface KeptForm {
+  draft: Draft
+  /** The running session it was changing, if it was. */
+  editing?: string
+}
+
 /** The seat an agent's job points to ("Market scout", "Risk manager"…), for agents hired for one. */
 function roleFromJob(job: string | undefined): SessionRole | undefined {
   const text = job?.toLowerCase() ?? ""
@@ -133,11 +140,13 @@ const timeFormat = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: 
 export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: string; onClose?: () => void }) {
   const { session, query: current } = useTradingSession(teamChatId)
   // A new one after the last ended.
-  const [starting, setStarting] = React.useState(() => keptDraft(teamChatId) !== null)
+  // Back from hiring an agent: the form it was left on, new or changing the running one.
+  const [kept] = React.useState(() => keptDraft<KeptForm>(teamChatId))
+  const [starting, setStarting] = React.useState(() => !!kept && !kept.editing)
   // The group's sessions ("list"), or a past one opened from it (its id); null: the latest.
   const [browsing, setBrowsing] = React.useState<"list" | string | null>(null)
   // Changing the running session's settings.
-  const [editing, setEditing] = React.useState(false)
+  const [editing, setEditing] = React.useState(() => !!kept?.editing)
   const latest = () => {
     setBrowsing(null)
     setStarting(false)
@@ -894,8 +903,6 @@ const EMPTY: Draft = {
 const NUMBER = /^\d+(\.\d+)?$/
 const WHOLE = /^\d+$/
 
-const ROLE_LABELS: Record<SessionRole, string> = { scout: "Scout", analyst: "Analyst", risk: "Risk", trader: "Trader" }
-
 /** The form filled in with a running session, to change it. */
 function draftOf(s: TradingSession): Draft {
   return {
@@ -922,7 +929,7 @@ function StartForm({
   onCancel,
 }: {
   teamChatId: string
-  /** A running session to change instead: filled in with it; its money, mode and roles stay as they are. */
+  /** A running session to change instead: filled in with it; its money and mode stay as they are. */
   editing?: TradingSession
   onStarted: () => void
   onCancel?: () => void
@@ -931,9 +938,13 @@ function StartForm({
   const queryClient = useQueryClient()
   const { organisation } = useWorkspace()
   const { members: everyone } = useTeamChat(teamChatId)
-  // Changing one: only its crew.
-  const members = editing ? everyone.filter((a) => editing.members.some((m) => m.id === a.id)) : everyone
-  const [d, setD] = React.useState<Draft>(() => (editing ? draftOf(editing) : (keptDraft<Draft>(teamChatId) ?? EMPTY)))
+  const members = everyone
+  // Back from hiring an agent: as it was left (only for the same form).
+  const [restored] = React.useState(() => {
+    const kept = keptDraft<KeptForm>(teamChatId)
+    return kept && (kept.editing ?? null) === (editing?.id ?? null) ? kept.draft : null
+  })
+  const [d, setD] = React.useState<Draft>(() => restored ?? (editing ? draftOf(editing) : EMPTY))
   // Kept only for the way back from hiring an agent.
   React.useEffect(() => dropDraft(teamChatId), [teamChatId])
   const pathname = usePathname()
@@ -1002,8 +1013,10 @@ function StartForm({
 
   const markets = d.markets
   // What the user picked, else the agent's default role; its words, else the role's own.
+  // Changing a running one: the group's others sit out until given a seat (one just hired gets its job's).
   const roleOf = (a: { id: string; name: string; role?: string }): SessionRole | "none" | "" =>
-    d.roles[a.id] ?? DEFAULT_ROLES[a.name.toLowerCase()] ?? roleFromJob(a.role) ?? ""
+    d.roles[a.id] ??
+    (editing && !restored ? "none" : (DEFAULT_ROLES[a.name.toLowerCase()] ?? roleFromJob(a.role) ?? ""))
   const briefOf = (a: { id: string; name: string }) => {
     const role = roleOf(a)
     return d.briefs[a.id] ?? (role && role !== "none" ? ROLE_BRIEFS[role] : "")
@@ -1041,7 +1054,8 @@ function StartForm({
           maxDrawdownPercent: Number(d.maxDrawdownPercent),
           ...(d.riskLevel !== "" && { riskLevel: Number(d.riskLevel) }),
         },
-        briefs: Object.fromEntries(members.map((a) => [a.id, briefOf(a).trim()])),
+        roles,
+        briefs: Object.fromEntries(Object.keys(roles).map((id) => [id, briefOf(members.find((a) => a.id === id)!).trim()])),
       })
       return
     }
@@ -1070,8 +1084,8 @@ function StartForm({
     <form className="flex flex-col" onSubmit={submit}>
       {editing ? (
         <p className="py-4 t-side text-g-3">
-          Change how the team trades while it runs. New limits hold from the next trade (open positions keep their stops),
-          and the team is told in the chat.
+          Change how the team trades while it runs, and who does what. New limits hold from the next trade (open
+          positions keep their stops), and the team is told in the chat.
         </p>
       ) : (
         <>
@@ -1193,32 +1207,28 @@ function StartForm({
                 <AgentAvatar name={a.name} avatar={a.avatar} className="size-6" />
                 <span className="t-label text-g-1">{displayName(a.name)}</span>
               </span>
-              {editing ? (
-                <p className="t-meta text-g-3">{ROLE_LABELS[roleOf(a) as SessionRole] ?? ""}</p>
-              ) : (
-                <Choice
-                  label={`${displayName(a.name)}'s role`}
-                  hint={<Hint text="Scout: finds the markets worth trading and adds or drops them. Analyst: finds setups and sets price watches. Risk: reviews every trade before it opens, and guards the open ones. Trader: proposes trades and manages them. Sits out: not in the session. It needs a trader." />}
-                  value={roleOf(a)}
-                  onChange={(role) => {
-                    const before = roleOf(a)
-                    const brief = briefOf(a)
-                    // A new role brings its own words, unless the user wrote theirs.
-                    const untouched = !brief || (before && before !== "none" && brief === ROLE_BRIEFS[before])
-                    set({
-                      roles: { ...d.roles, [a.id]: role },
-                      ...(untouched && { briefs: { ...d.briefs, [a.id]: role === "none" ? "" : ROLE_BRIEFS[role] } }),
-                    })
-                  }}
-                  options={[
-                    { value: "scout", label: "Scout" },
-                    { value: "analyst", label: "Analyst" },
-                    { value: "risk", label: "Risk" },
-                    { value: "trader", label: "Trader" },
-                    { value: "none", label: "Sits out" },
-                  ]}
-                />
-              )}
+              <Choice
+                label={`${displayName(a.name)}'s role`}
+                hint={<Hint text="Scout: finds the markets worth trading and adds or drops them. Analyst: finds setups and sets price watches. Risk: reviews every trade before it opens, and guards the open ones. Trader: proposes trades and manages them. Sits out: not in the session. It needs a trader." />}
+                value={roleOf(a)}
+                onChange={(role) => {
+                  const before = roleOf(a)
+                  const brief = briefOf(a)
+                  // A new role brings its own words, unless the user wrote theirs.
+                  const untouched = !brief || (before && before !== "none" && brief === ROLE_BRIEFS[before])
+                  set({
+                    roles: { ...d.roles, [a.id]: role },
+                    ...(untouched && { briefs: { ...d.briefs, [a.id]: role === "none" ? "" : ROLE_BRIEFS[role] } }),
+                  })
+                }}
+                options={[
+                  { value: "scout", label: "Scout" },
+                  { value: "analyst", label: "Analyst" },
+                  { value: "risk", label: "Risk" },
+                  { value: "trader", label: "Trader" },
+                  { value: "none", label: "Sits out" },
+                ]}
+              />
               {roleOf(a) && roleOf(a) !== "none" && (
                 <div className="flex flex-col gap-1.5">
                   <span className="flex items-center gap-1 t-caption text-g-4">
@@ -1237,23 +1247,35 @@ function StartForm({
               )}
             </li>
           ))}
-          {!editing && (
-            <li className="px-2 py-3">
-              <Link
-                href={hireHref(pathname, teamChatId)}
-                onClick={() => keepDraft(teamChatId, d)}
-                className="flex items-center gap-2.5 rounded-lg border border-dashed border-border px-3 py-2.5 transition-colors hover:border-primary/40 hover:bg-accent"
-              >
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-(--g-accent-soft) text-(--g-accent-text)">
-                  <PlusIcon className="size-3.5" aria-hidden />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="t-label text-g-1">Hire an agent</span>
-                  <span className="t-meta text-g-3">They join this group, then back here to give them a role</span>
-                </span>
-              </Link>
-            </li>
-          )}
+          <li className="px-2 py-3">
+            <Link
+              href={hireHref(pathname, teamChatId)}
+              onClick={() =>
+                // Every seat as it stands, so the one hired is the only one still to place.
+                keepDraft(teamChatId, {
+                  draft: {
+                    ...d,
+                    roles: Object.fromEntries(
+                      members.flatMap((a) => {
+                        const role = roleOf(a)
+                        return role ? [[a.id, role] as const] : []
+                      }),
+                    ),
+                  },
+                  editing: editing?.id,
+                } satisfies KeptForm)
+              }
+              className="flex items-center gap-2.5 rounded-lg border border-dashed border-border px-3 py-2.5 transition-colors hover:border-primary/40 hover:bg-accent"
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-(--g-accent-soft) text-(--g-accent-text)">
+                <PlusIcon className="size-3.5" aria-hidden />
+              </span>
+              <span className="flex min-w-0 flex-col">
+                <span className="t-label text-g-1">Hire an agent</span>
+                <span className="t-meta text-g-3">They join this group, then back here to give them a role</span>
+              </span>
+            </Link>
+          </li>
         </ul>
       </Section>
 
