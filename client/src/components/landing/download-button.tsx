@@ -80,8 +80,8 @@ export function DownloadButton({ size = "lg" }: { size?: "lg" | "default" }) {
           >
             <ChevronDownIcon className="transition-transform duration-200 group-data-popup-open:rotate-180" aria-hidden />
           </DropdownMenuTrigger>
-          {/* Its own light theme: the menu opens outside the always-light page. */}
-          <DropdownMenuContent data-theme="light" align="end" sideOffset={8} className="w-60 rounded-xl p-1">
+          {/* Its own dark theme: the menu opens outside the always-dark page. */}
+          <DropdownMenuContent data-theme="dark" align="end" sideOffset={8} className="dark w-60 rounded-xl p-1">
             {SYSTEMS.map((system, i) => (
               <React.Fragment key={system.os}>
                 {i > 0 && <DropdownMenuSeparator />}

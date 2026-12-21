@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Trash2Icon } from "lucide-react"
 
 import { useWorkspace } from "@/components/agents/use-workspace"
+import { forgetChat } from "@/lib/last-chat"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,6 +41,7 @@ export function DeleteGroupDialog({
   const remove = useMutation(
     trpc.teamChat.remove.mutationOptions({
       onSuccess: async (_data, { teamChatId }) => {
+        forgetChat(`/team/${teamChatId}`)
         if (pathname.startsWith(`/team/${teamChatId}`)) router.push("/team")
         await Promise.all([
           queryClient.invalidateQueries(trpc.teamChat.list.queryFilter()),

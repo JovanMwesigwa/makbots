@@ -41,6 +41,7 @@ import {
 } from "lucide-react"
 
 import { AgentAvatar, AgentAvatarStack } from "@/components/agents/agent-avatar"
+import { rememberChat } from "@/lib/last-chat"
 import { membersOf, useTeamChats } from "@/components/team/use-team-chat"
 import { CreateGroupButton } from "@/components/team/create-group-button"
 import { DeleteGroupDialog } from "@/components/team/delete-group"
@@ -105,6 +106,8 @@ export function AppSidebar() {
   const setLastConversation = usePreferences((s) => s.setLastConversation)
   React.useEffect(() => {
     if (!inSettings) setLastConversation(pathname)
+    // And for the next time the app opens: home goes back to it.
+    rememberChat(pathname)
   }, [inSettings, pathname, setLastConversation])
 
   return (
@@ -159,7 +162,7 @@ export function AppSidebar() {
   )
 }
 
-/** Search, then the chats: pinned ones first (latest pin on top), then each agent, then the group chats. */
+/** Search, then the chats: pinned ones first (latest pin on top), then the group chats, then each agent. */
 function ConversationNav({ pathname }: { pathname: string }) {
   const { agents } = useWorkspace()
   const activity = useAgentActivity()
@@ -192,7 +195,9 @@ function ConversationNav({ pathname }: { pathname: string }) {
     event.preventDefault()
   }
 
-  const rows: { id: string; row: (index: number, chrome: RowChrome) => React.ReactNode }[] = shown.map((agent) => {
+  // Group chats first, then each agent (until the user drags them into their own order).
+  const rows: { id: string; row: (index: number, chrome: RowChrome) => React.ReactNode }[] = []
+  const agentRows: typeof rows = shown.map((agent) => {
     const href = `/agents/${agent.id}`
     return {
       id: agent.id,
@@ -232,6 +237,7 @@ function ConversationNav({ pathname }: { pathname: string }) {
       ),
     })
   }
+  rows.push(...agentRows)
   // Pinned first, in the pins' order; then the rest as dragged (ones never dragged after, as they come).
   const pinned = pins.flatMap((id) => rows.find((r) => r.id === id) ?? [])
   const place = (id: string) => {

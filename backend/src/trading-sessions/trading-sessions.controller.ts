@@ -6,6 +6,7 @@ import {
   HttpCode,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -13,6 +14,7 @@ import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
 import type { PublicUser } from '../users/users.service.js';
 import { StartSessionDto } from './dto/start-session.dto.js';
+import { UpdateSessionDto } from './dto/update-session.dto.js';
 import { TradingSessionsService } from './trading-sessions.service.js';
 
 /** The user's trading sessions in their group chat: the latest, past ones, start, stop. */
@@ -68,6 +70,17 @@ export class TradingSessionsController {
     @Param('sessionId', ParseUUIDPipe) sessionId: string,
   ) {
     return this.sessions.one(user, organisationId, sessionId);
+  }
+
+  /** Changes a running session: limits, risk level, the agents' words, how long it runs. */
+  @Patch(':sessionId')
+  update(
+    @CurrentUser() user: PublicUser,
+    @Param('organisationId', ParseUUIDPipe) organisationId: string,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @Body() body: UpdateSessionDto,
+  ) {
+    return this.sessions.update(user, organisationId, sessionId, body);
   }
 
   /** An ended session's receipt, for the slip its owner downloads. */

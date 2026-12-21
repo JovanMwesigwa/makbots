@@ -7,6 +7,16 @@ import { createTRPCRouter, protectedProcedure } from "@/trpc/init"
 const organisation = z.object({ organisationId: z.uuid() })
 const group = organisation.extend({ teamChatId: z.uuid() })
 const base = (organisationId: string) => `/organisations/${organisationId}/trading-sessions`
+const rules = z.object({
+  markets: z.array(z.string().trim().min(1).max(40)).max(12),
+  maxLeverage: z.number().int().positive(),
+  stopLossPercent: z.number().positive(),
+  maxOpenPositions: z.number().int().positive(),
+  maxTradePercent: z.number().positive(),
+  maxDrawdownPercent: z.number().positive(),
+  riskLevel: z.number().int().min(0).max(100).optional(),
+})
+const briefs = z.record(z.uuid(), z.string().trim().max(600, "Keep each role's description under 600 characters."))
 
 /** Trading sessions in the user's group chats: the latest, past ones, start and stop. The backend checks the limits. */
 export const tradingSessionsRouter = createTRPCRouter({
@@ -42,23 +52,29 @@ export const tradingSessionsRouter = createTRPCRouter({
         mode: z.enum(["paper", "live"]),
         budgetUsd: z.number().positive(),
         minutes: z.number().int().positive(),
-        rules: z.object({
-          markets: z.array(z.string().trim().min(1).max(40)).max(12),
-          maxLeverage: z.number().int().positive(),
-          stopLossPercent: z.number().positive(),
-          maxOpenPositions: z.number().int().positive(),
-          maxTradePercent: z.number().positive(),
-          maxDrawdownPercent: z.number().positive(),
-          riskLevel: z.number().int().min(0).max(100).optional(),
-        }),
+        rules,
         roles: z.record(z.uuid(), z.enum(["scout", "analyst", "risk", "trader"])),
         /** What each agent is there to do, in the user's words. */
-        briefs: z.record(z.uuid(), z.string().trim().max(600, "Keep each role's description under 600 characters.")),
+        briefs,
         timeZone: z.string().min(1).max(64),
       }),
     )
     .mutation(({ ctx, input: { organisationId, ...body } }) =>
       backend<TradingSession>(base(organisationId), { method: "POST", body, token: ctx.accessToken }),
+    ),
+
+  /** Changes a running one: its limits and risk level, the agents' words, how long it runs (from its start). */
+  update: protectedProcedure
+    .input(
+      organisation.extend({
+        id: z.uuid(),
+        rules: rules.optional(),
+        briefs: briefs.optional(),
+        minutes: z.number().int().positive().optional(),
+      }),
+    )
+    .mutation(({ ctx, input: { organisationId, id, ...body } }) =>
+      backend<TradingSession>(`${base(organisationId)}/${id}`, { method: "PATCH", body, token: ctx.accessToken }),
     ),
 
   /** Deletes it and its part of the group chat (stopped first, its positions closed, if it's running). */

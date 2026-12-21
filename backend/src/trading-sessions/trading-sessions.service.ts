@@ -8,6 +8,7 @@ import {
 import { AuthorizationService } from '@nestjs/authorization';
 import { ChatService } from '../conversations/chat.service.js';
 import type {
+  Prisma,
   SessionTrade,
   TradingSession,
 } from '../generated/prisma/client.js';
@@ -113,6 +114,15 @@ export interface StartSession {
   timeZone: string;
 }
 
+/** What changing a running session asks for (each part optional). */
+export interface UpdateSession {
+  rules?: SessionRules;
+  /** By agent id: its words ("" for its role's own). */
+  briefs?: Record<string, string>;
+  /** How long it runs, from its start, in minutes. */
+  minutes?: number;
+}
+
 /** A trade the agents ask for (session_open_position). */
 export interface OpenTrade {
   market: string;
@@ -147,6 +157,42 @@ const bookTrade = (t: SessionTrade): BookTrade => ({
  * traders) and trade with the session's tools (session.tools.ts). Every
  * trade is held to the session's limits here, whatever an agent asks.
  */
+/** What changed between two sets of limits, in words for the chat. */
+export function ruleChanges(was: SessionRules, now: SessionRules): string[] {
+  const changes: string[] = [];
+  const of = (label: string, a: string, b: string) => {
+    if (a !== b) changes.push(`${label}: ${a} → ${b}`);
+  };
+  of(
+    'markets',
+    was.markets.join(', ') || 'scout picks',
+    now.markets.join(', ') || 'scout picks',
+  );
+  of('leverage, at most', `${was.maxLeverage}x`, `${now.maxLeverage}x`);
+  of(
+    'stop loss',
+    `${was.stopLossPercent}% of margin`,
+    `${now.stopLossPercent}% of margin`,
+  );
+  of('open at once', `${was.maxOpenPositions}`, `${now.maxOpenPositions}`);
+  of(
+    'per trade, at most',
+    `${was.maxTradePercent}%`,
+    `${now.maxTradePercent}%`,
+  );
+  of(
+    'ends if down',
+    `${was.maxDrawdownPercent}%`,
+    `${now.maxDrawdownPercent}%`,
+  );
+  of(
+    'risk level',
+    was.riskLevel === undefined ? 'off' : `${was.riskLevel}%`,
+    now.riskLevel === undefined ? 'off' : `${now.riskLevel}%`,
+  );
+  return changes;
+}
+
 @Injectable()
 export class TradingSessionsService {
   private readonly logger = new Logger(TradingSessionsService.name);
@@ -252,22 +298,10 @@ export class TradingSessionsService {
         'A session is already running here: stop it first.',
       );
 
-    // Markets as Hyperliquid names them ("btc" → "BTC"), each one real.
-    const markets: string[] = [];
-    for (const name of dto.rules.markets) {
-      try {
-        const market = await this.hyperliquid.market(name);
-        if (dto.rules.maxLeverage > market.maxLeverage)
-          throw new BadRequestException(
-            `${market.name} trades at ${market.maxLeverage}x at most: lower the leverage.`,
-          );
-        if (!markets.includes(market.name)) markets.push(market.name);
-      } catch (error) {
-        if (error instanceof ToolInputError)
-          throw new BadRequestException(error.message);
-        throw error;
-      }
-    }
+    const markets = await this.realMarkets(
+      dto.rules.markets,
+      dto.rules.maxLeverage,
+    );
     if (dto.mode === 'live') {
       const account = await this.hyperliquid
         .account(user.id, true)
@@ -314,6 +348,129 @@ export class TradingSessionsService {
         where: { id: session.id },
       }),
     );
+  }
+
+  /** Markets as Hyperliquid names them ("btc" → "BTC"), each one real and able to take the leverage. */
+  private async realMarkets(names: string[], maxLeverage: number) {
+    const markets: string[] = [];
+    for (const name of names) {
+      try {
+        const market = await this.hyperliquid.market(name);
+        if (maxLeverage > market.maxLeverage)
+          throw new BadRequestException(
+            `${market.name} trades at ${market.maxLeverage}x at most: lower the leverage.`,
+          );
+        if (!markets.includes(market.name)) markets.push(market.name);
+      } catch (error) {
+        if (error instanceof ToolInputError)
+          throw new BadRequestException(error.message);
+        throw error;
+      }
+    }
+    return markets;
+  }
+
+  /**
+   * The user changes a running session: its limits and risk level, each
+   * agent's words, how long it runs. It holds from the next trade (open
+   * ones keep their stops); the chat is told what changed, and the crew
+   * is woken to adjust.
+   */
+  async update(
+    user: PublicUser,
+    organisationId: string,
+    sessionId: string,
+    dto: UpdateSession,
+  ) {
+    const session = await this.owned(user, organisationId, sessionId);
+    if (session.status !== 'running')
+      throw new ConflictException('Only a running session can be changed.');
+    const roles = session.roles as Record<string, SessionRole>;
+    const before = session.rules as unknown as SessionRules;
+    const changes: string[] = [];
+    const data: Prisma.TradingSessionUpdateInput = {};
+
+    if (dto.rules) {
+      const problems = rulesProblems(dto.rules);
+      if (problems.length) throw new BadRequestException(problems.join(' '));
+      const markets = await this.realMarkets(
+        dto.rules.markets,
+        dto.rules.maxLeverage,
+      );
+      if (!markets.length && !Object.values(roles).includes('scout'))
+        throw new BadRequestException(
+          'Keep at least one market: there is no scout to pick them.',
+        );
+      const rules: SessionRules = {
+        markets,
+        maxLeverage: dto.rules.maxLeverage,
+        stopLossPercent: dto.rules.stopLossPercent,
+        maxOpenPositions: dto.rules.maxOpenPositions,
+        maxTradePercent: dto.rules.maxTradePercent,
+        maxDrawdownPercent: dto.rules.maxDrawdownPercent,
+        ...(dto.rules.riskLevel !== undefined && {
+          riskLevel: dto.rules.riskLevel,
+        }),
+      };
+      changes.push(...ruleChanges(before, rules));
+      data.rules = rules as object;
+    }
+
+    if (dto.briefs) {
+      const briefs = { ...((session.briefs ?? {}) as Record<string, string>) };
+      for (const [id, text] of Object.entries(dto.briefs)) {
+        if (!roles[id] || typeof text !== 'string')
+          throw new BadRequestException(
+            "Briefs are for the session's crew, by agent id.",
+          );
+        const brief = text.trim();
+        if (brief.length > MAX_BRIEF_LENGTH)
+          throw new BadRequestException(
+            `Keep each role's description under ${MAX_BRIEF_LENGTH} characters.`,
+          );
+        const was = briefs[id]?.trim() || ROLE_BRIEFS[roles[id]];
+        const now = brief || ROLE_BRIEFS[roles[id]];
+        if (was === now) continue;
+        if (brief) briefs[id] = brief;
+        else delete briefs[id];
+        const name = (await this.members(session)).find(
+          (m) => m.id === id,
+        )?.name;
+        changes.push(`@${name ?? 'an agent'}'s job: ${now}`);
+      }
+      data.briefs = briefs;
+    }
+
+    if (dto.minutes !== undefined) {
+      const endsAt = new Date(
+        session.startedAt.getTime() + dto.minutes * 60_000,
+      );
+      if (endsAt.getTime() < Date.now() + 5 * 60_000)
+        throw new BadRequestException(
+          'That ends it in less than 5 minutes: stop it instead, or give it longer.',
+        );
+      if (endsAt.getTime() !== session.endsAt.getTime()) {
+        data.endsAt = endsAt;
+        data.roundMinutes = quietMinutesFor(dto.minutes);
+        changes.push(`runs until ${this.timeWords(endsAt, session.timeZone)}`);
+      }
+    }
+
+    if (!changes.length) return this.view(session);
+    const updated = await this.prisma.tradingSession.update({
+      where: { id: session.id },
+      data,
+    });
+    const list = changes.map((c) => `- ${c}`).join('\n');
+    await this.announce(
+      updated,
+      `**Session settings changed** by the user, from now on:\n${list}`,
+    );
+    await this.queueWake(
+      updated,
+      `The user changed the session's settings:\n${list}\nThey hold from the next trade (open positions keep their stops). Adjust to them: tighten or close what no longer fits, and say in a line what you're changing.`,
+    );
+    return this.view(updated);
   }
 
   /** The user stops it: everything it holds is closed. */
