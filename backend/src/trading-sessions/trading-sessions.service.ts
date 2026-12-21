@@ -312,9 +312,36 @@ export class TradingSessionsService {
             error instanceof Error ? error.message : String(error),
           );
         });
-      if (account.withdrawable < dto.budgetUsd)
+      // The account is shared: the user's other live sessions keep what
+      // they put up (less what's already in their positions, which
+      // Hyperliquid no longer counts as free).
+      const others = await this.prisma.tradingSession.findMany({
+        where: {
+          userId: user.id,
+          mode: 'live',
+          status: { in: ['running', 'ending'] },
+        },
+        select: {
+          budgetUsd: true,
+          trades: { where: { status: 'open' }, select: { marginUsd: true } },
+        },
+      });
+      const reserved = others.reduce(
+        (sum, s) =>
+          sum +
+          Math.max(
+            0,
+            Number(s.budgetUsd) -
+              s.trades.reduce((m, t) => m + Number(t.marginUsd), 0),
+          ),
+        0,
+      );
+      const free = Math.max(0, account.withdrawable - reserved);
+      if (free < dto.budgetUsd)
         throw new BadRequestException(
-          `Your Hyperliquid account has ${usd(account.withdrawable)} free: deposit more, or put up less.`,
+          reserved > 0
+            ? `Your Hyperliquid account has ${usd(account.withdrawable)} free, and ${usd(reserved)} of it is set aside for your other live session${others.length === 1 ? '' : 's'}: ${usd(free)} is left. Deposit more, put up less, or stop the other one.`
+            : `Your Hyperliquid account has ${usd(account.withdrawable)} free: deposit more, or put up less.`,
         );
     }
 
@@ -1983,6 +2010,17 @@ export class TradingSessionsService {
     exit: number,
     result: number,
   ) {
+    if (closedBy === 'liquidated') {
+      await this.announce(
+        session,
+        `**Liquidated:** the ${trade.side} ${trade.market} was closed by Hyperliquid at ${priceWords(exit)}: ${signed(result)}. Its margin is gone.`,
+      );
+      await this.queueWake(
+        session,
+        `**Liquidated** · ${trade.side} ${trade.market} closed by Hyperliquid at ${priceWords(exit)}, ${signed(result)}: the margin is gone. ${await this.tags(session, 'trader', 'risk')}: why did it get that far, and what changes now? Cut size or leverage before anything new.`,
+      );
+      return;
+    }
     const stopped = closedBy !== 'take_profit';
     await this.announce(
       session,
@@ -1994,7 +2032,7 @@ export class TradingSessionsService {
     );
   }
 
-  /** Live: positions gone from the account (a stop, a take profit) get their results. */
+  /** Live: positions gone from the account (a stop, a take profit, a liquidation) get their results, and the crew is told. */
   private async reconcile(session: TradingSession) {
     const open = await this.openTrades(session.id);
     if (!open.length) return;
@@ -2006,7 +2044,11 @@ export class TradingSessionsService {
     await this.watcher.check(session.userId).catch(() => null);
     for (const trade of gone) {
       const done = await this.settleLive(session, trade, 'closed');
-      if (done.closedBy === 'stop_loss' || done.closedBy === 'take_profit')
+      if (
+        done.closedBy === 'stop_loss' ||
+        done.closedBy === 'take_profit' ||
+        done.closedBy === 'liquidated'
+      )
         await this.hit(
           session,
           trade,

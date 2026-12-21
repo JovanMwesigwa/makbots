@@ -1259,6 +1259,28 @@ describe('Trading sessions (e2e)', () => {
     expect(trade).toMatchObject({ market: 'ETH', status: 'open' });
     expect(trade.positionId).not.toBeNull();
 
+    // Another live session on the same account can't use what this one put up.
+    const { body: second } = await http()
+      .post(`/organisations/${me.orgId}/team-chats`)
+      .auth(me.token, auth)
+      .send({ name: 'Second desk', agentIds: [me.byName.tiko] })
+      .expect(201);
+    const refused = await http()
+      .post(`/organisations/${me.orgId}/trading-sessions`)
+      .auth(me.token, auth)
+      .send({
+        ...setup(me, {
+          mode: 'live',
+          budgetUsd: 4900,
+          roles: { [me.byName.tiko]: 'trader' },
+        }),
+        teamChatId: second.id,
+      })
+      .expect(400);
+    expect(refused.body.message).toContain(
+      'set aside for your other live session',
+    );
+
     // Stopped by the user: the position is closed on Hyperliquid.
     move({ ETH: '4100' });
     fills = [
@@ -1287,5 +1309,80 @@ describe('Trading sessions (e2e)', () => {
       closedBy: 'session_end',
     });
     expect(stopped.body.trades[0].pnlUsd).toBeGreaterThan(0);
+
+    // Liquidated on Hyperliquid: the chat is told, and the crew woken, like a stop.
+    move({ ETH: '4000' });
+    fills = [];
+    answers = [
+      'ETH again. @tiko',
+      {
+        toolCalls: [
+          {
+            id: 'open-again',
+            name: 'session_open_position',
+            input: {
+              market: 'ETH',
+              side: 'long',
+              marginUsd: 100,
+              leverage: 4,
+              reason: 'Strength.',
+            },
+          },
+        ],
+      },
+      'Long ETH live.',
+    ];
+    const again = await me.start(
+      setup(me, {
+        mode: 'live',
+        budgetUsd: 500,
+        roles: {
+          [me.byName.koko]: 'analyst',
+          [me.byName.tiko]: 'trader',
+        },
+      }),
+    );
+    await settled();
+    expect(positions).toEqual([expect.objectContaining({ coin: 'ETH' })]);
+    positions = [];
+    fills = [
+      {
+        coin: 'ETH',
+        px: '3200',
+        sz: '0.1',
+        side: 'A',
+        time: Date.now(),
+        startPosition: '0.1',
+        dir: 'Close Long',
+        closedPnl: '-80',
+        hash: '0x2',
+        oid: 11,
+        crossed: true,
+        fee: '0.1',
+        tid: 2,
+        feeToken: 'USDC',
+        liquidation: {
+          liquidatedUser: ADDRESS,
+          markPx: '3200',
+          method: 'market',
+        },
+      },
+    ];
+    answers = ['Too much leverage: cutting size.'];
+    await sessions.tick(again.body.id as string);
+    await settled();
+    const [liquidated] = await prisma.sessionTrade.findMany({
+      where: { sessionId: again.body.id as string },
+    });
+    expect(liquidated).toMatchObject({
+      status: 'closed',
+      closedBy: 'liquidated',
+    });
+    expect(
+      (await messages(me.conversationId))
+        .map(textOf)
+        .some((t) => t.includes('**Liquidated:** the long ETH')),
+    ).toBe(true);
+    await me.stop(again.body.id as string);
   });
 });
