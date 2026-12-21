@@ -32,33 +32,37 @@ const keepTo = (what: string) =>
  * session_candles: the trend (the close against its 20- and 50-candle
  * averages), the change over its 100 candles, the high and low of its last 20,
  * and the ATR. Markets that trade enough on Hyperliquid to get in and out.
+ *
+ * Ordered by how soon they trade: the first ones rank their markets and act
+ * every round; the later ones wait for a setup (a trend, a new high, a
+ * breakout) and can sit in cash for hours.
  */
 export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
   {
-    key: 'momentum-rotation',
-    name: 'Momentum rotation',
-    style: 'Momentum',
+    key: 'alts-vs-eth',
+    name: 'Alts vs ETH',
+    style: 'Pairs',
     summary:
-      'Rides the two strongest majors, and only while Bitcoin is in an uptrend. Re-ranks twice a day.',
+      'When Solana and Hyperliquid outrun Ethereum, goes long the leader and short ETH at the same size. Closes both when the lead fades.',
     budgetUsd: 50,
     minutes: 72 * HOUR,
     rules: {
-      markets: ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP', 'DOGE', 'NEAR', 'ZEC'],
+      markets: ['ETH', 'SOL', 'HYPE', 'NEAR'],
       maxLeverage: 2,
-      stopLossPercent: 20,
+      stopLossPercent: 40,
       maxOpenPositions: 2,
       maxTradePercent: 50,
       maxDrawdownPercent: 25,
     },
     briefs: {
       scout: keepTo(
-        "rank them by their change on the 4h chart (about the last 17 days), strongest first, and say whether BTC's 1d trend is up",
+        "compare SOL's, HYPE's and NEAR's change on the 4h chart with ETH's, and say which leads ETH by most",
       ),
       analyst:
-        "Momentum, long only. Rank the markets by their 4h change, strongest first. Bring the trader the top two, but only while BTC's 1d trend is up: when it isn't, say so and bring nothing. Re-rank about every 12 hours.",
-      risk: 'Approve only longs in the two strongest markets, and only while BTC trends up on the 1d chart. Close everything once BTC loses its uptrend. No shorts.',
+        "A pair trade. Compare each alt's 4h change with ETH's. When one leads ETH by more than 5 points, bring the trader: long that alt and short ETH, the same margin each. Say when the lead has faded back to zero.",
+      risk: 'Only approve both legs together, at the same margin: never one without the other. When either leg is closed, close the other.',
       trader:
-        'Hold the two strongest markets, long, split evenly. When one falls out of the top two at a re-rank, close it and buy the new one. When BTC turns down, go to cash and wait.',
+        "Open the pair the analyst brings: long the leading alt and short ETH, equal margin, one right after the other. Close both together once the alt's lead over ETH fades to zero, or either stop is hit.",
     },
   },
   {
@@ -116,57 +120,82 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     },
   },
   {
-    key: 'alts-vs-eth',
-    name: 'Alts vs ETH',
-    style: 'Pairs',
+    key: 'cross-asset-starter',
+    name: 'Cross-asset starter',
+    style: 'Starter',
     summary:
-      'When Solana and Hyperliquid outrun Ethereum, goes long the leader and short ETH at the same size. Closes both when the lead fades.',
+      'A $10 desk across crypto, silver and Nvidia: two small positions at a time, never the same bet twice.',
+    budgetUsd: 10,
+    minutes: 24 * HOUR,
+    rules: {
+      markets: ['BTC', 'ETH', 'DOGE', 'NEAR', 'xyz:SILVER', 'xyz:NVDA'],
+      maxLeverage: 3,
+      stopLossPercent: 15,
+      maxOpenPositions: 2,
+      maxTradePercent: 50,
+      maxDrawdownPercent: 30,
+    },
+    briefs: {
+      scout: keepTo(
+        'say which ones are trending and which are quiet, and whether US markets are open for xyz:NVDA',
+      ),
+      analyst:
+        'BTC and ETH: trade with the 4h trend, entering on pullbacks. DOGE and NEAR: longs only while BTC trends up. xyz:SILVER: moves with metals, not crypto. xyz:NVDA: only during US market hours. Target twice the risk.',
+      risk: 'Never two positions that are the same bet (DOGE and NEAR long, or BTC and ETH long): pair a crypto trade with silver or Nvidia. Each trade must be worth $10 or more (margin times leverage).',
+      trader:
+        'At most two positions, $5 margin at 3x each. Move the stop to break-even once a trade is up 5%. Avoid holding xyz:NVDA through earnings.',
+    },
+  },
+  {
+    key: 'momentum-rotation',
+    name: 'Momentum rotation',
+    style: 'Momentum',
+    summary:
+      'Rides the two strongest majors, and only while Bitcoin is in an uptrend. Re-ranks twice a day.',
     budgetUsd: 50,
     minutes: 72 * HOUR,
     rules: {
-      markets: ['ETH', 'SOL', 'HYPE', 'NEAR'],
+      markets: ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP', 'DOGE', 'NEAR', 'ZEC'],
       maxLeverage: 2,
-      stopLossPercent: 40,
+      stopLossPercent: 20,
       maxOpenPositions: 2,
       maxTradePercent: 50,
       maxDrawdownPercent: 25,
     },
     briefs: {
       scout: keepTo(
-        "compare SOL's, HYPE's and NEAR's change on the 4h chart with ETH's, and say which leads ETH by most",
+        "rank them by their change on the 4h chart (about the last 17 days), strongest first, and say whether BTC's 1d trend is up",
       ),
       analyst:
-        "A pair trade. Compare each alt's 4h change with ETH's. When one leads ETH by more than 5 points, bring the trader: long that alt and short ETH, the same margin each. Say when the lead has faded back to zero.",
-      risk: 'Only approve both legs together, at the same margin: never one without the other. When either leg is closed, close the other.',
+        "Momentum, long only. Rank the markets by their 4h change, strongest first. Bring the trader the top two, but only while BTC's 1d trend is up: when it isn't, say so and bring nothing. Re-rank about every 12 hours.",
+      risk: 'Approve only longs in the two strongest markets, and only while BTC trends up on the 1d chart. Close everything once BTC loses its uptrend. No shorts.',
       trader:
-        "Open the pair the analyst brings: long the leading alt and short ETH, equal margin, one right after the other. Close both together once the alt's lead over ETH fades to zero, or either stop is hit.",
+        'Hold the two strongest markets, long, split evenly. When one falls out of the top two at a re-rank, close it and buy the new one. When BTC turns down, go to cash and wait.',
     },
   },
   {
-    key: 'breakout-hold',
-    name: '20-day high hold',
-    style: 'Breakout',
+    key: 'three-timeframe',
+    name: 'Three-timeframe agreement',
+    style: 'Trend-following',
     summary:
-      'Buys when a major closes at a new 20-day high and holds while new highs keep printing, then steps aside in cash.',
+      'Only trades when the hourly, 4-hour and daily trends all point the same way. Gets out when the hourly breaks.',
     budgetUsd: 50,
-    minutes: 72 * HOUR,
+    minutes: 48 * HOUR,
     rules: {
-      markets: ['BTC', 'ETH', 'SOL', 'HYPE'],
-      maxLeverage: 2,
-      stopLossPercent: 20,
+      markets: ['BTC', 'ETH', 'SOL'],
+      maxLeverage: 3,
+      stopLossPercent: 15,
       maxOpenPositions: 2,
       maxTradePercent: 50,
       maxDrawdownPercent: 20,
     },
     briefs: {
-      scout: keepTo(
-        'check which markets closed at or near the high of their last 20 days on the 1d chart',
-      ),
+      scout: keepTo('check the 1h, 4h and 1d trend of each'),
       analyst:
-        'Long only. On the 1d chart, bring the trader a market whose last close is at its 20-day high. While it holds, check whether new highs keep coming; say when a market has gone 5 days without one.',
-      risk: 'Approve longs only at a fresh 20-day high. No shorts. Keep the stop at least 10% under entry, and close what has gone 5 days without a new high.',
+        'Read each market on the 1h, 4h and 1d charts. Bring the trader a long when all three trends are up, a short when all three are down, nothing when they disagree. Say when the 1h trend breaks on an open one.',
+      risk: 'Approve only trades where all three trends agree. Close a position once its 1h trend turns. Never more than one position per direction.',
       trader:
-        'Buy the 20-day highs the analyst brings. Hold while new highs keep printing, and raise the stop under each new high. When one stalls 5 days without a new high, close it and wait in cash.',
+        'Trade only when the analyst says all three time frames agree. Get out as soon as the 1h trend breaks: take the small loss or the profit and wait for them to line up again.',
     },
   },
   {
@@ -197,28 +226,30 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     },
   },
   {
-    key: 'three-timeframe',
-    name: 'Three-timeframe agreement',
-    style: 'Trend-following',
+    key: 'breakout-hold',
+    name: '20-day high hold',
+    style: 'Breakout',
     summary:
-      'Only trades when the hourly, 4-hour and daily trends all point the same way. Gets out when the hourly breaks.',
+      'Buys when a major closes at a new 20-day high and holds while new highs keep printing, then steps aside in cash.',
     budgetUsd: 50,
-    minutes: 48 * HOUR,
+    minutes: 72 * HOUR,
     rules: {
-      markets: ['BTC', 'ETH', 'SOL'],
-      maxLeverage: 3,
-      stopLossPercent: 15,
+      markets: ['BTC', 'ETH', 'SOL', 'HYPE'],
+      maxLeverage: 2,
+      stopLossPercent: 20,
       maxOpenPositions: 2,
       maxTradePercent: 50,
       maxDrawdownPercent: 20,
     },
     briefs: {
-      scout: keepTo('check the 1h, 4h and 1d trend of each'),
+      scout: keepTo(
+        'check which markets closed at or near the high of their last 20 days on the 1d chart',
+      ),
       analyst:
-        'Read each market on the 1h, 4h and 1d charts. Bring the trader a long when all three trends are up, a short when all three are down, nothing when they disagree. Say when the 1h trend breaks on an open one.',
-      risk: 'Approve only trades where all three trends agree. Close a position once its 1h trend turns. Never more than one position per direction.',
+        'Long only. On the 1d chart, bring the trader a market whose last close is at its 20-day high. While it holds, check whether new highs keep coming; say when a market has gone 5 days without one.',
+      risk: 'Approve longs only at a fresh 20-day high. No shorts. Keep the stop at least 10% under entry, and close what has gone 5 days without a new high.',
       trader:
-        'Trade only when the analyst says all three time frames agree. Get out as soon as the 1h trend breaks: take the small loss or the profit and wait for them to line up again.',
+        'Buy the 20-day highs the analyst brings. Hold while new highs keep printing, and raise the stop under each new high. When one stalls 5 days without a new high, close it and wait in cash.',
     },
   },
   {
@@ -246,33 +277,6 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
       risk: 'Approve breakouts only in the direction of the 1d trend. Reject one that comes back inside the range before it opens. Target at least twice the risk.',
       trader:
         'Take breakouts the analyst brings with the stop at the other side of the range. Take half at twice the risk and move the stop to break-even; close if price falls back inside the range.',
-    },
-  },
-  {
-    key: 'cross-asset-starter',
-    name: 'Cross-asset starter',
-    style: 'Starter',
-    summary:
-      'A $10 desk across crypto, silver and Nvidia: two small positions at a time, never the same bet twice.',
-    budgetUsd: 10,
-    minutes: 24 * HOUR,
-    rules: {
-      markets: ['BTC', 'ETH', 'DOGE', 'NEAR', 'xyz:SILVER', 'xyz:NVDA'],
-      maxLeverage: 3,
-      stopLossPercent: 15,
-      maxOpenPositions: 2,
-      maxTradePercent: 50,
-      maxDrawdownPercent: 30,
-    },
-    briefs: {
-      scout: keepTo(
-        'say which ones are trending and which are quiet, and whether US markets are open for xyz:NVDA',
-      ),
-      analyst:
-        'BTC and ETH: trade with the 4h trend, entering on pullbacks. DOGE and NEAR: longs only while BTC trends up. xyz:SILVER: moves with metals, not crypto. xyz:NVDA: only during US market hours. Target twice the risk.',
-      risk: 'Never two positions that are the same bet (DOGE and NEAR long, or BTC and ETH long): pair a crypto trade with silver or Nvidia. Each trade must be worth $10 or more (margin times leverage).',
-      trader:
-        'At most two positions, $5 margin at 3x each. Move the stop to break-even once a trade is up 5%. Avoid holding xyz:NVDA through earnings.',
     },
   },
 ];
