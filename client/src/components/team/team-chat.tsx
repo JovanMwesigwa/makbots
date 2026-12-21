@@ -129,8 +129,12 @@ export function TeamChat({
         menu={
           <div className="flex items-center gap-1">
             {session ? (
-              // With a session: its panel, and the chat or the live view. The one showing is in the primary colour.
+              // With a session: the chat, its panel, or the live view. The one showing is in the primary colour.
               <ButtonGroup aria-label="Session and view">
+                <Button variant={live ? "outline" : "default"} size="sm" aria-pressed={!live} onClick={() => setView("chat")}>
+                  <MessagesSquareIcon data-icon="inline-start" />
+                  Chat View
+                </Button>
                 <Button
                   variant={panel === "trading" ? "default" : "outline"}
                   size="sm"
@@ -144,10 +148,6 @@ export function TeamChat({
                   <ChartCandlestickIcon data-icon="inline-start" />
                   Session
                   {trading && <WorkingDot className={cn(panel === "trading" && "[&>span]:bg-primary-foreground")} />}
-                </Button>
-                <Button variant={live ? "outline" : "default"} size="sm" aria-pressed={!live} onClick={() => setView("chat")}>
-                  <MessagesSquareIcon data-icon="inline-start" />
-                  Chat View
                 </Button>
                 <Button
                   variant={live ? "default" : "outline"}
