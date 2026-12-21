@@ -111,15 +111,15 @@ const SAFETY = [
 
 /** The templates every group can start from (backend: STRATEGY_TEMPLATES). */
 const STRATEGIES = [
-  "Momentum rotation",
+  "Alts vs ETH",
   "Long-short momentum",
   "Trend gap",
-  "Alts vs ETH",
-  "20-day high hold",
-  "US-session trend",
-  "Three-timeframe agreement",
-  "Squeeze breakout",
   "Cross-asset starter",
+  "Momentum rotation",
+  "Three-timeframe agreement",
+  "US-session trend",
+  "20-day high hold",
+  "Squeeze breakout",
 ]
 
 /** What the crew trades, and what agents do one to one. */
