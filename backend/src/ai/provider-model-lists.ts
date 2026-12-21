@@ -112,9 +112,12 @@ async function getJson<T>(url: string, headers: Record<string, string>) {
   return (await res.json()) as T;
 }
 
-/** Model ids that aren't chat models, whoever lists them (embeddings, audio, images, guards…). */
+/**
+ * Model ids that aren't chat models, whoever lists them (embeddings, audio,
+ * images, guards, voice: OpenAI's `gpt-live-*`, Google's `gemini-live-*`…).
+ */
 const NOT_CHAT =
-  /(embed|rerank|tts|whisper|dall-e|image|imagine|video|audio|realtime|transcribe|moderation|guard|ocr|search|instruct|babbage|davinci|playai)/i;
+  /(embed|rerank|tts|whisper|dall-e|image|imagine|video|audio|realtime|transcribe|moderation|guard|ocr|search|instruct|babbage|davinci|playai|(?:^|[-_.])live(?:[-_.]|$))/i;
 
 /** One model as OpenAI-style APIs list it; providers add their own fields. */
 interface ListedModel {

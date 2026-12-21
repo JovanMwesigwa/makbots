@@ -19,7 +19,13 @@ export function describe(error: unknown, provider: AiProvider): HttpException {
   const name = PROVIDER_DEFINITIONS[provider].name;
   const short = name.replace(/ \(.*\)$/, '');
   const attempts = error instanceof AiModelError ? error.attempts : [];
-  const cause = error instanceof AiModelError ? attempts.at(-1)?.error : error;
+  // The chosen model's own failure (its last try): `provider` is its
+  // provider, and a backup's failure, from another provider, would be told
+  // under the wrong name.
+  const own = attempts.filter(
+    (a) => a.model.modelId === attempts[0]?.model.modelId,
+  );
+  const cause = error instanceof AiModelError ? own.at(-1)?.error : error;
   const triedBackups =
     new Set(attempts.map((a) => a.model.modelId)).size > 1
       ? ' The backup models were unavailable too.'
