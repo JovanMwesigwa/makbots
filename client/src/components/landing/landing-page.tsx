@@ -111,10 +111,15 @@ const SAFETY = [
 
 /** The templates every group can start from (backend: STRATEGY_TEMPLATES). */
 const STRATEGIES = [
+  "Hourly rotation",
+  "Range scalper",
+  "Movers desk",
+  "Heart Burn",
   "Alts vs ETH",
   "Long-short momentum",
   "Trend gap",
   "Cross-asset starter",
+  "Boomer",
   "Momentum rotation",
   "Three-timeframe agreement",
   "US-session trend",

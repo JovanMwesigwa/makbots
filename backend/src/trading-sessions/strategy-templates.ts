@@ -33,11 +33,118 @@ const keepTo = (what: string) =>
  * averages), the change over its 100 candles, the high and low of its last 20,
  * and the ATR. Markets that trade enough on Hyperliquid to get in and out.
  *
- * Ordered by how soon they trade: the first ones rank their markets and act
- * every round; the later ones wait for a setup (a trend, a new high, a
- * breakout) and can sit in cash for hours.
+ * Ordered by how soon they trade: the first ones work the short charts and
+ * open, close and swap positions all session; the next rank their markets
+ * and act every round; the later ones wait for a setup (a trend, a new
+ * high, a breakout) and can sit in cash for hours.
  */
 export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
+  {
+    key: 'hourly-rotation',
+    name: 'Hourly rotation',
+    style: 'Fast momentum',
+    summary:
+      'Long the strongest coins of the last hours, short the weakest, and swaps them every round as the ranking changes. Busy all session.',
+    budgetUsd: 50,
+    minutes: 8 * HOUR,
+    rules: {
+      markets: ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP', 'DOGE', 'AAVE', 'ZEC'],
+      maxLeverage: 3,
+      stopLossPercent: 15,
+      maxOpenPositions: 4,
+      maxTradePercent: 25,
+      maxDrawdownPercent: 20,
+    },
+    briefs: {
+      scout: keepTo(
+        'rank them by their change on the 1h chart, strongest to weakest',
+      ),
+      analyst:
+        'Every round, rank the markets by their 1h change. Bring the trader the two strongest that sit above their 1h 20-candle average (long) and the two weakest below it (short). Say which open legs fell out of the top or bottom two.',
+      risk: 'Approve longs above the 1h 20-candle average and shorts below it, equal margin each. Keep stops within 4% of entry. Close a leg once it crosses back through that average.',
+      trader:
+        "Hold up to two longs and two shorts from the analyst's ranking. Every round, close legs that left the top or bottom two and open the new ones. Take profit at twice the risk; don't wait for a perfect entry.",
+    },
+  },
+  {
+    key: 'range-scalper',
+    name: 'Range scalper',
+    style: 'Scalping',
+    summary:
+      'Buys the bottom of short ranges and sells the top on the 15-minute chart, in and out within the hour. Many small trades.',
+    budgetUsd: 50,
+    minutes: 6 * HOUR,
+    rules: {
+      markets: ['BTC', 'ETH', 'SOL', 'XRP', 'HYPE'],
+      maxLeverage: 3,
+      stopLossPercent: 10,
+      maxOpenPositions: 3,
+      maxTradePercent: 33,
+      maxDrawdownPercent: 20,
+    },
+    briefs: {
+      scout: keepTo(
+        'say which ones move sideways on the 15m chart, with a clear high and low over the last 20 candles',
+      ),
+      analyst:
+        "On the 15m chart, find markets moving sideways. Near the 20-candle low, bring a long; near the high, a short. Stop just past the range, target the other side. Use session_scan's Range bottom and Range top setups. Set watches at the edges.",
+      risk: 'Approve range trades only while the 1h trend is flat or agrees. Stop just outside the range, at most 3% from entry. Reject a trade in the middle of the range.',
+      trader:
+        "Take the range trades the analyst brings. Close at the other side of the range, at the stop, or after an hour if it hasn't moved your way, and take the next one. Small and quick.",
+    },
+  },
+  {
+    key: 'movers-desk',
+    name: 'Movers desk',
+    style: 'Momentum',
+    summary:
+      "Chases whatever is moving on Hyperliquid right now: the scout swaps in today's movers, the crew trades their pullbacks and moves on within hours.",
+    budgetUsd: 50,
+    minutes: 8 * HOUR,
+    rules: {
+      markets: ['BTC', 'ETH', 'SOL', 'HYPE', 'DOGE'],
+      maxLeverage: 3,
+      stopLossPercent: 12,
+      maxOpenPositions: 3,
+      maxTradePercent: 30,
+      maxDrawdownPercent: 25,
+    },
+    briefs: {
+      scout:
+        "Every round, run session_scout and add the biggest liquid movers we don't have (session_add_market); drop markets gone quiet. Keep about six, and tell the analyst what you added and why.",
+      analyst:
+        "Trade with each mover's direction on the 15m and 1h charts: long pullbacks to the 15m 20-candle average in a rising market, short rallies to it in a falling one. Bring the best one or two each round.",
+      risk: 'Approve only trades with the 1h direction of the move. Stop within 4% of entry. Reject a market trading less than its peers, or a third position on the same side.',
+      trader:
+        "Take the analyst's pullback trades. Take half at 1.5 times the risk and move the stop to break-even. Close anything that's been flat for two hours and move to the next mover.",
+    },
+  },
+  {
+    key: 'heart-burn',
+    name: 'Heart Burn',
+    style: 'High risk',
+    summary:
+      'High risk, high reward: 10x on the wildest coins, chasing breakouts on the 5- and 15-minute charts and adding to winners. Can double the budget, or lose half of it fast.',
+    budgetUsd: 25,
+    minutes: 12 * HOUR,
+    rules: {
+      markets: ['SOL', 'HYPE', 'DOGE', 'ZEC', 'WLD', 'AAVE'],
+      maxLeverage: 10,
+      stopLossPercent: 50,
+      maxOpenPositions: 2,
+      maxTradePercent: 50,
+      maxDrawdownPercent: 50,
+    },
+    briefs: {
+      scout:
+        "Every round, run session_scout and add the hottest liquid movers we don't have (session_add_market): big 24h moves, crowded funding. Drop anything gone quiet. Tell the analyst which ones are running.",
+      analyst:
+        'Hunt breakouts and breakdowns on the 5m and 15m charts in the fastest markets: a close past the 20-candle high or low, in the direction of the 1h move. Bring the trader the strongest one or two, with a tight stop and a target of three times the risk.',
+      risk: 'This crew plays for big wins: approve fast breakouts at full size and 10x. Only reject a trade with no stop, against the 1h move, or in a market too thin to get out of. Every stop within 5% of entry.',
+      trader:
+        'Go in at full size the moment the analyst brings a breakout. When a trade is up twice its risk, move the stop to break-even and let it run, adding to it once if it keeps going. Cut losers at the stop without hesitation and take the next one.',
+    },
+  },
   {
     key: 'alts-vs-eth',
     name: 'Alts vs ETH',
@@ -144,6 +251,31 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
       risk: 'Never two positions that are the same bet (DOGE and NEAR long, or BTC and ETH long): pair a crypto trade with silver or Nvidia. Each trade must be worth $10 or more (margin times leverage).',
       trader:
         'At most two positions, $5 margin at 3x each. Move the stop to break-even once a trade is up 5%. Avoid holding xyz:NVDA through earnings.',
+    },
+  },
+  {
+    key: 'boomer',
+    name: 'Boomer',
+    style: 'Steady',
+    summary:
+      'Simple, calculated moves: buys Bitcoin and Ethereum on pullbacks in an uptrend, at 2x, with the stop and target set before going in. Slow and steady.',
+    budgetUsd: 50,
+    minutes: 24 * HOUR,
+    rules: {
+      markets: ['BTC', 'ETH'],
+      maxLeverage: 2,
+      stopLossPercent: 10,
+      maxOpenPositions: 2,
+      maxTradePercent: 50,
+      maxDrawdownPercent: 10,
+    },
+    briefs: {
+      scout: keepTo("say whether each one's 4h trend is up, flat or down"),
+      analyst:
+        'Long only. When the 4h trend is up and the price pulls back to its 4h 20-candle average, bring the trader a long: stop under the last swing low, target twice the risk. Show the numbers. Nothing when the 4h trend is down.',
+      risk: 'Approve only longs with the 4h trend, a stop set before entry and a target of at least twice the risk. No more than half the budget in one trade. Reject anything rushed.',
+      trader:
+        "Buy the pullbacks the analyst brings at the planned stop and target, and leave them alone: don't move the stop except to break-even once a trade is up its risk. When the 4h trend turns down, close and wait.",
     },
   },
   {
