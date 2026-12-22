@@ -1296,3 +1296,260 @@ html[data-desktop] [role="menuitem"],
 html[data-desktop] [role="option"] {
   cursor: default;
 }
+
+/*
+ * The boot screen (components/boot-screen.tsx): Mak in the middle, the crew
+ * spreading out round it with signals flowing in, ripples and a cloud of
+ * specks, as in a session's live view. Loops take --boot-t (ms) off their
+ * delay, so one drawn again carries on where the last one was; all of them
+ * repeat within 48 s.
+ */
+.boot {
+  --boot-violet: 150 130 255;
+  --boot-speck: 70 76 150;
+  --r: 92px;
+  --t: calc(-1ms * var(--boot-t, 0));
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  background: var(--g-sky), var(--g-frame);
+  transition:
+    opacity 0.45s ease,
+    visibility 0.45s;
+}
+.dark .boot,
+[data-theme="dark"] .boot {
+  --boot-speck: 235 235 255;
+}
+.boot[data-leaving] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.boot-orb {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  transition: scale 0.45s ease;
+}
+.boot[data-leaving] .boot-orb {
+  scale: 1.06;
+}
+.boot-orb > * {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+.boot-glow {
+  width: 280px;
+  height: 280px;
+  margin: -140px 0 0 -140px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(var(--boot-violet) / 0.34), rgb(90 80 200 / 0.1) 55%, transparent);
+  animation: boot-breathe 3.2s ease-in-out var(--t) infinite;
+}
+.boot-ripple {
+  width: 72px;
+  height: 72px;
+  margin: -36px 0 0 -36px;
+  border-radius: 50%;
+  border: 1.5px solid rgb(var(--boot-violet) / 0.6);
+  opacity: 0;
+  animation: boot-ripple 3.2s cubic-bezier(0.2, 0.6, 0.3, 1) calc(var(--t) - var(--i) * 1.0667s) infinite;
+}
+.boot-track {
+  width: calc(var(--r) * 2);
+  height: calc(var(--r) * 2);
+  margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
+  border-radius: 50%;
+  border: 1px solid rgb(var(--boot-speck) / 0.1);
+  animation: boot-in 0.8s ease 0.3s both;
+}
+.boot-dust {
+  animation: boot-spin 48s linear var(--t) infinite reverse;
+}
+.boot-dust > i {
+  position: absolute;
+  width: var(--s);
+  height: var(--s);
+  translate: var(--x) var(--y);
+  border-radius: 1px;
+  background: rgb(var(--c, var(--boot-speck)) / 0.75);
+  animation: boot-twinkle 3.2s ease-in-out calc(var(--t) - var(--d)) infinite;
+}
+.boot-crew {
+  animation: boot-spin 16s linear var(--t) infinite;
+}
+.boot-arm {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--r);
+  rotate: var(--a);
+  transform-origin: 0 0;
+}
+.boot-line {
+  position: absolute;
+  top: -0.5px;
+  left: 0;
+  width: 100%;
+  height: 1px;
+  transform-origin: 0 50%;
+  background: linear-gradient(to right, rgb(var(--c) / 0), rgb(var(--c) / 0.6));
+  animation: boot-grow 1s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.15s + var(--n) * 90ms) both;
+}
+.boot-signals {
+  animation: boot-in 0.6s ease 1.1s both;
+}
+.boot-signal {
+  position: absolute;
+  top: -2.5px;
+  left: -2.5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgb(var(--c));
+  box-shadow: 0 0 8px rgb(var(--c));
+  opacity: 0;
+  animation: boot-signal 1.6s ease-in calc(var(--t) - var(--n) * 0.4s - var(--k, 0) * 0.8s) infinite;
+}
+.boot-agent {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 2px rgb(var(--c)),
+    0 0 14px 2px rgb(var(--c) / 0.9),
+    0 0 36px rgb(var(--c) / 0.45);
+  translate: var(--r) 0;
+  animation: boot-spread 1s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.15s + var(--n) * 90ms) both;
+}
+.boot-agent::after {
+  content: "";
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(var(--c) / 0.4), transparent);
+  animation: boot-breathe 1.6s ease-in-out calc(var(--t) - var(--n) * 0.4s) infinite;
+}
+.boot-core {
+  animation: boot-pop 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+.boot-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  margin: -30px 0 0 -30px;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.04),
+    0 0 40px rgb(var(--boot-violet) / 0.65);
+  animation: boot-beat 3.2s ease-in-out var(--t) infinite;
+}
+.boot-word {
+  font: var(--g-w-semibold) 17px/22px var(--font-heading);
+  letter-spacing: -0.01em;
+  color: var(--g-text);
+  opacity: 0.8;
+  animation: boot-rise 0.7s ease 0.45s both;
+}
+/* Drawn again: straight to where the first one got to. */
+.boot[data-again] :is(.boot-track, .boot-line, .boot-signals, .boot-agent, .boot-core, .boot-word) {
+  animation-name: none;
+}
+@keyframes boot-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes boot-breathe {
+  50% {
+    scale: 1.12;
+    opacity: 0.75;
+  }
+}
+@keyframes boot-beat {
+  50% {
+    scale: 1.05;
+  }
+}
+@keyframes boot-ripple {
+  0% {
+    scale: 0.7;
+    opacity: 0.7;
+  }
+  100% {
+    scale: 3.4;
+    opacity: 0;
+  }
+}
+@keyframes boot-twinkle {
+  50% {
+    opacity: 0.25;
+  }
+}
+@keyframes boot-grow {
+  from {
+    scale: 0 1;
+  }
+}
+@keyframes boot-spread {
+  from {
+    translate: 0 0;
+    scale: 0.2;
+    opacity: 0;
+  }
+}
+@keyframes boot-signal {
+  0% {
+    translate: var(--r) 0;
+    opacity: 0;
+  }
+  20%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    translate: 18px 0;
+    opacity: 0;
+  }
+}
+@keyframes boot-pop {
+  from {
+    scale: 0.4;
+    opacity: 0;
+  }
+}
+@keyframes boot-rise {
+  from {
+    translate: 0 8px;
+    opacity: 0;
+  }
+}
+@keyframes boot-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot *,
+  .boot *::after {
+    animation: none !important;
+  }
+  .boot-ripple,
+  .boot-signals {
+    display: none;
+  }
+}

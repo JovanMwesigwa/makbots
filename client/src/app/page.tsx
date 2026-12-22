@@ -4,17 +4,19 @@ import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 
 import { AppShellSkeleton } from "@/components/agents/app-shell-skeleton"
+import { BootScreen } from "@/components/boot-screen"
 import { chatPath, LAST_CHAT_COOKIE } from "@/lib/last-chat"
 import { requireWorkspace } from "@/server/workspace"
 
 /**
  * Home: the chat the user was last in; else the group chat (the first,
  * made the first time); with no agents, setting up (or onboarding / sign
- * in, see requireWorkspace).
+ * in, see requireWorkspace). The boot screen shows while it decides (the
+ * skeleton once the app has booted).
  */
 export default function Home() {
   return (
-    <Suspense fallback={<AppShellSkeleton />}>
+    <Suspense fallback={<BootScreen fallback={<AppShellSkeleton />} />}>
       <GoHome />
     </Suspense>
   )
