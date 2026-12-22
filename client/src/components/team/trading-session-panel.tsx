@@ -1277,7 +1277,7 @@ function StartForm({
                   : "Your Hyperliquid account's USDC, real orders. Markets you already hold outside the session are left alone."}
               </p>
             )}
-            <Amount label="Put up" hint="The USDC the team trades with. The balance starts here, and profit and loss are counted against it. $10 at least: each trade must be worth $10 or more on Hyperliquid (margin times leverage)." prefix="$" suffix="USDC" value={d.budget} onChange={(budget) => set({ budget })} />
+            <Amount label="Put up" hint="The USDC the team trades with. The balance starts here, and profit and loss are counted against it. $5 at least. Each trade must be worth $10 or more on Hyperliquid (margin times leverage), so a small amount needs leverage: $5 at 2x makes one $10 trade." prefix="$" suffix="USDC" value={d.budget} onChange={(budget) => set({ budget })} />
           </>
         )}
         <Amount
