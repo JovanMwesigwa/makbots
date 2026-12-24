@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { Suspense } from "react"
 
 import { DesktopContinue } from "@/components/auth/desktop-continue"
+import { PostHogForget } from "@/components/auth/forget-local"
 import { SignUpForm } from "@/components/auth/sign-up-form"
 import { inDesktopApp } from "@/server/desktop"
 
@@ -18,5 +19,10 @@ export default function SignUpPage() {
 
 async function SignUp() {
   if (await inDesktopApp()) return <DesktopContinue mode="signup" />
-  return <SignUpForm />
+  return (
+    <>
+      <PostHogForget />
+      <SignUpForm />
+    </>
+  )
 }

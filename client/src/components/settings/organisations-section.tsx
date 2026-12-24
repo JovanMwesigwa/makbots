@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query"
+import posthog from "posthog-js"
 
 import { useWorkspace } from "@/components/agents/use-workspace"
 import { SettingsGroup } from "@/components/settings/ai-section"
@@ -103,7 +104,14 @@ function NewOrganisation({ onCreated }: { onCreated: (name: string) => Promise<v
   const trpc = useTRPC()
   const [name, setName] = React.useState("")
   const [touched, setTouched] = React.useState(false)
-  const create = useMutation(trpc.organisations.create.mutationOptions({ onSuccess: (org) => onCreated(org.name) }))
+  const create = useMutation(
+    trpc.organisations.create.mutationOptions({
+      onSuccess: (org) => {
+        posthog.capture("organisation_created", { source: "settings" })
+        return onCreated(org.name)
+      },
+    }),
+  )
 
   const local = !name.trim() ? "Name the organisation." : name.trim().length > 200 ? "Keep it under 200 characters." : undefined
   const server = create.error ? errorInfo(create.error) : null

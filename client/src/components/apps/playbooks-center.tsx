@@ -17,6 +17,7 @@ import {
   Trash2Icon,
   TrendingUpIcon,
 } from "lucide-react"
+import posthog from "posthog-js"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useWorkspace } from "@/components/agents/use-workspace"
@@ -561,6 +562,13 @@ export function StartDialog({
   const start = useMutation(
     trpc.playbooks.start.mutationOptions({
       onSuccess: (made) => {
+        posthog.capture("playbook_started", {
+          source: "start_dialog",
+          template: made.template,
+          mode: made.mode,
+          is_custom: !!made.customId,
+          agent_id: made.agent.id,
+        })
         cache.put(made)
         const who = displayName(made.agent.name)
         toast.add({

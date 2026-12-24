@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import posthog from "posthog-js"
 
 import { useSignOut } from "@/components/auth/use-sign-out"
 import { Button } from "@/components/ui/button"
@@ -23,6 +24,7 @@ export function OnboardingForm() {
   const create = useMutation(
     trpc.organisations.create.mutationOptions({
       onSuccess: async () => {
+        posthog.capture("organisation_created", { source: "onboarding" })
         await queryClient.invalidateQueries(trpc.organisations.list.queryFilter())
         router.replace("/setup")
       },

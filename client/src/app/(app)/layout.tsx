@@ -5,6 +5,7 @@ import { connection } from "next/server"
 import { AppShellSkeleton } from "@/components/agents/app-shell-skeleton"
 import { AppSidebar } from "@/components/agents/app-sidebar"
 import { LocalSync } from "@/components/agents/local-sync"
+import { PostHogIdentify } from "@/components/auth/forget-local"
 import { BootReady, BootScreen } from "@/components/boot-screen"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { requireWorkspace } from "@/server/workspace"
@@ -47,6 +48,7 @@ async function WorkspaceShell({ children }: { children: React.ReactNode }) {
     <HydrateClient>
       <SidebarProvider style={SIDEBAR_SIZES} defaultOpen={sidebar !== "false"}>
         <LocalSync />
+        <PostHogIdentify />
         <BootReady />
         <AppSidebar />
         <SidebarInset>{children}</SidebarInset>

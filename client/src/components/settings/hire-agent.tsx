@@ -5,6 +5,7 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ChevronLeftIcon } from "lucide-react"
+import posthog from "posthog-js"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { ModelSelect } from "@/components/agents/agent-profile"
@@ -199,6 +200,14 @@ export function HireAgent() {
         instructions: template?.instructions ?? job.trim(),
         tools: template?.tools ?? [],
         ...(own && { aiProvider: own.provider, model: own.model }),
+      })
+      posthog.capture("agent_hired", {
+        agent_id: agent.id,
+        character,
+        // One of the suggested jobs; a job typed by the user isn't sent.
+        job_template: template?.label ?? null,
+        custom_model: !!own,
+        for_group: !!(here && group),
       })
       if (!here) await switchTo.mutateAsync({ organisationId })
       if (here && group) {

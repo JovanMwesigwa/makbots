@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { CheckIcon, ChevronDownIcon, Download } from "lucide-react"
+import posthog from "posthog-js"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -26,6 +27,9 @@ function detect(): DownloadKey {
 }
 
 const href = (key: DownloadKey) => `/api/download/${key}`
+
+const trackDownload = (platform: DownloadKey, source: "button" | "menu") =>
+  posthog.capture("download_clicked", { platform, source })
 
 /** The builds by system, in the menu's order. */
 const SYSTEMS = (["mac", "windows", "linux"] as const).map((os) => ({
@@ -60,7 +64,7 @@ export function DownloadButton({ size = "lg" }: { size?: "lg" | "default" }) {
           size="lg"
           className={cn("rounded-l-full rounded-r-none", large ? "h-12 pr-5 has-data-[icon=inline-start]:pl-6 text-[15px]" : "h-9 pr-3 has-data-[icon=inline-start]:pl-4")}
           nativeButton={false}
-          render={<a href={href(key)} />}
+          render={<a href={href(key)} onClick={() => trackDownload(key, "button")} />}
         >
           <Download data-icon="inline-start" />
           Download for {main.label}
@@ -91,7 +95,7 @@ export function DownloadButton({ size = "lg" }: { size?: "lg" | "default" }) {
                     <DropdownMenuItem
                       key={build.key}
                       className="flex items-center gap-2 rounded-lg px-2 py-1.5"
-                      render={<a href={href(build.key)} />}
+                      render={<a href={href(build.key)} onClick={() => trackDownload(build.key, "menu")} />}
                     >
                       <Download className="size-3.5 text-g-3" aria-hidden />
                       <span className="flex-1 text-sm text-g-1">

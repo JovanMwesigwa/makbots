@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
+import posthog from "posthog-js"
 
 import { EMAIL, formatDate, initials } from "@/components/settings/format"
 import { useMembers } from "@/components/settings/settings-context"
@@ -172,6 +173,7 @@ function AddMemberCard({ organisationId }: { organisationId: string }) {
       { organisationId, email: address, role },
       {
         onSuccess: async (member) => {
+          posthog.capture("organisation_member_added", { member_role: member.role })
           await refresh()
           setEmail("")
           toast.add({

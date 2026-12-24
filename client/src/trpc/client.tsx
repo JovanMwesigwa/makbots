@@ -5,6 +5,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { QueryClientProvider } from "@tanstack/react-query"
 import { createTRPCClient, httpBatchLink, loggerLink } from "@trpc/client"
 import { createTRPCContext } from "@trpc/tanstack-react-query"
+import posthog from "posthog-js"
 import * as React from "react"
 import superjson from "superjson"
 
@@ -32,6 +33,13 @@ function getUrl() {
   return `${base}/api/trpc`
 }
 
+/** The browser's PostHog ids, for server events. Empty on the server and when PostHog isn't configured. */
+function getPostHogHeaders(): Record<string, string> {
+  const distinctId = typeof window !== "undefined" && posthog.get_distinct_id()
+  if (!distinctId) return {}
+  return { "x-posthog-distinct-id": distinctId, "x-posthog-session-id": posthog.get_session_id() }
+}
+
 export function TRPCReactProvider({ children }: Readonly<{ children: React.ReactNode }>) {
   const queryClient = getQueryClient()
   const [trpcClient] = React.useState(() =>
@@ -42,7 +50,7 @@ export function TRPCReactProvider({ children }: Readonly<{ children: React.React
           enabled: (op) =>
             process.env.NODE_ENV === "development" || (op.direction === "down" && op.result instanceof Error),
         }),
-        httpBatchLink({ url: getUrl(), transformer: superjson }),
+        httpBatchLink({ url: getUrl(), transformer: superjson, headers: getPostHogHeaders }),
       ],
     }),
   )

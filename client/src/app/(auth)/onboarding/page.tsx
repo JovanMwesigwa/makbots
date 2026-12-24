@@ -1,5 +1,6 @@
 import type { Metadata } from "next"
 
+import { PostHogIdentify } from "@/components/auth/forget-local"
 import { OnboardingForm } from "@/components/auth/onboarding-form"
 
 export const metadata: Metadata = { title: "Set up · Makbots" }
@@ -10,5 +11,10 @@ export const metadata: Metadata = { title: "Set up · Makbots" }
  * is sent here.
  */
 export default function OnboardingPage() {
-  return <OnboardingForm />
+  return (
+    <>
+      <PostHogIdentify />
+      <OnboardingForm />
+    </>
+  )
 }

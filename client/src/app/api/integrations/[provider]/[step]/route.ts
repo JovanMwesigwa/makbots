@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 
 import { DESKTOP_RETURN_COOKIE, DESKTOP_RETURN_COOKIE_OPTIONS } from "@/server/desktop"
+import { logToPostHog } from "@/server/posthog-logs"
 import { API_URL } from "@/server/session-cookies"
 
 /**
@@ -43,10 +44,15 @@ export async function GET(request: NextRequest, { params }: RouteContext<"/api/i
       cache: "no-store",
     })
   } catch {
+    logToPostHog("error", "App connection callback could not reach the API", { provider, step })
     return failed("Can't reach Makbots right now. Try connecting again in a moment.")
   }
   const location = res.headers.get("location")
-  if (res.status < 300 || res.status >= 400 || !location) return failed("That didn't finish connecting. Try again.")
+  if (res.status < 300 || res.status >= 400 || !location) {
+    logToPostHog("warn", "App connection callback failed", { provider, step, status: res.status })
+    return failed("That didn't finish connecting. Try again.")
+  }
+  logToPostHog("info", "App connection callback forwarded", { provider, step, status: res.status })
   const to = new URL(location, request.url)
   // Back on this site means done; elsewhere (GitHub's repository page) it carries on in the browser.
   return go(to, to.origin === request.nextUrl.origin)

@@ -65,6 +65,14 @@ function refresh(refreshToken: string): Promise<Refreshed> {
  */
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname
+
+  // PostHog's reverse proxy (next.config.ts): no session needed, and our cookies must not be forwarded.
+  if (path.startsWith("/ingest/")) {
+    const headers = new Headers(request.headers)
+    headers.delete("cookie")
+    return NextResponse.next({ request: { headers } })
+  }
+
   let accessToken = request.cookies.get(ACCESS_TOKEN_COOKIE)?.value
   const refreshToken = request.cookies.get(REFRESH_TOKEN_COOKIE)?.value
 
@@ -128,6 +136,8 @@ export const config = {
     "/api/trpc/:path*",
     // A session's receipt image, signed in (so an expired access token is refreshed first).
     "/api/receipts/:path*",
+    // PostHog's reverse proxy, including its .js files, so cookies are stripped from all of it.
+    "/ingest/:path*",
     // Pages: not other /api routes, Next's assets, files in /public (paths ending in .ext), or
     // the link-preview images (opengraph-image.tsx): sites fetch those signed out.
     "/((?!api/|_next/static|_next/image|favicon\\.ico|opengraph-image|twitter-image|.*\\.[a-zA-Z0-9]+$).*)",
