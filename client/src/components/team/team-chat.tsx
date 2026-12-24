@@ -16,6 +16,7 @@ import { ButtonGroup } from "@/components/ui/button-group"
 import { effectiveModel, useWorkspace } from "@/components/agents/use-workspace"
 import { SessionConstellation } from "@/components/team/session-constellation"
 import { StrategyStarters } from "@/components/team/strategy-starters"
+import { TeamIntroVideo } from "@/components/team/team-intro-video"
 import { LiveControls } from "@/components/team/trading-session-panel"
 import { strategyLine, useTradingStrategies } from "@/components/team/trading-strategies"
 import { START_TRADE } from "@/components/team/team-index"
@@ -86,6 +87,12 @@ export function TeamChat({
   }, [side, teamChatId, key, setLiveView, setPanel])
   const avatars = React.useMemo(() => Object.fromEntries(members.map((m) => [m.name, m.avatar ?? null])), [members])
   const strategies = useTradingStrategies()
+  // Never run a session in this group: new to it, so its walkthrough shows (an emptied chat alone isn't new).
+  const history = useQuery({
+    ...trpc.tradingSessions.history.queryOptions({ organisationId: workspace.organisation.id, teamChatId }),
+    enabled: !!chat,
+  })
+  const newcomer = !session && history.data?.length === 0
   const requestStrategy = useSessionStore((s) => s.requestStrategy)
   // A strategy picked ("/strategies", or one of the empty chat's): the session form opens beside the chat, filled in with it.
   const startFrom = React.useCallback(
@@ -230,7 +237,12 @@ export function TeamChat({
               follow={trading}
               footer={trading && session ? <SessionWorking session={session} /> : undefined}
               emptyExtra={
-                !trading && strategies.data ? <StrategyStarters strategies={strategies.data} onPick={startFrom} /> : undefined
+                newcomer || (!trading && strategies.data) ? (
+                  <>
+                    {newcomer && <TeamIntroVideo teamChatId={teamChatId} />}
+                    {!trading && strategies.data && <StrategyStarters strategies={strategies.data} onPick={startFrom} />}
+                  </>
+                ) : undefined
               }
               placeholder={trading && session ? steerHint(session) : undefined}
               onReplyFinished={() => void refresh()}

@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils"
 export const PRIVY_VIDEO = "znWI4zCREOc"
 /** The walkthrough of getting a Gemini API key from Google AI Studio (YouTube). */
 export const GEMINI_VIDEO = "xqFrtaoQQNg"
+/** The walkthrough of the group chat, for someone new to it (YouTube). */
+export const TEAM_VIDEO = "T2Whc88TNTw"
 
 /** How long the pointer rests on the box before it grows and plays. */
 const HOVER_DELAY = 250
@@ -29,9 +31,12 @@ export function TutorialVideo({
   title,
   autoOpen = false,
   onAutoOpen,
+  caption = "Watch how to set it up",
 }: {
   id: string
   title: string
+  /** The link under the box. */
+  caption?: string
   /** Opens large as soon as it's shown. */
   autoOpen?: boolean
   /** Told when it opened on its own, so it needn't again. */
@@ -108,7 +113,7 @@ export function TutorialVideo({
         </div>
       </div>
       <a href={`https://youtu.be/${id}`} target="_blank" rel="noreferrer" className="t-caption text-g-3 hover:text-g-1">
-        Watch how to set it up
+        {caption}
       </a>
 
       <DialogPrimitive.Root open={large} onOpenChange={setLarge}>
