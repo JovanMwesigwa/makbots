@@ -362,6 +362,29 @@ export function stopFor(
   return isLong ? Math.max(limit, wanted) : Math.min(limit, wanted);
 }
 
+/**
+ * A trailing stop: once a trade is up as much as it risked (its gap, from
+ * the entry to its first stop), its stop follows the
+ * price at that gap, never back. Moves of under a tenth of the gap wait,
+ * so a live stop isn't replaced every check. Null: the stop stays.
+ */
+export function trailedStop(
+  isLong: boolean,
+  entry: number,
+  gap: number,
+  stop: number,
+  price: number,
+): number | null {
+  if (!(gap > 0)) return null;
+  const next = isLong ? price - gap : price + gap;
+  const inProfit = isLong ? next >= entry : next <= entry;
+  const better = isLong ? next - stop : stop - next;
+  return inProfit && better >= gap * TRAIL_STEP ? next : null;
+}
+
+/** The smallest trailing move worth making, as a share of the gap. */
+export const TRAIL_STEP = 0.1;
+
 /** A paper fill: the price now, a little worse for whoever crosses the spread. */
 export function paperFill(mid: number, buying: boolean): number {
   return buying ? mid * (1 + PAPER_SLIPPAGE) : mid * (1 - PAPER_SLIPPAGE);
@@ -489,6 +512,7 @@ export function rulesInWords(rules: SessionRules, budgetUsd: number): string {
       : 'Markets: none picked yet (the scout adds them).',
     `Leverage: ${rules.maxLeverage}x at most.`,
     `Every trade has a stop: it loses at most ${rules.stopLossPercent}% of its margin (a tighter stop is fine).`,
+    'Stops trail: once a trade is up as much as its stop risks, the stop follows the price at that distance and never moves back, so winners run until the price turns. No fixed take-profit targets.',
     `At most ${rules.maxOpenPositions} position${rules.maxOpenPositions === 1 ? '' : 's'} open, one per market.`,
     `At most $${perTrade} of margin per trade (${rules.maxTradePercent}% of the budget).`,
     `If the session is down ${rules.maxDrawdownPercent}% it stops and closes everything.`,

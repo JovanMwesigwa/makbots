@@ -40,7 +40,6 @@ type OpenInput = {
   marginUsd: number;
   leverage: number;
   stopLoss?: number;
-  takeProfit?: number;
   reason: string;
 };
 
@@ -51,7 +50,6 @@ type ReviewInput = {
   marginUsd?: number;
   leverage?: number;
   stopLoss?: number;
-  takeProfit?: number;
 };
 
 type WatchInput = {
@@ -137,7 +135,6 @@ export class SessionTools {
               side: i.side,
               entry: `${i.trigger} ${i.triggerPrice}`,
               stopLoss: i.stopLoss,
-              takeProfit: i.takeProfit,
               score: i.score,
               rewardRisk: i.rewardRisk,
               why: i.reason,
@@ -191,7 +188,6 @@ export class SessionTools {
             side: i.side,
             entry: `${i.trigger} ${i.triggerPrice}`,
             stopLoss: i.stopLoss,
-            takeProfit: i.takeProfit,
             score: i.score,
             why: i.reason,
           })),
@@ -202,7 +198,7 @@ export class SessionTools {
   @AgentFunction({
     name: 'session_open_position',
     description:
-      "Opens a position for the session at the price now (trader only). Give the margin to put up and the leverage: its size is margin × leverage. Every position gets a stop at or inside the session's loss limit; give a tighter one if the chart calls for it. Refused, with why, if it breaks a limit.",
+      "Opens a position for the session at the price now (trader only). Give the margin to put up and the leverage: its size is margin × leverage. Every position gets a stop at or inside the session's loss limit; give a tighter one if the chart calls for it. No take profit: once it's up as much as its stop risks, the stop trails the price, so it runs until the price turns. Refused, with why, if it breaks a limit.",
     inputSchema: objectSchema<OpenInput>(
       {
         market: MARKET_PROP,
@@ -216,7 +212,6 @@ export class SessionTools {
         stopLoss: PRICE_PROP(
           'Stop loss price (optional: the session limit applies otherwise)',
         ),
-        takeProfit: PRICE_PROP('Take profit price (optional)'),
         reason: REASON_PROP,
       },
       ['market', 'side', 'marginUsd', 'leverage', 'reason'],
@@ -248,7 +243,6 @@ export class SessionTools {
         stopLoss: PRICE_PROP(
           'Stop loss price (optional: the session limit applies otherwise)',
         ),
-        takeProfit: PRICE_PROP('Take profit price (optional)'),
         reason: REASON_PROP,
       },
       ['market', 'side', 'marginUsd', 'leverage', 'reason'],
@@ -266,7 +260,7 @@ export class SessionTools {
   @AgentFunction({
     name: 'session_review_trade',
     description:
-      'Decides on a trade the trader proposed (risk manager only): approve it, and it opens now, or reject it with your reason. Approving, you can make it less risky: smaller margin, lower leverage, a tighter stop, or another target. Without a proposalId, the latest one waiting. Then tag the trader with the outcome.',
+      'Decides on a trade the trader proposed (risk manager only): approve it, and it opens now, or reject it with your reason. Approving, you can make it less risky: smaller margin, lower leverage or a tighter stop. Without a proposalId, the latest one waiting. Then tag the trader with the outcome.',
     inputSchema: objectSchema<ReviewInput>(
       {
         proposalId: {
@@ -294,7 +288,6 @@ export class SessionTools {
           description: 'A lower leverage (optional)',
         },
         stopLoss: PRICE_PROP('A tighter stop loss (optional)'),
-        takeProfit: PRICE_PROP('Another take profit (optional)'),
       },
       ['approve', 'note'],
     ),
@@ -414,29 +407,24 @@ export class SessionTools {
   @AgentFunction({
     name: 'session_protect',
     description:
-      "Moves an open position's stop loss (only tighter than the session's loss limit: e.g. up to break-even on a winning long) or its take profit (trader or risk manager).",
-    inputSchema: objectSchema<{
-      market: string;
-      stopLoss?: number;
-      takeProfit?: number;
-    }>(
+      "Tightens an open position's stop loss (trader or risk manager): it only moves closer to the price, never back. Winning trades' stops already trail the price on their own; tighten by hand only when the reason for the trade is weakening.",
+    inputSchema: objectSchema<{ market: string; stopLoss: number }>(
       {
         market: MARKET_PROP,
         stopLoss: PRICE_PROP('New stop loss price'),
-        takeProfit: PRICE_PROP('New take profit price'),
       },
-      ['market'],
+      ['market', 'stopLoss'],
     ),
   })
   protect(
-    input: { market: string; stopLoss?: number; takeProfit?: number },
+    input: { market: string; stopLoss: number },
     ctx: AgentFunctionContext,
   ) {
     return this.runner.run('session_protect', ctx, async () => {
       const { session } = await this.inSession('session_protect');
-      if (input.stopLoss === undefined && input.takeProfit === undefined)
-        throw new ToolInputError('Give a new stop loss, take profit, or both.');
-      return this.sessions.protect(session, input.market, input);
+      return this.sessions.protect(session, input.market, {
+        stopLoss: input.stopLoss,
+      });
     });
   }
 
