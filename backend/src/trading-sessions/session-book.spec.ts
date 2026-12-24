@@ -8,6 +8,7 @@ import {
   paperFill,
   rulesProblems,
   stopFor,
+  trailedStop,
   type BookTrade,
   type SessionRules,
 } from './session-book.js';
@@ -177,5 +178,33 @@ describe('moveWords and moveStrength', () => {
     );
     expect(moveStrength({ change15m: 0.75, change1h: null })).toBe(0.5);
     expect(moveStrength({ change15m: 0.3, change1h: -6 })).toBe(2);
+  });
+});
+
+describe('trailedStop', () => {
+  // A long from 100 with its first stop at 95: a gap of 5.
+  it('waits until a trade is up as much as it risked', () => {
+    expect(trailedStop(true, 100, 5, 95, 103)).toBeNull();
+    expect(trailedStop(true, 100, 5, 95, 105)).toBe(100);
+  });
+
+  it('follows the price at the gap, never back', () => {
+    expect(trailedStop(true, 100, 5, 100, 112)).toBe(107);
+    expect(trailedStop(true, 100, 5, 107, 110)).toBeNull();
+  });
+
+  it('skips moves under a tenth of the gap', () => {
+    expect(trailedStop(true, 100, 5, 107, 112.4)).toBeNull();
+    expect(trailedStop(true, 100, 5, 107, 112.5)).toBe(107.5);
+  });
+
+  it('works the other way for shorts', () => {
+    expect(trailedStop(false, 100, 5, 105, 97)).toBeNull();
+    expect(trailedStop(false, 100, 5, 105, 95)).toBe(100);
+    expect(trailedStop(false, 100, 5, 100, 90)).toBe(95);
+  });
+
+  it('does nothing without a gap', () => {
+    expect(trailedStop(true, 100, 0, 95, 200)).toBeNull();
   });
 });

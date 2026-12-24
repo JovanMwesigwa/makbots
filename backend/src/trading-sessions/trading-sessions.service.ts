@@ -54,6 +54,7 @@ import {
   riskProblems,
   rulesProblems,
   stopFor,
+  trailedStop,
   type Book,
   type MarketRead,
   type BookTrade,
@@ -1211,6 +1212,7 @@ export class TradingSessionsService {
       mids = await this.mids(session);
       if (session.mode === 'live') await this.reconcile(session);
       else await this.paperExits(session, mids);
+      await this.trail(session, mids);
     } catch (error) {
       this.logger.warn(`Session ${session.id} not checked: ${String(error)}`);
       return nextSessionTick(Date.now() + SESSION_RETRY_MS);
@@ -1353,10 +1355,8 @@ export class TradingSessionsService {
         sizeUsd: money(ask.marginUsd * ask.leverage),
         leverage: ask.leverage,
         marginMode: market.isolatedOnly ? 'isolated' : 'cross',
+        // No fixed target: winners run on the trailing stop.
         stopLoss: priceText(stop, market.szDecimals),
-        ...(ask.takeProfit !== undefined && {
-          takeProfit: priceText(ask.takeProfit, market.szDecimals),
-        }),
       });
       const opened = await this.watcher.open(
         {
@@ -1395,9 +1395,7 @@ export class TradingSessionsService {
         leverage: ask.leverage,
         marginUsd: money((size * entry) / ask.leverage),
         stopLoss: String(stop),
-        ...(ask.takeProfit !== undefined && {
-          takeProfit: String(ask.takeProfit),
-        }),
+        trailGap: String(Math.abs(entry - stop)),
         feesUsd: String(fees),
         reason: ask.reason?.slice(0, 500),
         positionId,
@@ -1406,9 +1404,7 @@ export class TradingSessionsService {
     return {
       opened: `${ask.side} ${market.name} at ${priceWords(entry)}, ${ask.leverage}x, ${usd(Number(trade.marginUsd))} margin`,
       stopLoss: priceWords(stop),
-      ...(ask.takeProfit !== undefined && {
-        takeProfit: priceWords(ask.takeProfit),
-      }),
+      trailing: `Once it's up ${usd(Math.abs(entry - stop) * size)} (what its stop risks), the stop follows the price at that distance: no take profit, it runs until the price turns.`,
       ...(stop !== ask.stopLoss && {
         note: `The stop is at ${priceWords(stop)}: the session's loss limit per trade (${rules.stopLossPercent}% of margin)${ask.stopLoss !== undefined ? ', tighter than the one asked for' : ''}.`,
       }),
@@ -1487,6 +1483,11 @@ export class TradingSessionsService {
     if (isLong ? stop >= price : stop <= price)
       throw new ToolInputError(
         `That stop is past the price (${priceWords(price)}): close the position instead.`,
+      );
+    const now = Number(trade.stopLoss);
+    if (isLong ? stop < now : stop > now)
+      throw new ToolInputError(
+        `Stops only move tighter: this one is at ${priceWords(now)} already.`,
       );
     if (
       change.takeProfit !== undefined &&
@@ -2206,10 +2207,17 @@ export class TradingSessionsService {
       const size = Number(t.size);
       const entry = Number(t.entryPrice);
       const result = pnl(isLong, size, entry, price);
-      const risked = Math.abs(pnl(isLong, size, entry, Number(t.stopLoss)));
+      // What it risked at the start (its stop trails once it's up that much).
+      const risked = t.trailGap
+        ? Number(t.trailGap) * size
+        : Math.abs(pnl(isLong, size, entry, Number(t.stopLoss)));
       if (!risked) continue;
       const what = `${t.side} ${t.market} ${t.leverage}x`;
-      if (result <= -risked / 2 && !t.alerts.includes('halfway')) {
+      if (
+        result <= -risked / 2 &&
+        !locked(t) &&
+        !t.alerts.includes('halfway')
+      ) {
         await this.prisma.sessionTrade.update({
           where: { id: t.id },
           data: { alerts: { push: 'halfway' } },
@@ -2225,7 +2233,9 @@ export class TradingSessionsService {
         });
         await this.queueWake(
           session,
-          `**Position check** · The ${what} is ${signed(result)}, as much as its stop risks. ${await this.tags(session, 'risk', 'trader')}: move the stop to break even, take it, or let it run?`,
+          t.trailGap
+            ? `**Position check** · The ${what} is ${signed(result)}, as much as its stop risked: its stop now trails the price from break-even and only moves up. ${await this.tags(session, 'risk', 'trader')}: let it run. Close it only if the reason you're in it is gone.`
+            : `**Position check** · The ${what} is ${signed(result)}, as much as its stop risks. ${await this.tags(session, 'risk', 'trader')}: move the stop to break even, take it, or let it run?`,
         );
       }
     }
@@ -2367,6 +2377,44 @@ export class TradingSessionsService {
     }
   }
 
+  /**
+   * Trailing stops, every check: a trade up as much as it risked gets its
+   * stop moved to follow the price (live: on Hyperliquid too). Trades
+   * opened before trailing stops (no gap) keep theirs.
+   */
+  private async trail(session: TradingSession, mids: Map<string, number>) {
+    for (const t of await this.openTrades(session.id)) {
+      const price = mids.get(t.market);
+      if (price === undefined || !t.trailGap) continue;
+      const next = trailedStop(
+        t.side === 'long',
+        Number(t.entryPrice),
+        Number(t.trailGap),
+        Number(t.stopLoss),
+        price,
+      );
+      if (next === null) continue;
+      if (session.mode === 'live') {
+        try {
+          const market = await this.hyperliquid.market(t.market);
+          await this.hyperliquid.setTpsl(session.userId, null, {
+            market: t.market,
+            stopLoss: priceText(next, market.szDecimals),
+          });
+        } catch (error) {
+          this.logger.warn(
+            `Session ${session.id}: ${t.market} stop not trailed: ${String(error)}`,
+          );
+          continue;
+        }
+      }
+      await this.prisma.sessionTrade.updateMany({
+        where: { id: t.id, status: 'open' },
+        data: { stopLoss: String(next) },
+      });
+    }
+  }
+
   /** Paper positions whose stop or take profit the price has reached. */
   private async paperExits(session: TradingSession, mids: Map<string, number>) {
     for (const trade of await this.openTrades(session.id)) {
@@ -2383,7 +2431,11 @@ export class TradingSessionsService {
         session,
         trade,
         paperFill(price, !isLong),
-        exit.why === 'stop loss' ? 'stop_loss' : 'take_profit',
+        exit.why !== 'stop loss'
+          ? 'take_profit'
+          : locked(trade)
+            ? 'trailing_stop'
+            : 'stop_loss',
       );
     }
   }
@@ -2439,6 +2491,17 @@ export class TradingSessionsService {
       );
       return;
     }
+    if (closedBy === 'trailing_stop') {
+      await this.announce(
+        session,
+        `The trailing stop closed the ${trade.side} ${trade.market} at ${priceWords(exit)}: ${signed(result)}.`,
+      );
+      await this.queueWake(
+        session,
+        `**Trailing stop hit** · ${trade.side} ${trade.market} closed at ${priceWords(exit)}, ${signed(result)}: the move ran until the price turned. ${await this.tags(session, 'trader', 'risk')}: anything to take next?`,
+      );
+      return;
+    }
     const stopped = closedBy !== 'take_profit';
     await this.announce(
       session,
@@ -2464,6 +2527,7 @@ export class TradingSessionsService {
       const done = await this.settleLive(session, trade, 'closed');
       if (
         done.closedBy === 'stop_loss' ||
+        done.closedBy === 'trailing_stop' ||
         done.closedBy === 'take_profit' ||
         done.closedBy === 'liquidated'
       )
@@ -2505,12 +2569,14 @@ export class TradingSessionsService {
       ) -
       Number(trade.feesUsd) * 2;
     const result = num(position?.pnlUsd) ?? estimate;
-    const by =
+    const watched =
       position?.closedBy === 'stop_loss' ||
       position?.closedBy === 'take_profit' ||
       position?.closedBy === 'liquidated'
         ? position.closedBy
         : closedBy;
+    const by =
+      watched === 'stop_loss' && locked(trade) ? 'trailing_stop' : watched;
     return this.prisma.sessionTrade.update({
       where: { id: trade.id },
       data: {
@@ -2868,4 +2934,14 @@ export class TradingSessionsService {
       })),
     };
   }
+}
+
+/** Has a trade's stop trailed past its entry, locking in a profit? */
+function locked(
+  t: Pick<SessionTrade, 'side' | 'entryPrice' | 'stopLoss' | 'trailGap'>,
+) {
+  if (!t.trailGap) return false;
+  const stop = Number(t.stopLoss);
+  const entry = Number(t.entryPrice);
+  return t.side === 'long' ? stop >= entry : stop <= entry;
 }

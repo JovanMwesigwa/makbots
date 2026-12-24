@@ -696,6 +696,104 @@ describe('Trading sessions (e2e)', () => {
       .expect(404);
   });
 
+  it('lets a winner run: no fixed target, its stop trails the price once it is up its risk, never back', async () => {
+    const me = await account('trail');
+    answers = [
+      'BTC is breaking out: long, stop $99,000. @tiko',
+      {
+        toolCalls: [
+          {
+            id: 'open',
+            name: 'session_open_position',
+            input: {
+              market: 'BTC',
+              side: 'long',
+              marginUsd: 100,
+              leverage: 5,
+              stopLoss: 99_000,
+              reason: 'Breakout.',
+            },
+          },
+        ],
+      },
+      'Long BTC.',
+    ];
+    const id = (
+      await me.start(
+        setup(me, {
+          roles: {
+            [me.byName.koko]: 'analyst',
+            [me.byName.tiko]: 'trader',
+          },
+        }),
+      )
+    ).body.id as string;
+    await settled();
+    const [opened] = await toolParts(
+      me.conversationId,
+      'session_open_position',
+    );
+    expect(opened.output).toMatchObject({
+      trailing: expect.stringContaining('the stop follows the price'),
+    });
+    const trade = async () =>
+      (await prisma.sessionTrade.findMany({ where: { sessionId: id } }))[0];
+    const first = await trade();
+    const entry = Number(first.entryPrice);
+    const gap = entry - 99_000;
+    expect(first.takeProfit).toBeNull();
+    expect(Number(first.trailGap)).toBeCloseTo(gap, 6);
+
+    // Up, but not yet as much as it risks: the stop stays.
+    move({ BTC: String(Math.round(entry + gap / 2)) });
+    await sessions.tick(id);
+    await settled();
+    expect(Number((await trade()).stopLoss)).toBe(99_000);
+
+    // Up its risk and more: the stop follows, past break-even, and the crew is told to let it run.
+    move({ BTC: '102000' });
+    await sessions.tick(id);
+    await settled();
+    expect(Number((await trade()).stopLoss)).toBeCloseTo(102_000 - gap, 6);
+    expect(
+      (await wakes(me.conversationId)).some((w) =>
+        w.includes('its stop now trails the price'),
+      ),
+    ).toBe(true);
+
+    // A dip that stays above the stop: it doesn't move back.
+    move({ BTC: '101500' });
+    await sessions.tick(id);
+    await settled();
+    expect(Number((await trade()).stopLoss)).toBeCloseTo(102_000 - gap, 6);
+
+    // Nor can an agent loosen it.
+    await expect(
+      sessions.protect(
+        await prisma.tradingSession.findUniqueOrThrow({ where: { id } }),
+        'BTC',
+        { stopLoss: 99_500 },
+      ),
+    ).rejects.toThrow(/only move tighter/);
+
+    // The price turns through it: closed in profit, by the trailing stop.
+    move({ BTC: String(Math.round(102_000 - gap - 100)) });
+    await sessions.tick(id);
+    await settled();
+    const closed = await trade();
+    expect(closed).toMatchObject({
+      status: 'closed',
+      closedBy: 'trailing_stop',
+    });
+    expect(Number(closed.pnlUsd)).toBeGreaterThan(0);
+    expect(
+      (await wakes(me.conversationId)).some((w) =>
+        w.startsWith('**Trailing stop hit** · long BTC closed at'),
+      ),
+    ).toBe(true);
+    await me.stop(id);
+  });
+
   it("wakes whoever's job it is: a watch reached, a review left waiting, a quiet spell", async () => {
     const me = await account('wakes');
     answers = [

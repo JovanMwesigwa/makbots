@@ -946,13 +946,15 @@ model SessionTrade {
   marginUsd   String    @map("margin_usd")
   stopLoss    String    @map("stop_loss")
   takeProfit  String?   @map("take_profit")
+  /// How far its first stop sat from the entry: the gap its stop trails at once it's up that much.
+  trailGap    String?   @map("trail_gap")
   feesUsd     String    @default("0") @map("fees_usd")
   /// Why the agent opened it, in its words.
   reason      String?
   exitPrice   String?   @map("exit_price")
   /// After fees (and funding, live).
   pnlUsd      String?   @map("pnl_usd")
-  /// stop_loss | take_profit | agent | session_end | liquidated | closed
+  /// stop_loss | trailing_stop | take_profit | agent | session_end | liquidated | closed
   closedBy    String?   @map("closed_by")
   closeReason String?   @map("close_reason")
   /// Live: the position makbots watches on the account (PerpsPosition).

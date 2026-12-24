@@ -122,6 +122,7 @@ const ENDED: Record<NonNullable<TradingSession["endReason"]>, string> = {
 const CLOSED_BY: Record<string, string> = {
   agent: "Closed by the team",
   stop_loss: "Stop loss",
+  trailing_stop: "Trailing stop",
   take_profit: "Take profit",
   session_end: "Session end",
   liquidation: "Liquidated",

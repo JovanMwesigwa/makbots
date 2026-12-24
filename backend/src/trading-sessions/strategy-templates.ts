@@ -63,7 +63,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
         'Every round, rank the markets by their 1h change. Bring the trader the two strongest that sit above their 1h 20-candle average (long) and the two weakest below it (short). Say which open legs fell out of the top or bottom two.',
       risk: 'Approve longs above the 1h 20-candle average and shorts below it, equal margin each. Keep stops within 4% of entry. Close a leg once it crosses back through that average.',
       trader:
-        "Hold up to two longs and two shorts from the analyst's ranking. Every round, close legs that left the top or bottom two and open the new ones. Take profit at twice the risk; don't wait for a perfect entry.",
+        "Hold up to two longs and two shorts from the analyst's ranking. Every round, close legs that left the top or bottom two and open the new ones. Let the trailing stop run the winners; don't wait for a perfect entry.",
     },
   },
   {
@@ -87,7 +87,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
         'say which ones move sideways on the 15m chart, with a clear high and low over the last 20 candles',
       ),
       analyst:
-        "On the 15m chart, find markets moving sideways. Near the 20-candle low, bring a long; near the high, a short. Stop just past the range, target the other side. Use session_scan's Range bottom and Range top setups. Set watches at the edges.",
+        "On the 15m chart, find markets moving sideways. Near the 20-candle low, bring a long; near the high, a short. Stop just past the range; close near the other side unless it breaks out. Use session_scan's Range bottom and Range top setups. Set watches at the edges.",
       risk: 'Approve range trades only while the 1h trend is flat or agrees. Stop just outside the range, at most 3% from entry. Reject a trade in the middle of the range.',
       trader:
         "Take the range trades the analyst brings. Close at the other side of the range, at the stop, or after an hour if it hasn't moved your way, and take the next one. Small and quick.",
@@ -116,7 +116,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
         "Trade with each mover's direction on the 15m and 1h charts: long pullbacks to the 15m 20-candle average in a rising market, short rallies to it in a falling one. Bring the best one or two each round.",
       risk: 'Approve only trades with the 1h direction of the move. Stop within 4% of entry. Reject a market trading less than its peers, or a third position on the same side.',
       trader:
-        "Take the analyst's pullback trades. Take half at 1.5 times the risk and move the stop to break-even. Close anything that's been flat for two hours and move to the next mover.",
+        "Take the analyst's pullback trades. Leave the winners to the trailing stop: no early profit-taking. Close a trade only once its 1h trend turns against it.",
     },
   },
   {
@@ -139,10 +139,10 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
       scout:
         "Every round, run session_scout and add the hottest liquid movers we don't have (session_add_market): big 24h moves, crowded funding. Drop anything gone quiet. Tell the analyst which ones are running.",
       analyst:
-        'Hunt breakouts and breakdowns on the 5m and 15m charts in the fastest markets: a close past the 20-candle high or low, in the direction of the 1h move. Bring the trader the strongest one or two, with a tight stop and a target of three times the risk.',
+        'Hunt breakouts and breakdowns on the 5m and 15m charts in the fastest markets: a close past the 20-candle high or low, in the direction of the 1h move. Bring the trader the strongest one or two, with a tight stop: the trailing stop takes the profit.',
       risk: 'This crew plays for big wins: approve fast breakouts at full size and 10x. Only reject a trade with no stop, against the 1h move, or in a market too thin to get out of. Every stop within 5% of entry.',
       trader:
-        'Go in at full size the moment the analyst brings a breakout. When a trade is up twice its risk, move the stop to break-even and let it run, adding to it once if it keeps going. Cut losers at the stop without hesitation and take the next one.',
+        'Go in at full size the moment the analyst brings a breakout. Let winners run on the trailing stop, adding to one once if it keeps going. Cut losers at the stop without hesitation and take the next one.',
     },
   },
   {
@@ -247,10 +247,10 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
         'say which ones are trending and which are quiet, and whether US markets are open for xyz:NVDA',
       ),
       analyst:
-        'BTC and ETH: trade with the 4h trend, entering on pullbacks. DOGE and NEAR: longs only while BTC trends up. xyz:SILVER: moves with metals, not crypto. xyz:NVDA: only during US market hours. Target twice the risk.',
+        'BTC and ETH: trade with the 4h trend, entering on pullbacks. DOGE and NEAR: longs only while BTC trends up. xyz:SILVER: moves with metals, not crypto. xyz:NVDA: only during US market hours. Let winners run on the trailing stop.',
       risk: 'Never two positions that are the same bet (DOGE and NEAR long, or BTC and ETH long): pair a crypto trade with silver or Nvidia. Each trade must be worth $10 or more (margin times leverage).',
       trader:
-        'At most two positions, $5 margin at 3x each. Move the stop to break-even once a trade is up 5%. Avoid holding xyz:NVDA through earnings.',
+        'At most two positions, $5 margin at 3x each. Let the trailing stop handle the winners. Avoid holding xyz:NVDA through earnings.',
     },
   },
   {
@@ -258,7 +258,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     name: 'Boomer',
     style: 'Steady',
     summary:
-      'Simple, calculated moves: buys Bitcoin and Ethereum on pullbacks in an uptrend, at 2x, with the stop and target set before going in. Slow and steady.',
+      'Simple, calculated moves: buys Bitcoin and Ethereum on pullbacks in an uptrend, at 2x, with the stop set before going in and winners left to run. Slow and steady.',
     budgetUsd: 50,
     minutes: 24 * HOUR,
     rules: {
@@ -272,10 +272,10 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     briefs: {
       scout: keepTo("say whether each one's 4h trend is up, flat or down"),
       analyst:
-        'Long only. When the 4h trend is up and the price pulls back to its 4h 20-candle average, bring the trader a long: stop under the last swing low, target twice the risk. Show the numbers. Nothing when the 4h trend is down.',
-      risk: 'Approve only longs with the 4h trend, a stop set before entry and a target of at least twice the risk. No more than half the budget in one trade. Reject anything rushed.',
+        'Long only. When the 4h trend is up and the price pulls back to its 4h 20-candle average, bring the trader a long: stop under the last swing low, with room to run at least twice the risk. Show the numbers. Nothing when the 4h trend is down.',
+      risk: 'Approve only longs with the 4h trend, a stop set before entry and room to run at least twice the risk. No more than half the budget in one trade. Reject anything rushed.',
       trader:
-        "Buy the pullbacks the analyst brings at the planned stop and target, and leave them alone: don't move the stop except to break-even once a trade is up its risk. When the 4h trend turns down, close and wait.",
+        'Buy the pullbacks the analyst brings at the planned stop and leave them alone: the trailing stop takes over once a trade is up its risk. When the 4h trend turns down, close and wait.',
     },
   },
   {
@@ -405,10 +405,10 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
         'say which markets are in a tight 4h range, with ATR low against their price',
       ),
       analyst:
-        "On the 4h chart, find a market in a tight range (low ATR percent). Set a watch just past the range's high and low. When one breaks in the direction of the 1d trend, bring the trader: stop on the other side of the range, target twice the risk.",
-      risk: 'Approve breakouts only in the direction of the 1d trend. Reject one that comes back inside the range before it opens. Target at least twice the risk.',
+        "On the 4h chart, find a market in a tight range (low ATR percent). Set a watch just past the range's high and low. When one breaks in the direction of the 1d trend, bring the trader: stop on the other side of the range.",
+      risk: 'Approve breakouts only in the direction of the 1d trend. Reject one that comes back inside the range before it opens, or with no room to run twice the risk.',
       trader:
-        'Take breakouts the analyst brings with the stop at the other side of the range. Take half at twice the risk and move the stop to break-even; close if price falls back inside the range.',
+        'Take breakouts the analyst brings with the stop at the other side of the range. Let them run on the trailing stop; close if price falls back inside the range.',
     },
   },
 ];
