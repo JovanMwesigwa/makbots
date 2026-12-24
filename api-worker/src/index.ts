@@ -41,6 +41,7 @@ const SETTINGS = [
   "LINEAR_CLIENT_ID",
   "LINEAR_CLIENT_SECRET",
   "LINEAR_REDIRECT_URI",
+  "CHAT_KEEP_DAYS",
 ] as const
 
 /** The secrets aren't in the generated Env (wrangler types sees only vars): read by name. */

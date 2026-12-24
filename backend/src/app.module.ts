@@ -31,6 +31,7 @@ import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { OrganisationsModule } from './organisations/organisations.module.js';
 import { TimersModule } from './timers/timers.module.js';
+import { CleanupModule } from './cleanup/cleanup.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { PlaybooksModule } from './playbooks/playbooks.module.js';
 import { SchedulesModule } from './schedules/schedules.module.js';
@@ -59,6 +60,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     PrismaModule,
     TimersModule,
+    CleanupModule,
     SecretsModule,
     // Global guard: every route needs a bearer token unless it's @Public().
     // Must come before AuthorizationModule, whose guard reads the user it sets.
