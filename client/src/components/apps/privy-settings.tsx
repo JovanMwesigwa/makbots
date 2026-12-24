@@ -25,7 +25,18 @@ const PRIVY_FEE_SPONSORSHIP = `${PRIVY_DASHBOARD}/apps?page=fee-sponsorship`
  * secret, checked by Privy, kept encrypted. Saved, it goes back to the chat
  * that asked for the wallet, if one did.
  */
-export function PrivyKeysForm({ onCancel, onConnected }: { onCancel?: () => void; onConnected?: () => void }) {
+export function PrivyKeysForm({
+  onCancel,
+  onConnected,
+  autoPlayVideo,
+  onVideoAutoPlayed,
+}: {
+  onCancel?: () => void
+  onConnected?: () => void
+  /** Plays the walkthrough large as soon as the form shows (setup). */
+  autoPlayVideo?: boolean
+  onVideoAutoPlayed?: () => void
+}) {
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const router = useRouter()
@@ -81,7 +92,7 @@ export function PrivyKeysForm({ onCancel, onConnected }: { onCancel?: () => void
           </Button>
         </div>
         {/* The steps as a video, beside them. */}
-        <TutorialVideo id={PRIVY_VIDEO} title="How to set up Privy" />
+        <TutorialVideo id={PRIVY_VIDEO} title="How to set up Privy" autoOpen={autoPlayVideo} onAutoOpen={onVideoAutoPlayed} />
       </div>
 
       <Field>

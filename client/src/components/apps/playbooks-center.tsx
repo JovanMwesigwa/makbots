@@ -33,6 +33,7 @@ import {
   StatusBadge,
   SelectField,
   MODES,
+  modeOptions,
   Segmented,
   SettingRow,
   SettingRows,
@@ -68,7 +69,7 @@ import { cn } from "@/lib/utils"
 import { useTRPC } from "@/trpc/client"
 
 const CATEGORIES = [
-  { id: "all", label: "All" },
+  // Strategies first, and open to start with: the easiest way into trading.
   { id: "strategies", label: "Strategies" },
   { id: "trade", label: "Trade" },
   { id: "invest", label: "Invest" },
@@ -110,7 +111,7 @@ export function PlaybooksCenter({ query }: { query: string }) {
   const organisationId = organisation.id
   const catalog = useQuery(trpc.playbooks.catalog.queryOptions({ organisationId }))
   const list = useQuery(trpc.playbooks.list.queryOptions({ organisationId }))
-  const [category, setCategory] = React.useState<Category>("all")
+  const [category, setCategory] = React.useState<Category>("strategies")
   const [opened, setOpened] = React.useState<PlaybookInfo | null>(null)
   /** The builder: open for a new playbook, or one of the user's own to change. */
   const [building, setBuilding] = React.useState<PlaybookInfo | "new" | null>(null)
@@ -124,7 +125,7 @@ export function PlaybooksCenter({ query }: { query: string }) {
   const hasOwn = all.some((p) => p.custom)
   const shown = all.filter(
     (p) =>
-      (category === "all" || (category === "yours" ? !!p.custom : p.category === category)) &&
+      (category === "yours" ? !!p.custom : p.category === category) &&
       (!q || `${p.name} ${p.summary}`.toLowerCase().includes(q)),
   )
   const running = list.data ?? []
@@ -640,7 +641,7 @@ export function StartDialog({
                   <Segmented
                     label="How it acts"
                     value={mode}
-                    options={playbook.modes.map((m) => ({ value: m, label: MODES[m].label, icon: MODES[m].icon }))}
+                    options={modeOptions(playbook.modes)}
                     onChange={setMode}
                   />
                 </SettingRow>

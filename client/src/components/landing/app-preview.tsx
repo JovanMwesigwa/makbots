@@ -262,7 +262,7 @@ const CHATS: Chat[] = [
   },
   {
     id: "team",
-    name: "Team talk",
+    name: "Team Trading",
     role: "Mak, Koko, Boki +1 more",
     time: "",
     members: ["mak", "koko", "boki", "tiko"],

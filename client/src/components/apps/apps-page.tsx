@@ -14,6 +14,7 @@ import {
   dappsFirst,
   LIVE_APPS,
   connectionOf,
+  listed,
   type AppCategory,
   type AppInfo,
 } from "@/components/apps/apps-catalog"
@@ -95,6 +96,7 @@ export function AppsPage() {
   const shown = dappsFirst(
     APPS.filter(
       (app) =>
+        listed(app) &&
         category !== "playbooks" &&
         (category === "all" ||
           app.category === category ||

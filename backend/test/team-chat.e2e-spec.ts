@@ -124,7 +124,7 @@ describe('Team chat (e2e)', () => {
     } = await http().get(list).auth(me.token, auth).expect(200);
     const base = `${list}/${chat.id}`;
     expect(chat).toMatchObject({
-      name: 'Team talk',
+      name: 'Team Trading',
       leadId: mak.id,
       agentIds: [mak.id, koko.id, boki.id, tiko.id],
       unread: false,

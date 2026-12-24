@@ -840,7 +840,7 @@ model SlackChat {
 }
 
 /// A user's group chat with several of the organisation's agents: the
-/// first one ("Team talk", everyone in it) is made for them, and they can
+/// first one ("Team Trading", everyone in it) is made for them, and they can
 /// make more (one per trading desk, say). It runs on a conversation whose
 /// agent is the lead (the first member, in the agents' order): a message
 /// that names no one with @ goes to the lead; one that @names members is
@@ -850,7 +850,7 @@ model TeamChat {
   organisationId String   @map("organisation_id") @db.Uuid
   userId         String   @map("user_id") @db.Uuid
   conversationId String   @unique @map("conversation_id") @db.Uuid
-  name           String   @default("Team talk")
+  name           String   @default("Team Trading")
   /// The member agents' ids (at least one).
   agentIds       String[] @map("agent_ids") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

@@ -204,6 +204,7 @@ export function ChatView({
   groupCommands,
   follow,
   footer,
+  emptyExtra,
   placeholder,
   onWriting,
 }: {
@@ -236,6 +237,8 @@ export function ChatView({
   follow?: boolean;
   /** Under the thread while no reply is being written (a trading session at work). */
   footer?: React.ReactNode;
+  /** Under an empty chat's greeting (a team chat's strategies to start from). */
+  emptyExtra?: React.ReactNode;
   /** The composer's hint while it's free to type in (e.g. how to steer a trading session). */
   placeholder?: string;
   /** Who is writing a reply now (by name, and which reply), or null: for the trading session's live view. */
@@ -303,6 +306,7 @@ export function ChatView({
             <TeamEmptyState
               members={group.members}
               lead={agentName}
+              extra={emptyExtra}
             />
           ) : (
             <AgentEmptyState
@@ -544,17 +548,19 @@ function AgentEmptyState({
   );
 }
 
-/** An empty team chat: its first members, and how to talk to one of them. */
+/** An empty team chat: its first members, how to talk to one of them, and what else to start with (`extra`). */
 function TeamEmptyState({
   members,
   lead,
+  extra,
 }: {
   members: Agent[];
   lead: string;
+  extra?: React.ReactNode;
 }) {
   const pop = useAnimation("pop");
   return (
-    <Empty className="flex-1 pb-44">
+    <Empty className="min-h-0 flex-1 justify-center-safe overflow-y-auto pb-44 [scrollbar-width:thin]">
       <EmptyHeader {...pop}>
         <EmptyMedia className="relative mb-3">
           <AgentAvatarStack agents={members} className="size-24" />
@@ -569,6 +575,7 @@ function TeamEmptyState({
           goes to {displayName(lead)}.
         </EmptyDescription>
       </EmptyHeader>
+      {extra}
     </Empty>
   );
 }

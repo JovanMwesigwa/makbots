@@ -101,6 +101,9 @@ const layoutStorage = {
 const same = (a: ConversationRun | undefined, b: ConversationRun) =>
   !!a && (Object.keys(b) as (keyof ConversationRun)[]).every((k) => a[k] === b[k])
 
+/** How many strategies were asked for on this page: each request's number. */
+let strategyRequests = 0
+
 export const useSessionStore = create<SessionState>()(
   persist(
     (set) => ({
@@ -124,8 +127,9 @@ export const useSessionStore = create<SessionState>()(
       setLiveView: (teamChatId, view) =>
         set((state) => ({ liveViews: { ...state.liveViews, [teamChatId]: { ...state.liveViews[teamChatId], ...view } } })),
       strategyRequest: null,
-      requestStrategy: (request) =>
-        set((state) => ({ strategyRequest: request && { ...request, n: (state.strategyRequest?.n ?? 0) + 1 } })),
+      // Each request numbered for good (not from the last one: that's cleared once taken, and a
+      // number used again would look already taken, so a second pick would be ignored).
+      requestStrategy: (request) => set({ strategyRequest: request && { ...request, n: ++strategyRequests } }),
       openChats: {},
       setOpenChat: (pane, conversationId) =>
         set((state) => {

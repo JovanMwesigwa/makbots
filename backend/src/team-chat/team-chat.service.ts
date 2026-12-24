@@ -71,7 +71,7 @@ export class TeamChatService {
           where: { userId: user.id, organisationId },
         });
         if (!made)
-          await this.make(tx, user.id, organisationId, 'Team talk', agents);
+          await this.make(tx, user.id, organisationId, 'Team Trading', agents);
         await tx.membership.updateMany({
           where: { userId: user.id, organisationId },
           data: { teamChatMade: true },

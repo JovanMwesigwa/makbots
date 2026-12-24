@@ -9,7 +9,7 @@ import { CheckIcon, ChevronLeftIcon, CopyIcon, PlusIcon, SearchIcon, ShieldCheck
 import { PermissionsCard, useGrants, type IntegrationKey } from "@/components/apps/agent-access"
 import { AltanaSettingsPanel } from "@/components/apps/altana-settings"
 import { PrivyKeysForm, PrivyWalletPanel } from "@/components/apps/privy-settings"
-import { APPS, AppIcon, CATEGORIES, LIVE_APPS, PROVIDER_NAMES, connectionOf, walletBrand } from "@/components/apps/apps-catalog"
+import { ALTANA_ON, ALTANA_ONLY_CHAINS, APPS, AppIcon, CATEGORIES, LIVE_APPS, PROVIDER_NAMES, connectionOf, walletBrand } from "@/components/apps/apps-catalog"
 import { ChainLogo } from "@/components/apps/crypto-logos"
 import { leaveFor, useConnectApp } from "@/components/apps/use-connect-app"
 import { OrdersCenter } from "@/components/apps/orders-center"
@@ -413,7 +413,7 @@ function GrantAccess({
 function Networks({ appKey }: { appKey: string }) {
   const trpc = useTRPC()
   const apps = useQuery({ ...trpc.integrations.apps.queryOptions(), staleTime: Infinity })
-  const chains = apps.data?.find((a) => a.key === appKey)?.chains
+  const chains = apps.data?.find((a) => a.key === appKey)?.chains?.filter((c) => ALTANA_ON || !ALTANA_ONLY_CHAINS.has(c.key))
   if (!chains?.length) return null
   const sorted = [...chains].sort((a, b) => Number(b.mainnet) - Number(a.mainnet))
   return (
@@ -444,7 +444,7 @@ function WalletsUsed({ app, connections }: { app: { name: string; wallets?: stri
         {app.name} works from whichever of these wallets is on the network: nothing else to set up.
       </p>
       <ul className="flex flex-col">
-        {(app.wallets ?? []).map((key) => {
+        {(app.wallets ?? []).filter((key) => ALTANA_ON || key !== "altana").map((key) => {
           const brand = walletBrand(key)
           const live = LIVE_APPS[key]
           const connected = live && connections?.some((c) => c.provider === live.provider)

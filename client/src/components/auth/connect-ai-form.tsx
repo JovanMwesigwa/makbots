@@ -9,16 +9,21 @@ import { ModelPicker, splitModelValue } from "@/components/settings/model-picker
 import { ProviderIcon } from "@/components/settings/provider-icon"
 import { useProviderModels } from "@/components/settings/use-provider-models"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
+import { toast } from "@/components/ui/toast"
 import { errorInfo } from "@/lib/api/errors"
 import type { AiProviderInfo } from "@/lib/api/types"
 import { useTRPC } from "@/trpc/client"
 
 const shortName = (name: string) => name.replace(/ \(.*\)$/, "")
+
+/** Gemini first: its free tier is the easiest way to start. */
+const RECOMMENDED: AiProviderInfo["provider"] = "GOOGLE"
 
 /*
  * Setup's first two steps (see SetupFlow): connect model providers, as many
@@ -32,10 +37,14 @@ const shortName = (name: string) => name.replace(/ \(.*\)$/, "")
 export function ProvidersStep({ onContinue }: { onContinue: () => void }) {
   const trpc = useTRPC()
   const { settings } = useWorkspace()
-  const { data: providers } = useSuspenseQuery(trpc.ai.providers.queryOptions())
+  const { data: list } = useSuspenseQuery(trpc.ai.providers.queryOptions())
+  const providers = React.useMemo(
+    () => [...list].sort((a, b) => Number(b.provider === RECOMMENDED) - Number(a.provider === RECOMMENDED)),
+    [list],
+  )
   const [query, setQuery] = React.useState("")
-  // One row open at a time; the first provider starts open, ready for its key.
-  const [open, setOpen] = React.useState<string[]>([providers[0]?.provider ?? ""])
+  // One row open at a time; the first (Gemini) starts open, ready for its key.
+  const [open, setOpen] = React.useState<string[]>([RECOMMENDED])
 
   const connected = settings.providers.filter((p) => p.keyConfigured)
   const keyHint = (provider: string) => settings.providers.find((p) => p.provider === provider && p.keyConfigured)?.keyHint
@@ -110,6 +119,11 @@ function ProviderRow({
           queryClient.invalidateQueries(trpc.workspace.get.queryFilter()),
           queryClient.invalidateQueries(trpc.settings.models.queryFilter()),
         ])
+        toast.add({
+          title: `${shortName(info.name)} connected`,
+          description: connected ? "Your new key is saved." : "Your agents can run on it now.",
+          type: "success",
+        })
         setKey("")
         setTouched(false)
         onSaved()
@@ -140,7 +154,12 @@ function ProviderRow({
       <AccordionTrigger className="items-center gap-3.5 rounded-lg px-2 py-3.5 hover:bg-secondary/60 hover:no-underline">
         <ProviderIcon provider={info.provider} className="size-9" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate t-body-strong text-g-1">{info.name}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate t-body-strong text-g-1">{info.name}</span>
+            {info.provider === RECOMMENDED && (
+              <Badge className="bg-primary/10 font-medium text-primary">Recommended for free tier</Badge>
+            )}
+          </span>
           <span className="truncate t-meta font-normal text-g-3">{info.description}</span>
         </span>
         {connected && (

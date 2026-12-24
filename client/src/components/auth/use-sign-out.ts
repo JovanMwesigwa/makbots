@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
+import { forgetAnalytics } from "@/lib/analytics"
 import { clearLocal } from "@/lib/local-cache"
 import { useTRPC } from "@/trpc/client"
 
@@ -17,6 +18,7 @@ export function useSignOut(to = "/signin") {
     trpc.auth.logout.mutationOptions({
       onSettled: async () => {
         queryClient.clear()
+        forgetAnalytics()
         await clearLocal()
         // A full page load: nothing of the signed-in app stays in the router's cache.
         window.location.replace(to)

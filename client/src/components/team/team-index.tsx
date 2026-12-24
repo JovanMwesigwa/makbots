@@ -8,6 +8,9 @@ import { useWorkspace } from "@/components/agents/use-workspace"
 import { CreateGroupButton } from "@/components/team/create-group-button"
 import { useTeamChats } from "@/components/team/use-team-chat"
 
+/** Ask, on /team or a group's page, to open the new-trade form beside the chat (once; see TeamChat). */
+export const START_TRADE = "trade=new"
+
 /** /team: on to the first group chat (made the first time), or why there's none. */
 export function TeamIndex() {
   const router = useRouter()
@@ -15,7 +18,8 @@ export function TeamIndex() {
   const { chats, query } = useTeamChats()
   const first = chats[0]?.id
   React.useEffect(() => {
-    if (first) router.replace(`/team/${first}`)
+    // What was asked (?trade=new) goes along.
+    if (first) router.replace(`/team/${first}${window.location.search}`)
   }, [first, router])
   if (query.isPending || first) return <ConversationSkeleton />
   // They deleted every group.

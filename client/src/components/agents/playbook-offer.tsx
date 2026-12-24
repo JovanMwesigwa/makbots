@@ -7,7 +7,7 @@ import { BookOpenIcon, CandlestickChartIcon, CheckIcon, PencilIcon, RepeatIcon }
 import { useChatSender } from "@/components/agents/chat-sender"
 import { PanelLink } from "@/components/agents/market-cards"
 import { useWorkspace } from "@/components/agents/use-workspace"
-import { MODES, Segmented, VENUE_WORDS } from "@/components/apps/playbook-controls"
+import { MODES, Segmented, VENUE_WORDS, modeOptions } from "@/components/apps/playbook-controls"
 import { StartDialog, type Values } from "@/components/apps/playbooks-center"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
@@ -120,7 +120,7 @@ export function PlaybookOfferCard({ offer }: { offer: PlaybookOffer }) {
               <Segmented
                 label="How it acts"
                 value={mode}
-                options={offer.modes.map((m) => ({ value: m, label: MODES[m].label, icon: MODES[m].icon }))}
+                options={modeOptions(offer.modes)}
                 onChange={setMode}
               />
               <span className={cn("t-meta", mode === "live" ? "text-g-1" : "text-g-3")}>{MODES[mode].hint}</span>

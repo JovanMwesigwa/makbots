@@ -1091,7 +1091,8 @@ export function Choice<T extends string>({
 }: {
   label: string
   value: T | ""
-  options: { value: T; label: React.ReactNode; tone?: "long" | "short" }[]
+  /** `disabled`: shown, but can't be picked (`why` says so on hover). */
+  options: { value: T; label: React.ReactNode; tone?: "long" | "short"; disabled?: boolean; why?: string }[]
   onChange: (value: T) => void
   /** Beside the label: e.g. a hover explanation. */
   hint?: React.ReactNode
@@ -1111,9 +1112,11 @@ export function Choice<T extends string>({
               type="button"
               role="radio"
               aria-checked={on}
+              disabled={o.disabled}
+              title={o.disabled ? o.why : undefined}
               onClick={() => onChange(o.value)}
               className={cn(
-                "flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 truncate rounded-[calc(var(--g-r-lg)-2px)] px-2 t-label text-g-3 outline-hidden transition-[background-color,color,box-shadow] duration-150 hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50",
+                "flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 truncate rounded-[calc(var(--g-r-lg)-2px)] px-2 t-label text-g-3 outline-hidden transition-[background-color,color,box-shadow] duration-150 hover:text-g-1 focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-45 disabled:hover:text-g-3",
                 on && "bg-background text-g-1 shadow-(--g-sh-seg-thumb) dark:bg-foreground/[0.12]",
                 on && o.tone === "long" && "text-(--g-st-done-text)",
                 on && o.tone === "short" && "text-(--g-danger)",

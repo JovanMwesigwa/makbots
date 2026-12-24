@@ -15,6 +15,7 @@ import {
   PauseIcon,
   PlayIcon,
   PlusIcon,
+  SparklesIcon,
   SquareIcon,
   Trash2Icon,
   XIcon,
@@ -52,6 +53,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Slider } from "@/components/ui/slider"
 import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
+import { LIVE_TRADING_OFF, LIVE_TRADING_WHY } from "@/lib/early-access"
 import { displayName } from "@/lib/agents"
 import { errorInfo } from "@/lib/api/errors"
 import { dropDraft, hireHref, keepDraft, keptDraft } from "@/lib/hire-return"
@@ -159,7 +161,7 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
     setEditing(false)
   }
   const running = session && session.status !== "ended"
-  // A session just started: straight to the live view (the app sidebar folds away, the chat beside it), this panel closed.
+  // A session just started (or its settings saved): straight to the live view (the app sidebar folds away, the chat beside it), this panel closed.
   const setLiveView = useSessionStore((s) => s.setLiveView)
   const { setOpen: setSidebarOpen, isMobile } = useSidebar()
   const watchLive = () => {
@@ -278,7 +280,11 @@ export function TradingSessionPanel({ teamChatId, onClose }: { teamChatId: strin
             key={session.id}
             teamChatId={teamChatId}
             editing={session}
-            onStarted={() => setEditing(false)}
+            // Saved: back to the live view, as after starting one.
+            onStarted={() => {
+              setEditing(false)
+              watchLive()
+            }}
             onCancel={() => setEditing(false)}
           />
         ) : browsing === "list" ? (
@@ -691,6 +697,137 @@ function Action({
 const DANGER_OUTLINE =
   "border-destructive/50 text-destructive hover:border-destructive hover:bg-destructive/10 hover:text-destructive focus-visible:border-destructive focus-visible:ring-destructive/20 dark:border-destructive/50 dark:bg-transparent dark:hover:bg-destructive/15"
 
+/** Pausing, continuing and stopping a session: each puts what it became in the cache and says so. */
+function useSessionControls(teamChatId: string) {
+  const trpc = useTRPC()
+  const queryClient = useQueryClient()
+  const { organisation } = useWorkspace()
+  const put = (data: TradingSession) =>
+    queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
+  const stop = useMutation(
+    trpc.tradingSessions.stop.mutationOptions({
+      onSuccess: (data) => {
+        put(data)
+        toast.add({ title: "Session stopped", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't stop it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  // Paused: the crew waits and the clock stops; its positions keep their stops.
+  const pause = useMutation(
+    trpc.tradingSessions.pause.mutationOptions({
+      onSuccess: (data) => {
+        put(data)
+        toast.add({ title: "Session paused", description: "Open positions keep their stops. Continue when you're ready.", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't pause it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  const carryOn = useMutation(
+    trpc.tradingSessions.continue.mutationOptions({
+      onSuccess: (data) => {
+        put(data)
+        toast.add({ title: "Session continued", type: "success" })
+      },
+      onError: (error) => toast.add({ title: "Couldn't continue it", description: errorInfo(error).message, type: "error" }),
+    }),
+  )
+  return { stop, pause, carryOn, ids: (session: TradingSession) => ({ organisationId: organisation.id, id: session.id }) }
+}
+
+/** What stopping does, for the question before it. */
+function stopWords(session: TradingSession) {
+  const open = session.trades.filter((t) => t.status === "open").length
+  const positions = open === 1 ? "its open position" : `its ${open} open positions`
+  return open
+    ? `The team stops trading, and ${positions} ${open === 1 ? "is" : "are"} closed at the price now. You'll get its result.`
+    : "The team stops trading now. You'll get its result."
+}
+
+/**
+ * On the live view's top bar, beside "Hide the chat": pause or continue,
+ * and stop (it asks first), as two icons in one small box. Nothing while
+ * the session is over, waiting for USDC, or closing.
+ */
+export function LiveControls({ teamChatId, session }: { teamChatId: string; session: TradingSession }) {
+  const { stop, pause, carryOn, ids } = useSessionControls(teamChatId)
+  const [asking, setAsking] = React.useState(false)
+  const busy = stop.isPending || pause.isPending || carryOn.isPending
+  if (session.status !== "running" && session.status !== "paused") return null
+  const paused = session.status === "paused"
+  return (
+    <>
+      <div
+        role="group"
+        aria-label="Session controls"
+        className="flex shrink-0 items-center overflow-hidden rounded-lg border border-white/10 bg-white/[0.04]"
+      >
+        <LiveButton
+          label={paused ? "Continue" : "Pause"}
+          disabled={busy}
+          onClick={() => (paused ? carryOn.mutate(ids(session)) : pause.mutate(ids(session)))}
+        >
+          {pause.isPending || carryOn.isPending ? <Spinner /> : paused ? <PlayIcon className="fill-current" /> : <PauseIcon className="fill-current" />}
+        </LiveButton>
+        <span aria-hidden className="h-4 w-px bg-white/10" />
+        <LiveButton label="Stop" danger disabled={busy} onClick={() => setAsking(true)}>
+          <SquareIcon className="fill-current" />
+        </LiveButton>
+      </div>
+
+      <AlertDialog open={asking} onOpenChange={(open) => !open && !busy && setAsking(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop this session?</AlertDialogTitle>
+            <AlertDialogDescription>{stopWords(session)}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>Keep it running</AlertDialogCancel>
+            <AlertDialogAction
+              variant="outline"
+              className={DANGER_OUTLINE}
+              disabled={busy}
+              onClick={() => stop.mutate(ids(session), { onSuccess: () => setAsking(false) })}
+            >
+              {stop.isPending ? <Spinner data-icon="inline-start" /> : <SquareIcon data-icon="inline-start" />}
+              Stop session
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+/** One icon in LiveControls, named on hover. */
+function LiveButton({
+  label,
+  danger,
+  children,
+  ...props
+}: { label: string; danger?: boolean; children: React.ReactNode } & Omit<React.ComponentProps<"button">, "children">) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            className={cn(
+              "flex size-8 items-center justify-center text-white/70 outline-none transition-colors hover:bg-white/10 hover:text-white focus-visible:bg-white/10 disabled:opacity-50 [&_svg]:size-3.5",
+              danger && "hover:text-red-400",
+            )}
+            {...props}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 /**
  * In the header, as icons: stop the session (or start a new one once
  * it's over), save it as a strategy, delete it. Stop and delete ask first.
@@ -716,16 +853,7 @@ function SessionActions({
   const running = session.status !== "ended"
   const ids = { organisationId: organisation.id, id: session.id }
 
-  const stop = useMutation(
-    trpc.tradingSessions.stop.mutationOptions({
-      onSuccess: (data) => {
-        setAsking(null)
-        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
-        toast.add({ title: "Session stopped", type: "success" })
-      },
-      onError: (error) => toast.add({ title: "Couldn't stop it", description: errorInfo(error).message, type: "error" }),
-    }),
-  )
+  const { stop, pause, carryOn } = useSessionControls(teamChatId)
   const remove = useMutation(
     trpc.tradingSessions.remove.mutationOptions({
       onSuccess: async () => {
@@ -750,25 +878,6 @@ function SessionActions({
         toast.add({ title: "Session resumed", description: "The team picks up where it left off.", type: "success" })
       },
       onError: (error) => toast.add({ title: "Couldn't resume it", description: errorInfo(error).message, type: "error" }),
-    }),
-  )
-  // Paused: the crew waits and the clock stops; its positions keep their stops.
-  const pause = useMutation(
-    trpc.tradingSessions.pause.mutationOptions({
-      onSuccess: (data) => {
-        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
-        toast.add({ title: "Session paused", description: "Open positions keep their stops. Continue when you're ready.", type: "success" })
-      },
-      onError: (error) => toast.add({ title: "Couldn't pause it", description: errorInfo(error).message, type: "error" }),
-    }),
-  )
-  const carryOn = useMutation(
-    trpc.tradingSessions.continue.mutationOptions({
-      onSuccess: (data) => {
-        queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
-        toast.add({ title: "Session continued", type: "success" })
-      },
-      onError: (error) => toast.add({ title: "Couldn't continue it", description: errorInfo(error).message, type: "error" }),
     }),
   )
   const busy = stop.isPending || remove.isPending || resume.isPending || pause.isPending || carryOn.isPending
@@ -856,9 +965,7 @@ function SessionActions({
                         ? " It's stopped first."
                         : ""
                   } This can't be undone.`
-                : openCount
-                  ? `The team stops trading, and ${positions} ${openCount === 1 ? "is" : "are"} closed at the price now. You'll get its result.`
-                  : "The team stops trading now. You'll get its result."}
+                : stopWords(session)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -870,7 +977,12 @@ function SessionActions({
               onClick={() =>
                 asking === "delete"
                   ? remove.mutate(ids)
-                  : stop.mutate(ids, { onSuccess: () => asking === "replace" && onNew?.() })
+                  : stop.mutate(ids, {
+                      onSuccess: () => {
+                        setAsking(null)
+                        if (asking === "replace") onNew?.()
+                      },
+                    })
               }
             >
               {busy ? (
@@ -1130,9 +1242,19 @@ function StartForm({
     }),
   )
 
+  // Filled from a strategy: down to the start button, so it's in sight (the form is long).
+  const submitRow = React.useRef<HTMLDivElement>(null)
+  const [filled, setFilled] = React.useState(0)
+  React.useEffect(() => {
+    if (!filled) return
+    const frame = requestAnimationFrame(() => submitRow.current?.scrollIntoView({ behavior: "smooth", block: "end" }))
+    return () => cancelAnimationFrame(frame)
+  }, [filled])
+
   /** Fills the form with a strategy: its money, length, limits, and each role's words (roles stay as they are). */
   const startFrom = (strategy: TradingStrategy) => {
     setFrom(strategy.id)
+    setFilled((n) => n + 1)
     setD((now) => {
       const briefs: Record<string, string> = {}
       for (const a of members) {
@@ -1245,7 +1367,7 @@ function StartForm({
         </p>
       ) : (
         <>
-          <p className="py-4 t-side text-g-3">
+          <p className="py-4 text-xs text-g-3">
             Put up USDC and let your team trade Hyperliquid on its own. They find markets, plan trades and check each other
             in the chat, within limits you set.
           </p>
@@ -1267,7 +1389,8 @@ function StartForm({
               onChange={(mode) => set({ mode })}
               options={[
                 { value: "paper", label: "Paper" },
-                { value: "live", label: "Live" },
+                // Early access: paper only for now (live works underneath, just not offered).
+                { value: "live", label: "Live", disabled: LIVE_TRADING_OFF, why: LIVE_TRADING_WHY },
               ]}
             />
             {d.mode && (
@@ -1435,7 +1558,7 @@ function StartForm({
         </ul>
       </Section>
 
-      <div className="flex flex-col gap-2 border-t border-border py-4">
+      <div ref={submitRow} className="flex scroll-mb-4 flex-col gap-2 border-t border-border py-4">
         <div className="flex flex-wrap gap-2">
           {editing ? (
             <Button type="submit" disabled={missing.length > 0 || update.isPending}>
@@ -1484,7 +1607,8 @@ function StrategyPicker({
   )
   return (
     <div className="flex flex-col gap-1.5 pb-6">
-      <span className="flex items-center gap-1 t-caption text-g-4">
+      <span className="flex items-center gap-1.5 t-caption font-medium text-g-1">
+        <SparklesIcon className="size-3.5" aria-hidden />
         <span id="session-strategy">Start from a strategy</span>
         <Hint text="Fills in the form from a strategy in Playbooks: its money, length, markets, limits and what each role does. Change anything before you start." />
       </span>
@@ -1496,8 +1620,12 @@ function StrategyPicker({
           if (strategy) onChange(strategy)
         }}
       >
-        <SelectTrigger className="w-full" aria-labelledby="session-strategy">
-          <SelectValue placeholder="None: fill it in yourself" />
+        <SelectTrigger
+          // A button, not a field: the primary colour (the fields' sunk look in globals.css is overridden here).
+          className="w-full border-transparent bg-primary! font-medium text-primary-foreground not-focus-visible:shadow-none! hover:bg-primary/90! focus-visible:bg-primary/90! data-placeholder:text-primary-foreground data-popup-open:bg-primary/90! [&_svg]:text-primary-foreground"
+          aria-labelledby="session-strategy"
+        >
+          <SelectValue placeholder="Choose a strategy template" />
         </SelectTrigger>
         <SelectContent>
           {own.length > 0 && (
