@@ -15,7 +15,10 @@ import { useSidebar } from "@/components/ui/sidebar"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { effectiveModel, useWorkspace } from "@/components/agents/use-workspace"
 import { SessionConstellation } from "@/components/team/session-constellation"
+import { StrategyStarters } from "@/components/team/strategy-starters"
+import { LiveControls } from "@/components/team/trading-session-panel"
 import { strategyLine, useTradingStrategies } from "@/components/team/trading-strategies"
+import { START_TRADE } from "@/components/team/team-index"
 import { useTeamChat } from "@/components/team/use-team-chat"
 import { SessionWorking, useTradingSession, WorkingDot } from "@/components/team/use-trading-session"
 import { useAnimation } from "@/hooks/use-animation"
@@ -69,19 +72,31 @@ export function TeamChat({
       if (panel === "trading") setPanel(key, pane, null)
     } else setLiveView(teamChatId, { live: view === "live" })
   }
+  // Just set up (?trade=new): the new-trade form opens beside the chat, once
+  // the layout kept in this browser is back (it would replace it).
+  React.useEffect(() => {
+    if (side || !window.location.search.includes(START_TRADE)) return
+    const open = () => {
+      setLiveView(teamChatId, { live: false })
+      setPanel(key, "main", "trading")
+      window.history.replaceState(null, "", window.location.pathname)
+    }
+    if (useSessionStore.persist.hasHydrated()) open()
+    else return useSessionStore.persist.onFinishHydration(open)
+  }, [side, teamChatId, key, setLiveView, setPanel])
   const avatars = React.useMemo(() => Object.fromEntries(members.map((m) => [m.name, m.avatar ?? null])), [members])
   const strategies = useTradingStrategies()
   const requestStrategy = useSessionStore((s) => s.requestStrategy)
-  // "/strategies": pick one, and the session form opens beside the chat, filled in with it.
-  const commands = React.useMemo(
-    () =>
-      strategyCommands(strategies.data ?? [], (strategy) => {
-        requestStrategy({ teamChatId, strategyId: strategy.id })
-        setLiveView(teamChatId, { live: false })
-        setPanel(key, pane, "trading")
-      }),
-    [strategies.data, requestStrategy, setLiveView, setPanel, teamChatId, key, pane],
+  // A strategy picked ("/strategies", or one of the empty chat's): the session form opens beside the chat, filled in with it.
+  const startFrom = React.useCallback(
+    (strategy: TradingStrategy) => {
+      requestStrategy({ teamChatId, strategyId: strategy.id })
+      setLiveView(teamChatId, { live: false })
+      setPanel(key, pane, "trading")
+    },
+    [requestStrategy, setLiveView, setPanel, teamChatId, key, pane],
   )
+  const commands = React.useMemo(() => strategyCommands(strategies.data ?? [], startFrom), [strategies.data, startFrom])
 
   const conversation = useQuery({
     ...trpc.conversations.get.queryOptions({
@@ -185,6 +200,7 @@ export function TeamChat({
             chatOpen={chatOpen}
             onToggleChat={() => setLiveView(teamChatId, { chatHidden: chatOpen })}
             writing={writing}
+            controls={<LiveControls teamChatId={teamChatId} session={session} />}
           />
         )}
         {conversation.isPending ? (
@@ -213,6 +229,9 @@ export function TeamChat({
               groupCommands={commands}
               follow={trading}
               footer={trading && session ? <SessionWorking session={session} /> : undefined}
+              emptyExtra={
+                !trading && strategies.data ? <StrategyStarters strategies={strategies.data} onPick={startFrom} /> : undefined
+              }
               placeholder={trading && session ? steerHint(session) : undefined}
               onReplyFinished={() => void refresh()}
               onWriting={setWriting}

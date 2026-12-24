@@ -17,8 +17,8 @@ import { errorInfo } from "@/lib/api/errors"
 import type { Agent } from "@/lib/api/types"
 import { useTRPC } from "@/trpc/client"
 
-/** How fast mak's introduction types, in letters a second: slow enough to read along. */
-const TYPING_SPEED = 40
+/** How fast mak's introduction types, in letters a second: brisk, still readable. */
+const TYPING_SPEED = 100
 
 /**
  * Meet the team: the lead agent (mak) springs in and says hello, its role,
@@ -53,6 +53,7 @@ export function MeetTeamStep({ onContinue }: { onContinue: () => void }) {
             text={lead.instructions}
             delay={1300}
             speed={TYPING_SPEED}
+            once={`intro:${lead.id}`}
             onDone={() => setTyped(true)}
             className="max-w-xl whitespace-pre-line t-side text-g-2"
           />

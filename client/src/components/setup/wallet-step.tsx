@@ -4,7 +4,7 @@ import * as React from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowRightIcon, CheckIcon, FingerprintIcon, ShieldCheckIcon } from "lucide-react"
 
-import { AppIcon } from "@/components/apps/apps-catalog"
+import { ALTANA_ON, AppIcon } from "@/components/apps/apps-catalog"
 import { ChainLogo } from "@/components/apps/crypto-logos"
 import { PrivyKeysForm } from "@/components/apps/privy-settings"
 import { useConnectApp } from "@/components/apps/use-connect-app"
@@ -22,8 +22,8 @@ import { useTRPC } from "@/trpc/client"
 /** A chain a wallet gives: its logo, its name, and what the wallet does there. */
 type Chain = { key: string; name: string; note?: string; soon?: boolean }
 
-/** The wallet providers, most chains first. */
-const PROVIDERS: {
+/** The wallet providers, most chains first (Altana only when it's on: ALTANA_ON). */
+const ALL_PROVIDERS: {
   key: "privy" | "altana"
   name: string
   description: string
@@ -59,6 +59,9 @@ const PROVIDERS: {
   },
 ]
 
+const PROVIDERS = ALL_PROVIDERS.filter((p) => ALTANA_ON || p.key !== "altana")
+const ONE = PROVIDERS.length === 1
+
 /** "0x12ab…9f3c". */
 const short = (address: string) => (address.length > 12 ? `${address.slice(0, 6)}…${address.slice(-4)}` : address)
 
@@ -81,6 +84,8 @@ export function WalletStep({ onDone }: { onDone: () => Promise<void> }) {
   })
 
   const done = PROVIDERS.filter((p) => connected(p.key))
+  // Privy's walkthrough plays large on arriving here (once), while Privy isn't set up.
+  const [intro, setIntro] = React.useState(true)
 
   async function finish() {
     setFinishing(true)
@@ -99,9 +104,11 @@ export function WalletStep({ onDone }: { onDone: () => Promise<void> }) {
       {/* Title and Continue side by side, so moving on is always in sight. */}
       <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between sm:gap-8">
         <div className="flex min-w-0 flex-col gap-2">
-          <h1 className="t-display-sm text-g-1">Set up your wallets</h1>
+          <h1 className="t-display-sm text-g-1">{ONE ? "Set up your wallet" : "Set up your wallets"}</h1>
           <p className="t-body text-g-3">
-            The wallets your agents pay from and use dApps with. Set up one or both: open a provider to start.
+            {ONE
+              ? "The wallet your agents pay from and use dApps with, in your own Privy app."
+              : "The wallets your agents pay from and use dApps with. Set up one or both: open a provider to start."}
           </p>
         </div>
         <Button
@@ -129,13 +136,17 @@ export function WalletStep({ onDone }: { onDone: () => Promise<void> }) {
             provider={provider}
             connection={connected(provider.key)}
             onSetUp={() => setUp(provider.key)}
+            introVideo={intro}
+            onIntroVideo={() => setIntro(false)}
           />
         ))}
       </Accordion>
 
       <p className="mt-5 flex gap-2 t-meta text-g-3">
         <ShieldCheckIcon className="mt-px size-3.5 shrink-0 text-primary" />
-        Both work with every dApp on the chains they share, such as Uniswap, Aave, Relay and Textile.
+        {ONE
+          ? "It works with every dApp on its chains, such as Uniswap, Aave, Relay and Textile."
+          : "Both work with every dApp on the chains they share, such as Uniswap, Aave, Relay and Textile."}
       </p>
     </div>
   )
@@ -146,10 +157,15 @@ function WalletRow({
   provider,
   connection,
   onSetUp,
+  introVideo,
+  onIntroVideo,
 }: {
   provider: (typeof PROVIDERS)[number]
   connection: Connection | undefined
   onSetUp: () => void
+  /** Plays the walkthrough large when the form shows. */
+  introVideo: boolean
+  onIntroVideo: () => void
 }) {
   const live = provider.chains.filter((c) => !c.soon)
   return (
@@ -203,7 +219,7 @@ function WalletRow({
               Set up. Its address is <span className="font-mono">{short(connection.accountEmail)}</span>.
             </p>
           ) : provider.key === "privy" ? (
-            <PrivyKeysForm onConnected={onSetUp} />
+            <PrivyKeysForm onConnected={onSetUp} autoPlayVideo={introVideo} onVideoAutoPlayed={onIntroVideo} />
           ) : (
             <AltanaCreate onCreated={onSetUp} />
           )}

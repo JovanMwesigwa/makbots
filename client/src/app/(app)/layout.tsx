@@ -5,7 +5,9 @@ import { connection } from "next/server"
 import { AppShellSkeleton } from "@/components/agents/app-shell-skeleton"
 import { AppSidebar } from "@/components/agents/app-sidebar"
 import { LocalSync } from "@/components/agents/local-sync"
+import { AnalyticsIdentify } from "@/components/analytics/analytics-identify"
 import { BootReady, BootScreen } from "@/components/boot-screen"
+import { EarlyAccessNote } from "@/components/early-access-note"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { requireWorkspace } from "@/server/workspace"
 import { HydrateClient } from "@/trpc/server"
@@ -48,6 +50,8 @@ async function WorkspaceShell({ children }: { children: React.ReactNode }) {
       <SidebarProvider style={SIDEBAR_SIZES} defaultOpen={sidebar !== "false"}>
         <LocalSync />
         <BootReady />
+        <EarlyAccessNote />
+        <AnalyticsIdentify />
         <AppSidebar />
         <SidebarInset>{children}</SidebarInset>
       </SidebarProvider>

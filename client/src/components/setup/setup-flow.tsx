@@ -7,6 +7,7 @@ import { ModelStep, ProvidersStep } from "@/components/auth/connect-ai-form"
 import { MeetTeamStep } from "@/components/setup/meet-team-step"
 import { WalletStep } from "@/components/setup/wallet-step"
 import { toast } from "@/components/ui/toast"
+import { START_TRADE } from "@/components/team/team-index"
 import { useAnimation } from "@/hooks/use-animation"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
 import { errorInfo } from "@/lib/api/errors"
@@ -58,9 +59,12 @@ export function SetupFlow({ initial }: { initial: Onboarding }) {
       return
     }
     await queryClient.invalidateQueries(trpc.auth.me.queryFilter())
-    // A full page load (see SignInForm): the router may hold "/" as it was before
-    // signing in, a redirect to /signin.
-    window.location.replace("/")
+    // Straight to the group chat, the sidebar out and the new-trade form open
+    // beside it (TeamChat). A full page load (see SignInForm): the router may
+    // hold "/" as it was before signing in, a redirect to /signin. Not "/":
+    // it goes to the chat last open in this browser, maybe another account's.
+    document.cookie = "sidebar_state=true; path=/; max-age=604800"
+    window.location.replace(`/team?${START_TRADE}`)
   }
 
   const index = ONBOARDING_STEPS.indexOf(step)

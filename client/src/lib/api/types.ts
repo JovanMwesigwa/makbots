@@ -508,7 +508,7 @@ export interface SlackStatus {
 /** GET …/team-chat: the user's group chat with the organisation's agents. */
 export interface TeamChat {
   id: string
-  /** "Team talk" unless renamed. */
+  /** "Team Trading" unless renamed. */
   name: string
   /** Its messages go through the conversation endpoints, under the lead's id. */
   conversationId: string

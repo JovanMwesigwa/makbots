@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/components/ui/input-group"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { TimePicker } from "@/components/ui/time-picker"
+import { LIVE_TRADING_OFF, LIVE_TRADING_WHY } from "@/lib/early-access"
 import type { Playbook, PlaybookField, PlaybookMode } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
 
@@ -329,6 +330,16 @@ export function ToggleChips<T extends string | number>({
 }
 
 /** A segmented control: one of a few, with a raised thumb on the one picked. */
+/** A playbook's modes as Segmented's options (live can't be picked in early access). */
+export const modeOptions = (modes: readonly PlaybookMode[]) =>
+  modes.map((m) => ({
+    value: m,
+    label: MODES[m].label,
+    icon: MODES[m].icon,
+    disabled: m === "live" && LIVE_TRADING_OFF,
+    why: LIVE_TRADING_WHY,
+  }))
+
 export function Segmented<T extends string>({
   label,
   value,
@@ -337,7 +348,8 @@ export function Segmented<T extends string>({
 }: {
   label: string
   value: T
-  options: readonly { value: T; label: string; icon?: React.ReactNode }[]
+  /** `disabled`: shown, but can't be picked (`why` says so on hover). */
+  options: readonly { value: T; label: string; icon?: React.ReactNode; disabled?: boolean; why?: string }[]
   onChange: (value: T) => void
 }) {
   return (
@@ -350,10 +362,12 @@ export function Segmented<T extends string>({
             type="button"
             role="radio"
             aria-checked={on}
+            disabled={o.disabled}
+            title={o.disabled ? o.why : undefined}
             onClick={() => onChange(o.value)}
             className={cn(
-              "flex h-7 items-center gap-1.5 rounded-md px-3 t-label transition-[background-color,box-shadow,color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-primary/50 motion-reduce:transition-none [&_svg]:size-3.5",
-              on ? "bg-card text-g-1 shadow-xs ring-1 ring-black/5 dark:ring-white/10" : "text-g-3 hover:text-g-1",
+              "flex h-7 items-center gap-1.5 rounded-md px-3 t-label transition-[background-color,box-shadow,color] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:opacity-45 motion-reduce:transition-none [&_svg]:size-3.5",
+              on ? "bg-card text-g-1 shadow-xs ring-1 ring-black/5 dark:ring-white/10" : "text-g-3 enabled:hover:text-g-1",
             )}
           >
             {o.icon}

@@ -175,6 +175,7 @@ export function SessionConstellation({
   chatOpen,
   onToggleChat,
   writing,
+  controls,
 }: {
   session: TradingSession
   groupName: string
@@ -185,6 +186,8 @@ export function SessionConstellation({
   onToggleChat?: () => void
   /** The agent writing in the chat now, by name (each reply its own id). */
   writing: { name: string; messageId: string } | null
+  /** Pause or continue, and stop: on the top bar, left of the chat's toggle. */
+  controls?: React.ReactNode
 }) {
   const still = useReducedMotion()
   const now = useNow()
@@ -192,11 +195,15 @@ export function SessionConstellation({
   const agents = React.useMemo(() => agentsOf(session, avatars), [session, avatars])
   const events = React.useMemo(() => happenings(session), [session])
   const running = session.status !== "ended"
+  // Paused: it rests (no signals, no ripples) and the clock stands still.
+  const paused = session.status === "paused"
   const { book } = session
 
   const started = new Date(session.startedAt).getTime()
   const ends = new Date(session.endedAt ?? session.endsAt).getTime()
-  const progress = running ? Math.min(1, Math.max(0, (now - started) / Math.max(1, ends - started))) : 1
+  // While paused, time stands where it stopped.
+  const at = paused && session.pausedAt ? new Date(session.pausedAt).getTime() : now
+  const progress = running ? Math.min(1, Math.max(0, (at - started) / Math.max(1, ends - started))) : 1
   const closed = book.wins + book.losses
   const notional = session.trades
     .filter((t) => t.status === "open")
@@ -236,7 +243,9 @@ export function SessionConstellation({
               {groupName} <span className="font-normal text-white/40">/ session</span>
             </p>
             <p className="flex items-center gap-2 font-mono text-[11px] tracking-wide text-white/45">
-              {running ? (
+              {paused ? (
+                <span className="text-white/80">PAUSED</span>
+              ) : running ? (
                 <>
                   <span className="relative flex size-1.5">
                     <span className="absolute inline-flex size-full rounded-full bg-red-400 opacity-70 motion-safe:animate-ping" />
@@ -261,6 +270,7 @@ export function SessionConstellation({
           <Stat label="DD max" value={`${drawdown.toFixed(1)}%`} tone={drawdown > 0.05 ? "down" : "plain"} />
           <Stat label="Exposure" value={`${exposure.toFixed(1)}%`} tone="violet" />
         </dl>
+        {controls}
         {onToggleChat && (
           <PanelToggle label={chatOpen ? "Hide the chat" : "Show the chat"} onClick={onToggleChat}>
             {chatOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}
@@ -308,7 +318,7 @@ export function SessionConstellation({
         </div>
       )}
 
-      <Constellation agents={agents} progress={progress} latest={events[0] ?? null} writing={writing} still={still}>
+      <Constellation agents={agents} progress={progress} latest={events[0] ?? null} writing={writing} still={still} paused={paused}>
         {/* What just happened, newest on top. */}
         <ol className="pointer-events-none absolute top-4 right-4 flex w-52 flex-col items-end gap-1.5">
           {events.map((e) => (
@@ -329,7 +339,7 @@ export function SessionConstellation({
         <div className="pointer-events-none absolute right-4 bottom-3 flex flex-col items-end">
           <span className="font-mono text-[11px] tracking-[0.2em] text-white/45">{running ? "TIME LEFT" : "SESSION"}</span>
           <span className="font-mono text-2xl font-semibold text-white tabular-nums">
-            {running ? span(ends - now) : "ended"}
+            {running ? span(ends - at) : "ended"}
           </span>
         </div>
       </Constellation>
@@ -430,6 +440,7 @@ function Constellation({
   latest,
   writing,
   still,
+  paused,
   children,
 }: {
   agents: Agent[]
@@ -439,6 +450,12 @@ function Constellation({
   /** Who's writing in the chat: they surge, as if clicked, and again while they write. */
   writing: { name: string; messageId: string } | null
   still: boolean
+  /**
+   * The session is paused: it rests. The crew still drifts and the cloud
+   * turns, slower, but no signals run in, no ripples go out, and nothing
+   * new sets anyone off.
+   */
+  paused: boolean
   children: React.ReactNode
 }) {
   const box = React.useRef<HTMLDivElement>(null)
@@ -447,13 +464,13 @@ function Constellation({
   const faces = React.useRef<(HTMLDivElement | null)[]>([])
   const brain = React.useRef<HTMLDivElement>(null)
   // Read by the drawing loop, so new data doesn't restart it.
-  const live = React.useRef({ agents, progress, latest, writing })
+  const live = React.useRef({ agents, progress, latest, writing, paused })
   // Without motion nothing loops: new data draws once.
   const redraw = React.useRef<(() => void) | null>(null)
   React.useEffect(() => {
-    live.current = { agents, progress, latest, writing }
+    live.current = { agents, progress, latest, writing, paused }
     redraw.current?.()
-  }, [agents, progress, latest, writing])
+  }, [agents, progress, latest, writing, paused])
 
   React.useEffect(() => {
     const el = box.current
@@ -517,7 +534,7 @@ function Constellation({
       const dt = lastMs ? Math.min(0.05, (ms - lastMs) / 1000) : 0
       lastMs = ms
       now = t
-      const { agents, progress, latest, writing } = live.current
+      const { agents, progress, latest, writing, paused } = live.current
       const cx = w / 2
       const cy = h / 2
       const R = Math.min(w * 0.24, h * 0.3)
@@ -528,12 +545,12 @@ function Constellation({
 
       if (!still) {
         // A drop now and then, a bigger one in its colour for something new.
-        if (t > nextDrop) {
+        if (!paused && t > nextDrop) {
           ripples.push({ x: cx, y: cy, born: t, color: [170, 150, 255], strength: 1 })
           nextDrop = t + 2.2 + Math.random() * 1.6
         }
         if (latest?.id !== lastEvent) {
-          if (lastEvent !== undefined && latest) {
+          if (lastEvent !== undefined && latest && !paused) {
             const color: RGB = latest.tone === "up" ? [52, 211, 153] : latest.tone === "down" ? [248, 113, 113] : [230, 230, 255]
             ripples.push({ x: cx, y: cy, born: t, color, strength: 2.2 })
           }
@@ -541,7 +558,7 @@ function Constellation({
         }
         agents.forEach((a, i) => {
           const before = statuses.get(a.id)
-          if (before !== undefined && before !== a.status) surge(i)
+          if (before !== undefined && before !== a.status && !paused) surge(i)
           statuses.set(a.id, a.status)
         })
         ripples = ripples.filter((r) => t - r.born < RIPPLE_LIFE)
@@ -553,7 +570,7 @@ function Constellation({
         }
         // Whoever is writing surges when they start, and again every few seconds while they write.
         const who = writing ? agents.findIndex((a) => a.name === writing.name) : -1
-        if (who < 0 || !writing) writer = null
+        if (who < 0 || !writing || paused) writer = null
         else {
           const key = `${writing.messageId}:${who}`
           if (writer?.key !== key) writer = { key, next: t }
@@ -565,7 +582,7 @@ function Constellation({
         spin *= Math.pow(0.25, dt)
         lean *= Math.pow(0.3, dt)
       }
-      turn += (0.16 + spin) * dt
+      turn += ((paused ? 0.05 : 0.16) + spin) * dt
       spots = agents.map((_, i) => placeOf(i, agents.length, w, h, t))
       // What's under the pointer: an agent, the brain, or nothing.
       hover = -1
@@ -580,7 +597,7 @@ function Constellation({
 
       // The brain's glow, breathing.
       const kick = Math.exp(-(t - brainKick) * 4)
-      const breath = 1 + 0.12 * Math.sin(t * 1.4) + kick * 0.5 + (hover === BRAIN ? 0.15 : 0)
+      const breath = 1 + 0.12 * Math.sin(t * (paused ? 0.5 : 1.4)) + kick * 0.5 + (hover === BRAIN ? 0.15 : 0)
       const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.3 * breath)
       glow.addColorStop(0, `rgba(150,130,255,${still ? 0.3 : 0.09})`)
       glow.addColorStop(0.45, `rgba(90,80,200,${still ? 0.14 : 0.04})`)
@@ -706,7 +723,7 @@ function Constellation({
           ctx.lineTo(next.x, next.y)
           ctx.stroke()
         }
-        if (!still) {
+        if (!still && (!paused || surge)) {
           ctx.shadowColor = rgb(a.color, 1)
           ctx.shadowBlur = 10
           // Clicked: a rush of signals in. Hovered: a quicker flow.

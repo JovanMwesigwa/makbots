@@ -47,8 +47,14 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Cookies:</strong> only the ones that keep you signed in and remember your current organisation,
-            plus short-lived ones while you sign in with Google or use the desktop app. We don&apos;t use analytics,
+            plus short-lived ones while you sign in with Google or use the desktop app. We don&apos;t use
             advertising or tracking cookies.
+          </li>
+          <li>
+            <strong>Usage and errors:</strong> which pages you open and what you click, known by your Makbots account
+            id (not your name or email), kept in your browser&apos;s storage rather than a cookie; and reports of
+            errors, with what was happening on the page. No recordings of your screen, and nothing you type into
+            fields, your chats, keys or wallet addresses. We use it to see what works and fix what breaks.
           </li>
         </ul>
       </Section>
@@ -109,6 +115,10 @@ export default function PrivacyPage() {
           <li>
             <strong>Hosting:</strong> Cloudflare (our API), Vercel (the web app), our managed PostgreSQL database
             provider, and Inngest (scheduled and background jobs).
+          </li>
+          <li>
+            <strong>Analytics and error reports:</strong> PostHog (how the app is used, and when it breaks), as
+            described above.
           </li>
           <li>
             <strong>AI model providers you connect</strong>, such as Anthropic, OpenAI, Google (Gemini), Mistral, xAI,

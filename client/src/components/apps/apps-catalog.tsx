@@ -207,14 +207,14 @@ const ALL_APPS: AppInfo[] = [
     dapp: true,
     name: "Uniswap",
     description:
-      "Agents swap tokens from your wallets: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain and Celo. Comes with your Altana and Privy wallets: nothing else to set up.",
+      "Agents swap tokens from your wallet: Ethereum, Base, Arbitrum, Optimism and Polygon. Comes with your Privy wallet: nothing else to set up.",
     category: "trading",
     capabilities: [
       "Check swap prices",
       "Swap tokens for others, from whichever wallet is on the network",
     ],
     safeguard:
-      "Every swap waits for your approval, with the quote on the card, and never gets less than the minimum you approved. What it buys stays in your wallet. From Altana, also only the tokens it may send, within its spending limit.",
+      "Every swap waits for your approval, with the quote on the card, and never gets less than the minimum you approved. What it buys stays in your wallet.",
     connectReason: "so agents can swap tokens",
     permissions: [
       { key: "quote", label: "Get prices", description: "What a swap would get now" },
@@ -227,7 +227,7 @@ const ALL_APPS: AppInfo[] = [
     dapp: true,
     name: "Aave",
     description:
-      "Agents lend tokens from your wallets to earn interest, and borrow against them: Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain and Celo. Comes with your Altana and Privy wallets: nothing else to set up.",
+      "Agents lend tokens from your wallet to earn interest, and borrow against them: Ethereum, Base, Arbitrum, Optimism and Polygon. Comes with your Privy wallet: nothing else to set up.",
     category: "finance",
     capabilities: [
       "See lending rates, and what the wallet has supplied",
@@ -235,7 +235,7 @@ const ALL_APPS: AppInfo[] = [
       "Borrow against what the wallet supplied, and repay",
     ],
     safeguard:
-      "Every supply, withdrawal, loan and repayment waits for your approval. What it supplies stays your wallet's, and comes back to it. A loan is never taken or left close to liquidation (a health factor under 1.5). From Altana, also only the tokens it may send, within its spending limit.",
+      "Every supply, withdrawal, loan and repayment waits for your approval. What it supplies stays your wallet's, and comes back to it. A loan is never taken or left close to liquidation (a health factor under 1.5).",
     connectReason: "so agents can lend tokens",
     permissions: [
       { key: "view", label: "See rates", description: "What lending earns, and what's supplied" },
@@ -249,14 +249,14 @@ const ALL_APPS: AppInfo[] = [
     dapp: true,
     name: "Textile",
     description:
-      "Agents swap stablecoins across currencies from your wallets, at market makers' prices: Ethereum, Base, Polygon, BNB Chain and Celo. Comes with your Altana and Privy wallets: nothing else to set up.",
+      "Agents swap stablecoins across currencies from your wallet, at market makers' prices: Ethereum, Base and Polygon. Comes with your Privy wallet: nothing else to set up.",
     category: "trading",
     capabilities: [
       "Check FX prices for local stablecoins like cNGN, IDRX, wBRL and wARS, against USDT or USDC",
       "Swap them for other currencies, from whichever wallet is on the network",
     ],
     safeguard:
-      "Every swap waits for your approval. The price is fixed when it runs, never under the minimum you approved. What it buys stays in your wallet. From Altana, also only the tokens it may send, within its spending limit.",
+      "Every swap waits for your approval. The price is fixed when it runs, never under the minimum you approved. What it buys stays in your wallet.",
     connectReason: "so agents can swap currencies",
     permissions: [
       { key: "quote", label: "Get prices", description: "What a currency swap would get now" },
@@ -269,17 +269,17 @@ const ALL_APPS: AppInfo[] = [
     dapp: true,
     name: "Relay",
     description:
-      "Bridge and swap from your wallets through Relay: move USDC and USDT to other chains in seconds, Solana and Tron included, and swap tokens at the best route across exchanges. Comes with your Altana and Privy wallets: nothing else to set up.",
+      "Bridge and swap from your wallet through Relay: move USDC and USDT to other chains in seconds, Solana and Tron included, and swap tokens at the best route across exchanges. Comes with your Privy wallet: nothing else to set up.",
     category: "trading",
     alsoIn: ["bridges"],
     capabilities: [
-      "Move USDC or USDT from Celo, BNB Chain or Ethereum (Altana), or Ethereum, Base, Arbitrum, Optimism or Polygon (Privy)",
+      "Move USDC or USDT from Ethereum, Base, Arbitrum, Optimism or Polygon",
       "To Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Celo, Solana or Tron, in your own wallet there or an address you give",
-      "Swap tokens on any of those networks, such as USDT for USDC on Celo, or USDC for ETH to pay network fees",
+      "Swap tokens on any of those networks, such as USDT for USDC on Base, or USDC for ETH to pay network fees",
       "See what you'd get, the least, and the fees before anything moves",
     ],
     safeguard:
-      "Every bridge and swap waits for your approval, with the quote on the card. makbots checks Relay's transaction before it's sent and runs each swap without sending it first: the wallet must give exactly what you approved, get at least the minimum, and lose nothing else. From Altana, also within the wallet's limits.",
+      "Every bridge and swap waits for your approval, with the quote on the card. makbots checks Relay's transaction before it's sent and runs each swap without sending it first: the wallet must give exactly what you approved, get at least the minimum, and lose nothing else.",
     connectReason: "so agents can bridge and swap",
     permissions: [
       { key: "quote", label: "See prices", description: "What a bridge or swap would get, and the fees" },
@@ -314,15 +314,15 @@ const ALL_APPS: AppInfo[] = [
     dapp: true,
     name: "0x",
     description:
-      "Swap tokens on Ethereum and Base at the best price across their exchanges (Uniswap, Aerodrome, Curve and more), from your Privy or Altana wallet. Comes with your wallets: nothing else to set up.",
+      "Swap tokens on Ethereum and Base at the best price across their exchanges (Uniswap, Aerodrome, Curve and more), from your Privy wallet. Comes with your wallet: nothing else to set up.",
     category: "trading",
     capabilities: [
-      "Swap tokens on Ethereum and Base from your Privy wallet, or on Ethereum from your Altana wallet",
+      "Swap tokens on Ethereum and Base from your Privy wallet",
       "Any token by its contract address, including newer ones on Base",
       "See what you'd get, the least, 0x's fee, the network fee and any token tax before anything moves",
     ],
     safeguard:
-      "Every swap waits for your approval, with the quote on the card. makbots checks 0x's transaction before it's sent, approves exactly the amount sold, and runs each swap without sending it first: the wallet must give exactly what you approved, get at least the minimum, and lose nothing else. From Altana, also within the wallet's limits.",
+      "Every swap waits for your approval, with the quote on the card. makbots checks 0x's transaction before it's sent, approves exactly the amount sold, and runs each swap without sending it first: the wallet must give exactly what you approved, get at least the minimum, and lose nothing else.",
     connectReason: "so agents can swap tokens",
     permissions: [
       { key: "quote", label: "Get prices", description: "What a swap would get, and the fees" },
@@ -503,6 +503,20 @@ const ALL_APPS: AppInfo[] = [
     safeguard: "Practice bets move no money. Live bets need the venue's account (Polymarket) and the agent's betting rules.",
   },
 ]
+
+/**
+ * Altana's passkey wallet isn't stable yet: off, it's hidden from what
+ * people see (Apps, setup, Spending, a dApp's wallets and networks). Only
+ * the screens: its logic all stays, and wallets already made keep working,
+ * cards in the chat included.
+ */
+export const ALTANA_ON = false
+
+/** Whether an app is shown in the Apps list (Altana only when it's on). */
+export const listed = (app: AppInfo) => ALTANA_ON || app.key !== "altana"
+
+/** Chains only Altana's wallet gives (hidden from the dApps' networks while it's off). */
+export const ALTANA_ONLY_CHAINS = new Set(["bnb", "bnb_testnet", "celo", "celo_sepolia"])
 
 /** Every app there is (Limitless only when it's on: LIMITLESS_ON). */
 export const APPS: AppInfo[] = ALL_APPS.filter((a) => LIMITLESS_ON || a.key !== "limitless")

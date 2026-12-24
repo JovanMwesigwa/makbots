@@ -188,7 +188,7 @@ const FAQ = [
   },
   {
     q: "Does Makbots hold my funds?",
-    a: "No. Live sessions trade your own Hyperliquid account, and wallets live in your own Privy app or Altana passkey wallet. You can cut agents off at any time.",
+    a: "No. Live sessions trade your own Hyperliquid account, and wallets live in your own Privy app. You can cut agents off at any time.",
   },
   {
     q: "Desktop or browser?",

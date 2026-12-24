@@ -40,6 +40,7 @@ import {
   WalletIcon,
 } from "lucide-react"
 
+import { ALTANA_ON } from "@/components/apps/apps-catalog"
 import { AgentAvatar, AgentAvatarStack } from "@/components/agents/agent-avatar"
 import { rememberChat } from "@/lib/last-chat"
 import { membersOf, useTeamChats } from "@/components/team/use-team-chat"
@@ -361,7 +362,8 @@ const SETTINGS_SECTIONS = [
     label: "You",
     items: [
       { href: "/settings/account", label: "Account", icon: UserRoundIcon },
-      { href: "/settings/spending", label: "Spending", icon: WalletIcon },
+      // Spending limits are Altana's: only while it's offered.
+      ...(ALTANA_ON ? [{ href: "/settings/spending", label: "Spending", icon: WalletIcon } as const] : []),
       { href: "/settings/appearance", label: "Appearance", icon: SunMoonIcon },
     ],
   },
