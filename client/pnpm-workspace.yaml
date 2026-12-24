@@ -1,4 +1,5 @@
 allowBuilds:
+  core-js: false
   esbuild: true
   workerd: true
   protobufjs: false
@@ -17,3 +18,14 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-x64-msvc@16.5.0'
   - eslint-config-next@16.5.0
   - next@16.5.0
+permissions:
+  '@trpc/client':
+    skills: false
+  '@trpc/server':
+    skills: false
+  '@trpc/tanstack-react-query':
+    skills: false
+  ai:
+    skills: false
+  posthog-js:
+    skills: false
