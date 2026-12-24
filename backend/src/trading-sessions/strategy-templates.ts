@@ -45,7 +45,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Fast momentum',
     summary:
       'Long the strongest coins of the last hours, short the weakest, and swaps them every round as the ranking changes. Busy all session.',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 8 * HOUR,
     rules: {
       markets: ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP', 'DOGE', 'AAVE', 'ZEC'],
@@ -72,7 +72,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Scalping',
     summary:
       'Buys the bottom of short ranges and sells the top on the 15-minute chart, in and out within the hour. Many small trades.',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 6 * HOUR,
     rules: {
       markets: ['BTC', 'ETH', 'SOL', 'XRP', 'HYPE'],
@@ -99,7 +99,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Momentum',
     summary:
       "Chases whatever is moving on Hyperliquid right now: the scout swaps in today's movers, the crew trades their pullbacks and moves on within hours.",
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 8 * HOUR,
     rules: {
       markets: ['BTC', 'ETH', 'SOL', 'HYPE', 'DOGE'],
@@ -125,7 +125,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'High risk',
     summary:
       'High risk, high reward: 10x on the wildest coins, chasing breakouts on the 5- and 15-minute charts and adding to winners. Can double the budget, or lose half of it fast.',
-    budgetUsd: 25,
+    budgetUsd: 250,
     minutes: 12 * HOUR,
     rules: {
       markets: ['SOL', 'HYPE', 'DOGE', 'ZEC', 'WLD', 'AAVE'],
@@ -151,7 +151,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Pairs',
     summary:
       'When Solana and Hyperliquid outrun Ethereum, goes long the leader and short ETH at the same size. Closes both when the lead fades.',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 72 * HOUR,
     rules: {
       markets: ['ETH', 'SOL', 'HYPE', 'NEAR'],
@@ -178,7 +178,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Long-short',
     summary:
       'Long the two strongest coins, short the two weakest: hedged, so it can make money when the market goes either way.',
-    budgetUsd: 100,
+    budgetUsd: 1000,
     minutes: 48 * HOUR,
     rules: {
       markets: ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP', 'DOGE', 'NEAR', 'ZEC'],
@@ -205,7 +205,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Trend-following',
     summary:
       'Buys the leaders furthest above their trend and shorts the laggards furthest below it, across sector leaders.',
-    budgetUsd: 100,
+    budgetUsd: 1000,
     minutes: 72 * HOUR,
     rules: {
       markets: ['BTC', 'SOL', 'HYPE', 'DOGE', 'AAVE', 'WLD', 'ZEC'],
@@ -231,8 +231,8 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     name: 'Cross-asset starter',
     style: 'Starter',
     summary:
-      'A $10 desk across crypto, silver and Nvidia: two small positions at a time, never the same bet twice.',
-    budgetUsd: 10,
+      'A $100 desk across crypto, silver and Nvidia: two small positions at a time, never the same bet twice.',
+    budgetUsd: 100,
     minutes: 24 * HOUR,
     rules: {
       markets: ['BTC', 'ETH', 'DOGE', 'NEAR', 'xyz:SILVER', 'xyz:NVDA'],
@@ -250,7 +250,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
         'BTC and ETH: trade with the 4h trend, entering on pullbacks. DOGE and NEAR: longs only while BTC trends up. xyz:SILVER: moves with metals, not crypto. xyz:NVDA: only during US market hours. Let winners run on the trailing stop.',
       risk: 'Never two positions that are the same bet (DOGE and NEAR long, or BTC and ETH long): pair a crypto trade with silver or Nvidia. Each trade must be worth $10 or more (margin times leverage).',
       trader:
-        'At most two positions, $5 margin at 3x each. Let the trailing stop handle the winners. Avoid holding xyz:NVDA through earnings.',
+        'At most two positions, $50 margin at 3x each. Let the trailing stop handle the winners. Avoid holding xyz:NVDA through earnings.',
     },
   },
   {
@@ -259,7 +259,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Steady',
     summary:
       'Simple, calculated moves: buys Bitcoin and Ethereum on pullbacks in an uptrend, at 2x, with the stop set before going in and winners left to run. Slow and steady.',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 24 * HOUR,
     rules: {
       markets: ['BTC', 'ETH'],
@@ -284,7 +284,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Momentum',
     summary:
       'Rides the two strongest majors, and only while Bitcoin is in an uptrend. Re-ranks twice a day.',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 72 * HOUR,
     rules: {
       markets: ['BTC', 'ETH', 'SOL', 'HYPE', 'XRP', 'DOGE', 'NEAR', 'ZEC'],
@@ -311,7 +311,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Trend-following',
     summary:
       'Only trades when the hourly, 4-hour and daily trends all point the same way. Gets out when the hourly breaks.',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 48 * HOUR,
     rules: {
       markets: ['BTC', 'ETH', 'SOL'],
@@ -336,7 +336,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Trend-following',
     summary:
       'Trades with the trend on the hourly chart, entering only while the US is trading (12:00 to 20:00 UTC).',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 24 * HOUR,
     rules: {
       markets: ['ETH', 'SOL', 'HYPE', 'WLD'],
@@ -363,7 +363,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Breakout',
     summary:
       'Buys when a major closes at a new 20-day high and holds while new highs keep printing, then steps aside in cash.',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 72 * HOUR,
     rules: {
       markets: ['BTC', 'ETH', 'SOL', 'HYPE'],
@@ -390,7 +390,7 @@ export const STRATEGY_TEMPLATES: StrategyTemplate[] = [
     style: 'Breakout',
     summary:
       'Waits for a quiet, tight range on the 4-hour chart, then trades the break out of it in the direction of the daily trend.',
-    budgetUsd: 50,
+    budgetUsd: 500,
     minutes: 72 * HOUR,
     rules: {
       markets: ['BTC', 'SOL', 'HYPE', 'ZEC'],
