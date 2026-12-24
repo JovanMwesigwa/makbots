@@ -2,9 +2,10 @@
 
 import * as React from "react"
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query"
-import { ArrowLeftIcon, ArrowRightIcon, ArrowUpRightIcon, CheckIcon, SearchIcon } from "lucide-react"
+import { ArrowLeftIcon, ArrowRightIcon, ArrowUpRightIcon, CheckIcon, ExternalLinkIcon, SearchIcon } from "lucide-react"
 
 import { useWorkspace } from "@/components/agents/use-workspace"
+import { GEMINI_VIDEO, TutorialVideo } from "@/components/apps/tutorial-video"
 import { ModelPicker, splitModelValue } from "@/components/settings/model-picker"
 import { ProviderIcon } from "@/components/settings/provider-icon"
 import { useProviderModels } from "@/components/settings/use-provider-models"
@@ -24,6 +25,19 @@ const shortName = (name: string) => name.replace(/ \(.*\)$/, "")
 
 /** Gemini first: its free tier is the easiest way to start. */
 const RECOMMENDED: AiProviderInfo["provider"] = "GOOGLE"
+
+/** Providers with a walkthrough of getting a key: its steps, and the video beside them. */
+const GUIDES: Partial<Record<AiProviderInfo["provider"], { video: string; title: string; steps: string[]; open: string }>> = {
+  GOOGLE: {
+    video: GEMINI_VIDEO,
+    title: "How to get a Gemini API key",
+    open: "Open Google AI Studio",
+    steps: [
+      "Sign in to Google AI Studio with your Google account (it's free).",
+      "Click Create API key, then copy the key and paste it below.",
+    ],
+  },
+}
 
 /*
  * Setup's first two steps (see SetupFlow): connect model providers, as many
@@ -45,6 +59,8 @@ export function ProvidersStep({ onContinue }: { onContinue: () => void }) {
   const [query, setQuery] = React.useState("")
   // One row open at a time; the first (Gemini) starts open, ready for its key.
   const [open, setOpen] = React.useState<string[]>([RECOMMENDED])
+  // Gemini's walkthrough plays large on arriving here (once), while nothing's connected.
+  const [intro, setIntro] = React.useState(true)
 
   const connected = settings.providers.filter((p) => p.keyConfigured)
   const keyHint = (provider: string) => settings.providers.find((p) => p.provider === provider && p.keyConfigured)?.keyHint
@@ -86,7 +102,14 @@ export function ProvidersStep({ onContinue }: { onContinue: () => void }) {
 
       <Accordion multiple={false} value={open} onValueChange={(value) => setOpen(value as string[])} className="mt-3 -mx-2 w-auto">
         {shown.map((info) => (
-          <ProviderRow key={info.provider} info={info} keyHint={keyHint(info.provider)} onSaved={() => setOpen([])} />
+          <ProviderRow
+            key={info.provider}
+            info={info}
+            keyHint={keyHint(info.provider)}
+            onSaved={() => setOpen([])}
+            autoPlayVideo={intro && connected.length === 0}
+            onVideoAutoPlayed={() => setIntro(false)}
+          />
         ))}
       </Accordion>
       {shown.length === 0 && <p className="py-8 text-center t-body text-g-3">No provider matches “{query}”.</p>}
@@ -99,11 +122,17 @@ function ProviderRow({
   info,
   keyHint,
   onSaved,
+  autoPlayVideo = false,
+  onVideoAutoPlayed,
 }: {
   info: AiProviderInfo
   keyHint: string | null | undefined
   onSaved: () => void
+  /** Its walkthrough, if it has one, opens large as soon as it's shown. */
+  autoPlayVideo?: boolean
+  onVideoAutoPlayed?: () => void
 }) {
+  const guide = GUIDES[info.provider]
   const trpc = useTRPC()
   const queryClient = useQueryClient()
   const { organisation } = useWorkspace()
@@ -170,7 +199,30 @@ function ProviderRow({
         )}
       </AccordionTrigger>
       <AccordionContent className="px-2 pt-1 pb-5">
-        <form onSubmit={submit} noValidate className="flex flex-col gap-3 sm:pl-[3.125rem]">
+        <form onSubmit={submit} noValidate className="flex flex-col gap-4 sm:pl-[3.125rem]">
+          {guide && (
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-5">
+              <div className="flex min-w-0 flex-col gap-4">
+                <ul className="flex list-disc flex-col gap-1.5 pl-4 t-side text-g-2 marker:text-g-4">
+                  {guide.steps.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ul>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="w-fit"
+                  nativeButton={false}
+                  render={<a href={info.apiKeysUrl} target="_blank" rel="noreferrer" />}
+                >
+                  {guide.open}
+                  <ExternalLinkIcon data-icon="inline-end" />
+                </Button>
+              </div>
+              {/* The steps as a video, beside them. */}
+              <TutorialVideo id={guide.video} title={guide.title} autoOpen={autoPlayVideo} onAutoOpen={onVideoAutoPlayed} />
+            </div>
+          )}
           <Field data-invalid={error ? true : undefined}>
             <FieldLabel htmlFor={inputId}>
               {connected ? `Replace your ${shortName(info.name)} key` : `${shortName(info.name)} API key`}
@@ -197,7 +249,7 @@ function ProviderRow({
             </div>
             {error ? (
               <FieldError>{error}</FieldError>
-            ) : (
+            ) : guide ? null : (
               <FieldDescription>
                 <a href={info.apiKeysUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-3">
                   Get a key from {info.name}

@@ -8,6 +8,8 @@ import { cn } from "@/lib/utils"
 
 /** The walkthrough of setting up Privy (YouTube). */
 export const PRIVY_VIDEO = "znWI4zCREOc"
+/** The walkthrough of getting a Gemini API key from Google AI Studio (YouTube). */
+export const GEMINI_VIDEO = "xqFrtaoQQNg"
 
 /** How long the pointer rests on the box before it grows and plays. */
 const HOVER_DELAY = 250
