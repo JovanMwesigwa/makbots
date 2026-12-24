@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query"
 import { ArrowUpRightIcon, MoreHorizontalIcon, SearchIcon, Trash2Icon } from "lucide-react"
+import posthog from "posthog-js"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { useWorkspace } from "@/components/agents/use-workspace"
@@ -280,6 +281,7 @@ function KeyDialog({ info, replacing = false }: { info: AiProviderInfo; replacin
   const save = useMutation(
     trpc.settings.setKey.mutationOptions({
       onSuccess: async (_settings, input) => {
+        posthog.capture("ai_provider_connected", { provider: info.provider, source: "settings", replaced: replacing })
         await refresh({ models: true })
         setOpen(false)
         setKey("")

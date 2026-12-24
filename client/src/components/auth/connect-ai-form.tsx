@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query"
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpRightIcon, CheckIcon, SearchIcon } from "lucide-react"
+import posthog from "posthog-js"
 
 import { useWorkspace } from "@/components/agents/use-workspace"
 import { ModelPicker, splitModelValue } from "@/components/settings/model-picker"
@@ -106,6 +107,7 @@ function ProviderRow({
   const save = useMutation(
     trpc.settings.setKey.mutationOptions({
       onSuccess: async () => {
+        posthog.capture("ai_provider_connected", { provider: info.provider, source: "setup", replaced: connected })
         await Promise.all([
           queryClient.invalidateQueries(trpc.workspace.get.queryFilter()),
           queryClient.invalidateQueries(trpc.settings.models.queryFilter()),

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 
+import { logToPostHog } from "@/server/posthog-logs"
 import { API_URL, sessionCookies, type Tokens } from "@/server/session-cookies"
 import {
   GOOGLE_COOKIE,
@@ -22,7 +23,10 @@ export async function GET(request: NextRequest) {
     response.cookies.set(GOOGLE_COOKIE, "", { ...GOOGLE_COOKIE_OPTIONS, maxAge: 0 })
     return response
   }
-  const failed = (error: GoogleError) => to(`/signin?error=${error}`)
+  const failed = (error: GoogleError) => {
+    logToPostHog("warn", "Google sign-in failed", { reason: error })
+    return to(`/signin?error=${error}`)
+  }
 
   // The user backed out on Google's page: just back to sign-in.
   if (params.get("error") === "access_denied") return to("/signin")
@@ -52,5 +56,6 @@ export async function GET(request: NextRequest) {
   // New accounts land in setup; the app's pages send them there.
   const response = to(login.next)
   for (const [name, value, options] of sessionCookies(tokens)) response.cookies.set(name, value, options)
+  logToPostHog("info", "Google sign-in succeeded")
   return response
 }

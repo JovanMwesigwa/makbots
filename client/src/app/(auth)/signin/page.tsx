@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { Suspense } from "react"
 
 import { DesktopContinue } from "@/components/auth/desktop-continue"
+import { PostHogForget } from "@/components/auth/forget-local"
 import { SignInForm } from "@/components/auth/sign-in-form"
 import { inDesktopApp } from "@/server/desktop"
 
@@ -21,5 +22,10 @@ async function SignIn({ searchParams }: Pick<PageProps<"/signin">, "searchParams
     const { error } = await searchParams
     return <DesktopContinue mode="signin" error={typeof error === "string" ? error : undefined} />
   }
-  return <SignInForm />
+  return (
+    <>
+      <PostHogForget />
+      <SignInForm />
+    </>
+  )
 }

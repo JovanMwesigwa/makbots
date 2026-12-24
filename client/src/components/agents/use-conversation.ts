@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useRealtime } from "inngest/react"
+import posthog from "posthog-js"
 
 import { errorInfo } from "@/lib/api/errors"
 import type { ApprovalOutput, ChatMessage, ReplySnapshot } from "@/lib/api/types"
@@ -305,6 +306,7 @@ export function useConversation({
       ])
       try {
         const turn = await sendMutation.mutateAsync({ ...ids, text, timeZone: timeZone() })
+        posthog.capture("chat_message_sent", { agent_id: ids.agentId, conversation_id: ids.conversationId })
         setMessages((m) =>
           m.map((x) => (x.id === userId ? turn.userMessage : x.id === replyId ? turn.assistantMessage : x)),
         )
@@ -391,6 +393,13 @@ export function useConversation({
           choice: edit?.choice,
           input: edit?.input,
           alwaysAllow: edit?.alwaysAllow,
+        })
+        posthog.capture("agent_action_decided", {
+          agent_id: ids.agentId,
+          conversation_id: ids.conversationId,
+          approved,
+          edited: !!(edit?.body || edit?.choice || edit?.input),
+          always_allow: !!edit?.alwaysAllow,
         })
         setMessages((m) => decided(m, approval))
         // Whether it's being done now (acting), even if live updates aren't flowing.

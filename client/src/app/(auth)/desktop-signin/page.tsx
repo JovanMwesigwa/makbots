@@ -4,6 +4,7 @@ import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 
 import { DesktopHandoff } from "@/components/auth/desktop-handoff"
+import { PostHogIdentify } from "@/components/auth/forget-local"
 import type { PublicUser } from "@/lib/api/types"
 import { backend } from "@/server/backend"
 import { desktopChallenge, desktopMode } from "@/server/desktop"
@@ -35,5 +36,10 @@ async function Handoff({ searchParams }: Pick<PageProps<"/desktop-signin">, "sea
   if (!token) redirect(`/${desktopMode(params.mode)}?next=${encodeURIComponent(here)}`)
   // Who the app is signed in as, to say so (it still works if the backend can't say).
   const me = await backend<PublicUser>("/auth/me", { token }).catch(() => null)
-  return <DesktopHandoff challenge={challenge} email={me?.email} />
+  return (
+    <>
+      <PostHogIdentify />
+      <DesktopHandoff challenge={challenge} email={me?.email} />
+    </>
+  )
 }

@@ -3,6 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import posthog from "posthog-js"
 
 import { GoogleButton } from "@/components/auth/google-button"
 import { PasswordField } from "@/components/auth/password-field"
@@ -33,6 +34,7 @@ export function SignUpForm() {
   const register = useMutation(
     trpc.auth.register.mutationOptions({
       onSuccess: () => {
+        posthog.capture("user_signed_up", { method: "password" })
         // A fresh account starts from an empty cache (see SignInForm).
         queryClient.clear()
         // A full page load (see SignInForm): the router's cache is from signed out.

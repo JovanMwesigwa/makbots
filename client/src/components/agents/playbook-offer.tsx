@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpenIcon, CandlestickChartIcon, CheckIcon, PencilIcon, RepeatIcon } from "lucide-react"
+import posthog from "posthog-js"
 
 import { useChatSender } from "@/components/agents/chat-sender"
 import { PanelLink } from "@/components/agents/market-cards"
@@ -63,6 +64,13 @@ export function PlaybookOfferCard({ offer }: { offer: PlaybookOffer }) {
   const start = useMutation(
     trpc.playbooks.start.mutationOptions({
       onSuccess: (made) => {
+        posthog.capture("playbook_started", {
+          source: "chat_offer",
+          template: made.template,
+          mode: made.mode,
+          is_custom: !!made.customId,
+          agent_id: made.agent.id,
+        })
         added(made)
         toast.add({ title: `${made.name} added`, description: MODES[made.mode].hint, type: "success" })
       },

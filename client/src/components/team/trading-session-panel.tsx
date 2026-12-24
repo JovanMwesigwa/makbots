@@ -19,6 +19,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react"
+import posthog from "posthog-js"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { WalletDeposit } from "@/components/agents/wallet-deposit"
@@ -1118,6 +1119,12 @@ function StartForm({
   const start = useMutation(
     trpc.tradingSessions.start.mutationOptions({
       onSuccess: (data) => {
+        posthog.capture("trading_session_started", {
+          session_id: data.id,
+          mode: data.mode,
+          status: data.status,
+          budget_usd: data.budgetUsd,
+        })
         queryClient.setQueryData(trpc.tradingSessions.current.queryKey({ organisationId: organisation.id, teamChatId }), data)
         toast.add(
           data.status === "funding"

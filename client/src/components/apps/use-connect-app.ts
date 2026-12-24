@@ -1,6 +1,7 @@
 "use client"
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import posthog from "posthog-js"
 
 import { useWalletKey } from "@/components/apps/agent-access"
 import { LIVE_APPS } from "@/components/apps/apps-catalog"
@@ -64,6 +65,7 @@ export function useConnectApp() {
     { altanaChains }: { altanaChains?: AltanaChainKey[] } = {},
   ): Promise<{ url: string }> => {
     rememberReturn(returnTo)
+    posthog.capture("app_connection_started", { app_key: appKey })
     switch (LIVE_APPS[appKey]?.provider) {
       case "google":
         return google.mutateAsync({ integration: appKey as "google_calendar" | "gmail", returnTo })

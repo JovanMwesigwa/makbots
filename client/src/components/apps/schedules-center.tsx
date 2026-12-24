@@ -4,6 +4,7 @@ import * as React from "react"
 import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CalendarClockIcon, ChevronDownIcon, MessageSquareIcon, PencilIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import posthog from "posthog-js"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { TimingFields, timingDraftOf, timingOf, type TimingDraft } from "@/components/apps/schedule-fields"
@@ -411,7 +412,14 @@ function ScheduleDialog({
     toast.add({ title: schedule ? "Schedule saved" : "Schedule created", type: "success" })
     onClose()
   }
-  const create = useMutation(trpc.schedules.create.mutationOptions({ onSuccess: saved }))
+  const create = useMutation(
+    trpc.schedules.create.mutationOptions({
+      onSuccess: (result) => {
+        posthog.capture("schedule_created", { repeat: result.repeat, agent_id: result.agent.id })
+        saved(result)
+      },
+    }),
+  )
   const update = useMutation(trpc.schedules.update.mutationOptions({ onSuccess: saved }))
   const pending = create.isPending || update.isPending
 

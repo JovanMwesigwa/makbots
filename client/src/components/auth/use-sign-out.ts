@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 
+import { resetPostHogIdentity } from "@/components/auth/forget-local"
 import { clearLocal } from "@/lib/local-cache"
 import { useTRPC } from "@/trpc/client"
 
@@ -16,6 +17,7 @@ export function useSignOut(to = "/signin") {
   return useMutation(
     trpc.auth.logout.mutationOptions({
       onSettled: async () => {
+        resetPostHogIdentity()
         queryClient.clear()
         await clearLocal()
         // A full page load: nothing of the signed-in app stays in the router's cache.

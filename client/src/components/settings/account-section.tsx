@@ -3,7 +3,9 @@
 import * as React from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
+import posthog from "posthog-js"
 
+import { resetPostHogIdentity } from "@/components/auth/forget-local"
 import { EMAIL, formatDate, initials } from "@/components/settings/format"
 import { useMembers } from "@/components/settings/settings-context"
 import {
@@ -137,6 +139,9 @@ function DeleteAccountCard({ me, organisationName }: { me: PublicUser; organisat
   const remove = useMutation(
     trpc.auth.deleteMe.mutationOptions({
       onSuccess: () => {
+        // Before the reset, so it's still theirs.
+        posthog.capture("account_deleted")
+        resetPostHogIdentity()
         queryClient.clear()
         router.replace("/signin")
       },

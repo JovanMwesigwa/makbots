@@ -5,6 +5,7 @@ import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeftIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import posthog from "posthog-js"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { ConversationSkeleton } from "@/components/agents/conversation-skeleton"
@@ -76,6 +77,7 @@ function SettingsForm({ chat }: { chat: TeamChat | null }) {
   const create = useMutation(
     trpc.teamChat.create.mutationOptions({
       onSuccess: async (made) => {
+        posthog.capture("group_chat_created", { team_chat_id: made.id, agent_count: made.agentIds.length })
         await queryClient.invalidateQueries(trpc.teamChat.list.queryFilter())
         router.push(`/team/${made.id}`)
       },

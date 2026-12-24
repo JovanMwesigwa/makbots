@@ -3,6 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import posthog from "posthog-js"
 
 import { GoogleButton } from "@/components/auth/google-button"
 import { PasswordField } from "@/components/auth/password-field"
@@ -27,6 +28,7 @@ export function SignInForm() {
   const login = useMutation(
     trpc.auth.login.mutationOptions({
       onSuccess: ({ hasOrganisation }) => {
+        posthog.capture("user_signed_in", { method: "password", has_organisation: hasOrganisation })
         // Nothing cached from before (an expired session's errors, another account's data) survives signing in.
         queryClient.clear()
         // A full page load, not the router: its cache still holds the pages it

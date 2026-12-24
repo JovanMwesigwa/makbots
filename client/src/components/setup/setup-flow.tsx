@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import posthog from "posthog-js"
 
 import { ModelStep, ProvidersStep } from "@/components/auth/connect-ai-form"
 import { MeetTeamStep } from "@/components/setup/meet-team-step"
@@ -57,6 +58,7 @@ export function SetupFlow({ initial }: { initial: Onboarding }) {
       toast.add({ title: "Couldn't finish setting up", description: errorInfo(error).message, type: "error" })
       return
     }
+    posthog.capture("setup_completed")
     await queryClient.invalidateQueries(trpc.auth.me.queryFilter())
     // A full page load (see SignInForm): the router may hold "/" as it was before
     // signing in, a redirect to /signin.
