@@ -5,6 +5,7 @@ import { redirect } from "next/navigation"
 
 import { AppShellSkeleton } from "@/components/agents/app-shell-skeleton"
 import { BootScreen } from "@/components/boot-screen"
+import { MobileBlock } from "@/components/mobile-block"
 import { chatPath, LAST_CHAT_COOKIE } from "@/lib/last-chat"
 import { requireWorkspace } from "@/server/workspace"
 
@@ -16,9 +17,12 @@ import { requireWorkspace } from "@/server/workspace"
  */
 export default function Home() {
   return (
-    <Suspense fallback={<BootScreen fallback={<AppShellSkeleton />} />}>
-      <GoHome />
-    </Suspense>
+    <>
+      <MobileBlock />
+      <Suspense fallback={<BootScreen fallback={<AppShellSkeleton />} />}>
+        <GoHome />
+      </Suspense>
+    </>
   )
 }
 

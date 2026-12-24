@@ -8,6 +8,7 @@ import { LocalSync } from "@/components/agents/local-sync"
 import { AnalyticsIdentify } from "@/components/analytics/analytics-identify"
 import { BootReady, BootScreen } from "@/components/boot-screen"
 import { EarlyAccessNote } from "@/components/early-access-note"
+import { MobileBlock } from "@/components/mobile-block"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
 import { requireWorkspace } from "@/server/workspace"
 import { HydrateClient } from "@/trpc/server"
@@ -51,6 +52,7 @@ async function WorkspaceShell({ children }: { children: React.ReactNode }) {
         <LocalSync />
         <BootReady />
         <EarlyAccessNote />
+        <MobileBlock />
         <AnalyticsIdentify />
         <AppSidebar />
         <SidebarInset>{children}</SidebarInset>
