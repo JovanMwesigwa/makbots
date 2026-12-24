@@ -35,6 +35,8 @@
     "TELEGRAM_WEBHOOK_URL": "https://makbots-api.jovanmwesigwa79.workers.dev",
     // This API's public address, for Inngest: the container sees requests as
     // http://, so without it a sync would register the wrong address.
-    "INNGEST_SERVE_ORIGIN": "https://makbots-api.jovanmwesigwa79.workers.dev"
+    "INNGEST_SERVE_ORIGIN": "https://makbots-api.jovanmwesigwa79.workers.dev",
+    // Days of chat history kept; older messages are deleted (backend cleanup.service.ts).
+    "CHAT_KEEP_DAYS": "1"
   }
 }
