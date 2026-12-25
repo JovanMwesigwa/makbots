@@ -233,7 +233,7 @@ export function moveStrength(move: {
 export const MAX_BRIEF_LENGTH = 600;
 
 /** The least and most a session may put up. */
-export const MIN_BUDGET_USD = 5;
+export const MIN_BUDGET_USD = 10;
 export const MAX_BUDGET_USD = 1_000_000;
 /** The shortest and longest a session may run. */
 export const MIN_SESSION_MINUTES = 15;
